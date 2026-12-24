@@ -143,7 +143,7 @@ private struct States {
   /// rather than in the diagram around it, but never inside of itself.
   private mutating func put(_ id: String, in list: Int, _ change: (inout State) -> Void) {
     var state = byID[id] ?? State()
-    if state.content == nil || !isInside(list, of: id) {
+    if !isInside(list, of: id) {
       state.list = list
       state.place = placed
       placed += 1

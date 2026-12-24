@@ -246,14 +246,9 @@ struct LevelRouter {
         forward.append(part)
       }
     }
-    let isAlone = fixed.isEmpty && bundles.isEmpty && forward.isEmpty
     for group in groups(of: backward, side) {
-      if isAlone {
-        add(group, straightWithin: almost, wanted: middle, rank: 1)
-      } else {
-        let isLeft = group.reduce(0) { $0 + end(of: $1, otherSide) - middle } < 0
-        add(group, straightWithin: nearCorner, wanted: middle + (isLeft ? -1 : 1) * min(reach / 2, 2 * spacing.edgeSpacing), rank: 2)
-      }
+      let isLeft = group.reduce(0) { $0 + end(of: $1, otherSide) - middle } < 0
+      add(group, straightWithin: nearCorner, wanted: middle + (isLeft ? -1 : 1) * min(reach / 2, 2 * spacing.edgeSpacing), rank: 2)
     }
     for group in groups(of: forward, side, cutAt: bundles.map(\.origin)) { add(group, straightWithin: almost, wanted: middle, rank: 1) }
     for (bundle, place) in arrange(bundles, around: fixed, in: (middle - nearCorner)...(middle + nearCorner)) {

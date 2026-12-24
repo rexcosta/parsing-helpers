@@ -47,7 +47,7 @@ What a label says is drawn as plain text. This holds for boxes, arrows, titles a
 | MR-29 | An arrow from or to a subgraph ends at its border |
 | MR-30 | The direction is the one of the first line: `TB`, `TD`, `BT`, `LR` or `RL` |
 | MR-31 | The title of the frontmatter stands above the picture, in its middle |
-| MR-32 | Nothing is drawn beyond `layout.size`, with lines as thick as in `DiagramStyle.mermaid` |
+| MR-32 | Around the picture is a margin of 8 points. Nothing is drawn beyond `layout.size`, with lines as thick as in `DiagramStyle.mermaid` |
 | MR-33 | `nodeStyles` and `edgeStyles` of the app are kept. They count more than what the text says. The colours of the text (`classDef`, `style`, `linkStyle`) and `click` are not used yet |
 
 ## 4. State Diagrams

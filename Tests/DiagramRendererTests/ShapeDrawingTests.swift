@@ -3,13 +3,14 @@ import SwiftUI
 @testable import DiagramRenderer
 import LayoutEngine
 
+let allShapes: [NodeShape] = [
+    .rectangle, .roundedRect, .stadium, .circle, .ellipse, .diamond, .hexagon, .parallelogram, .parallelogramAlt,
+    .trapezoid, .trapezoidAlt, .subroutine, .cylindrical, .doubleCircle, .asymmetric, .bar,
+]
+
 final class ShapeDrawingTests: XCTestCase {
 
     private let accuracy = 1e-6
-    private let shapes: [NodeShape] = [
-        .rectangle, .roundedRect, .stadium, .circle, .ellipse, .diamond, .hexagon, .parallelogram, .parallelogramAlt,
-        .trapezoid, .trapezoidAlt, .subroutine, .cylindrical, .doubleCircle, .asymmetric, .bar,
-    ]
 
     func test_SD01_rectangleBounds() {
         let bounds = ShapeDrawing.outline(of: .rectangle, in: CGRect(x: 10, y: 20, width: 100, height: 60)).boundingRect
@@ -37,7 +38,7 @@ final class ShapeDrawingTests: XCTestCase {
 
     /// The layout ends an arrow at the border that it knows. That is where the drawing must have it.
     func test_SD06_arrowsEndOnTheOutline() {
-        for shape in shapes {
+        for shape in allShapes {
             for size in [Size(width: 80, height: 40), Size(width: 40, height: 80), Size(width: 60, height: 60)] {
                 let center = Point(x: 107, y: 97)
                 let outline = ShapeDrawing.outline(of: shape, in: CGRect(
@@ -56,7 +57,7 @@ final class ShapeDrawingTests: XCTestCase {
     }
 
     func test_SD07_linesInsideOfTheOutline() {
-        for shape in shapes {
+        for shape in allShapes {
             for rect in [CGRect(x: 10, y: 20, width: 80, height: 40), CGRect(x: 10, y: 20, width: 40, height: 80)] {
                 let outline = ShapeDrawing.outline(of: shape, in: rect), details = ShapeDrawing.details(of: shape, in: rect)
                 XCTAssertEqual(details.isEmpty, ![.subroutine, .cylindrical, .doubleCircle].contains(shape), "\(shape)")

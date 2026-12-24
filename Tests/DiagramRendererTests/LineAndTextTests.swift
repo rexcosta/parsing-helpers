@@ -103,6 +103,24 @@ final class LineAndTextTests: XCTestCase {
         XCTAssertLessThan(cross.map(\.x).max()!, 148)
     }
 
+    @MainActor
+    func test_DR11_headsAtBothEnds() throws {
+        var style = DiagramStyle(edgeStrokeColor: Pixels.blue, edgeStrokeWidth: 2, arrowStyle: .none, arrowSize: 20)
+        style.edgeStyles["both"] = EdgeStyleOverride(arrowStyle: .arrow, sourceArrowStyle: .diamond)
+        style.edgeStyles["source"] = EdgeStyleOverride(sourceArrowStyle: .arrow)
+        let pixels = try picture([], [line("both", [(20, 50), (180, 50)]), line("source", [(20, 150), (180, 150)])], style)
+        // How high the line is at some places: at its start, in its middle and at its end
+        func heights(_ y: Double) -> [Double] {
+            [37.0, 100, 163].map { x in Double(pixels.drawn(in: CGRect(x: x, y: y - 20, width: 1, height: 40)).count) }
+        }
+        XCTAssertEqual(heights(50)[1], 2)
+        XCTAssertEqual(heights(150)[1], 2)
+        XCTAssertGreaterThan(heights(50)[0], 14, "diamond at the start")
+        XCTAssertGreaterThan(heights(50)[2], 14, "arrow at the end")
+        XCTAssertGreaterThan(heights(150)[0], 14, "arrow at the start")
+        XCTAssertEqual(heights(150)[2], 2, "no head at the end")
+    }
+
     /// The last piece of a line can be shorter than its head.
     @MainActor
     func test_DR11_headOnAShortEnd() throws {
@@ -112,6 +130,14 @@ final class LineAndTextTests: XCTestCase {
                 let pixels = try picture([], [line("e", [(20, 100), (100, 100), (100, 100 + length)])], style)
                 XCTAssertTrue((85..<115).contains { pixels[40, $0] == "blue" }, "\(mode) \(length)")
                 XCTAssertLessThan(pixels.drawn().map(\.y).max()!, 101 + max(length, 2), "\(mode) \(length)")
+            }
+            // Heads at both ends, without room for a line
+            for length in [0.5, 5, 10, 20] {
+                var style = DiagramStyle(edgeStrokeColor: Pixels.blue, edgeStrokeWidth: 4, arrowSize: 10, edgeCurveMode: mode)
+                style.edgeStyles["e"] = EdgeStyleOverride(sourceArrowStyle: .arrow)
+                let both = try picture([], [line("e", [(100, 100), (100, 100 + length)])], style).drawn()
+                XCTAssertGreaterThanOrEqual(both.map(\.y).max()! - both.map(\.y).min()!, min(length, 9), "\(mode) \(length)")
+                XCTAssertTrue(both.allSatisfy { (100 - 10.6...100 + length + 10.6).contains($0.y) }, "\(mode) \(length)")
             }
             // Only the head is left
             let style = DiagramStyle(edgeStrokeColor: Pixels.blue, edgeStrokeWidth: 4, arrowSize: 10, edgeCurveMode: mode)
@@ -123,6 +149,28 @@ final class LineAndTextTests: XCTestCase {
 
     // MARK: - Boxes
 
+    /// The border goes all the way round, and the lines inside are where they belong.
+    @MainActor
+    func test_DR12_bordersAndLinesInside() throws {
+        let rect = CGRect(x: 20, y: 20, width: 160, height: 100)
+        let style = DiagramStyle(nodeFillColor: Pixels.green, nodeStrokeColor: Pixels.blue, nodeStrokeWidth: 4)
+        for shape in allShapes {
+            let pixels = try picture([box("a", rect, shape)], [], style, height: 140)
+            for step in 0..<72 {
+                let angle = (Double(step) + 0.5) * .pi / 36
+                let border = shape.geometry.intersect(
+                    center: Point(x: rect.midX, y: rect.midY), size: Size(width: rect.width, height: rect.height),
+                    outsidePoint: Point(x: rect.midX + cos(angle) * 300, y: rect.midY + sin(angle) * 300)
+                )
+                XCTAssertEqual(pixels[Int(border.x), Int(border.y)], "blue", "\(shape) \(step)")
+            }
+        }
+        let subroutine = try picture([box("a", rect, .subroutine)], [], style, height: 140)
+        for y in [30, 70, 110] {
+            XCTAssertEqual([25, 36, 45, 100, 155, 164, 175].map { subroutine[$0, y] }, ["green", "blue", "green", "green", "green", "blue", "green"], "\(y)")
+        }
+    }
+
     @MainActor
     func test_DR12_innerCircleOfItsOwnColour() throws {
         var style = DiagramStyle(nodeFillColor: Pixels.green, nodeStrokeColor: Pixels.blue)
@@ -131,6 +179,12 @@ final class LineAndTextTests: XCTestCase {
         let pixels = try picture(boxes, [], style, width: 180, height: 80)
         XCTAssertEqual([pixels[40, 40], pixels[15, 40]], ["red", "red"])
         XCTAssertEqual([pixels[140, 40], pixels[115, 40]], ["green", "green"])
+
+        // Other shapes have no inner circle.
+        for shape in allShapes where shape != .doubleCircle {
+            let pixels = try picture([box("end", CGRect(x: 10, y: 10, width: 160, height: 60), shape)], [], style, width: 180, height: 80)
+            XCTAssertFalse((0..<180).contains { x in (0..<80).contains { pixels[x, $0] == "red" } }, "\(shape)")
+        }
     }
 
     // MARK: - Texts

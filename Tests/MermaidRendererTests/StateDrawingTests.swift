@@ -130,6 +130,7 @@ final class StateDrawingTests: XCTestCase {
         let drawing = draw("A --> B", "note right of A", "  Two lines:", "  this one, too", "end note", "note left of B : Before B")
         XCTAssertEqual(drawing.arrows.first, "A>B")
         XCTAssertEqual(drawing.edges.count, 3)
+        XCTAssertEqual(drawing.nodes.count, 4)
         let behind = try drawing.node(drawing.edges[1].target), before = try drawing.node(drawing.edges[2].source)
         XCTAssertEqual(drawing.arrows.dropFirst(), ["A>\(behind.id)", "\(before.id)>B"])
         XCTAssertEqual(drawing.nodeLabels[behind.id], "Two lines:\nthis one, too")

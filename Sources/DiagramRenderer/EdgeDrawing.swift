@@ -30,27 +30,16 @@ enum EdgeDrawing {
     strokeStyle.lineWidth = strokeWidth
     context.stroke(edgePath, with: .color(strokeColor), style: strokeStyle)
 
-    // Target arrow
-    if targetArrow != .none {
-      let last = edge.points[edge.points.count - 1]
-      let prev = edge.points[edge.points.count - 2]
-      let angle = atan2(last.y - prev.y, last.x - prev.x)
-      ArrowDrawing.draw(at: last, angle: angle, style: targetArrow,
-                        size: style.arrowSize, in: &context, color: strokeColor)
-    }
-
-    // Source arrow
-    if sourceArrow != .none {
-      let first = edge.points[0], second = edge.points[1]
-      let angle = atan2(first.y - second.y, first.x - second.x)
-      ArrowDrawing.draw(at: first, angle: angle, style: sourceArrow,
+    let last = edge.points.count - 1
+    for (arrow, tip, before) in [(targetArrow, edge.points[last], edge.points[last - 1]), (sourceArrow, edge.points[0], edge.points[1])] {
+      ArrowDrawing.draw(at: tip, angle: atan2(tip.y - before.y, tip.x - before.x), style: arrow,
                         size: style.arrowSize, in: &context, color: strokeColor)
     }
   }
 
   /// The line without its last part. Its last bend stays, because a head that is longer than the last piece covers it.
   private static func shortened(_ points: [Point], by length: Double) -> [Point] {
-    guard length > 0, points.count >= 2 else { return points }
+    guard points.count >= 2 else { return points }
     let last = points[points.count - 1], before = points[points.count - 2]
     let whole = before.distance(to: last)
     guard whole > length else { return Array(points.dropLast()) }

@@ -14,13 +14,15 @@ final class LabelTextTests: XCTestCase {
             ("a", "a"), ("\"a\"", "a"), ("\" a (b) \"", "a (b)"), ("say \"yes\"", "say \"yes\""), ("\"yes\" or \"no\"", "\"yes\" or \"no\""),
             ("\"", "\""), ("\"\"", ""), ("", ""), ("\"`a`\"", "a"), ("\"`\"", "`"), ("`a`", "`a`"),
             ("\"a \\\"b\\\" c\"", "a \"b\" c"),
+            // A quote at one end only
+            ("ab\"", "ab\""), ("\"ab", "\"ab"), ("ab`\"", "ab`\""), ("\"`ab\"", "`ab"),
         ])
     }
 
     func test_MR11_lines() {
         check([
             ("a<br/>b", "a\nb"), ("a<br>b<BR />c<br  />d", "a\nb\nc\nd"), ("a\\nb", "a\nb"), ("a\nb", "a\nb"), ("a\r\nb\rc", "a\nb\nc"),
-            ("a <br/> b", "a\nb"), ("<br/>a<br/><br/>b<br/>", "a\n\nb"), ("\"a\n  b\"", "a\nb"), ("a\u{2028}b", "a\nb"),
+            ("a <br/> b", "a\nb"), ("a <br/>b", "a\nb"), ("<br/>a<br/><br/>b<br/>", "a\n\nb"), ("\"a\n  b\"", "a\nb"), ("a\u{2028}b", "a\nb"),
             ("<br/>", ""), ("a<br class=\"x\">b", "a\nb"),
         ])
     }
@@ -38,6 +40,8 @@ final class LabelTextTests: XCTestCase {
             ("<p>a</p><p>b</p>", "a\nb"), ("<ul><li>a</li><li>b</li></ul>", "a\nb"), ("a<div>b</div>c", "a\nb\nc"), ("<h1>a</h1>b", "a\nb"),
             ("List<int>", "List<int>"), ("a < b", "a < b"), ("a <b", "a <b"), ("a<b && c>d", "a<b && c>d"), ("<", "<"), ("</>", "</>"),
             ("Map<String, List<int>>", "Map<String, List<int>>"), ("<<b>a</b>>", "<a>"), ("<brown>", "<brown>"), ("1<2<br>3>2", "1<2\n3>2"),
+            ("<table><tr><th>a</th><th>b</th></tr></table>", "a b"), ("<span style=\"color: red\">a</span>", "a"), ("<ol reversed><li>a</li></ol>", "a"),
+            ("<b-tree>", "<b-tree>"), ("a <b = c> d", "a <b = c> d"), ("Set<ab>, Set<b>", "Set<ab>, Set<b>"),
         ])
     }
 
@@ -54,6 +58,7 @@ final class LabelTextTests: XCTestCase {
         check([
             ("fa:fa-car Car", "Car"), ("fab:fa-github", "github"), ("B fas:fa-spinner", "B"), ("fa:fa-car fa:fa-user", "car user"),
             ("a fa:fa-car b", "a b"), ("fa:x", "fa:x"), ("alfa:fa-car", "alfa:fa-car"), ("fa:fa-", "fa:fa-"),
+            ("fa:fa-address-book Book", "Book"), ("fak:fa-my_icon a", "a"), ("foo:fa-car", "foo:fa-car"), ("fas:spinner", "fas:spinner"),
         ])
     }
 

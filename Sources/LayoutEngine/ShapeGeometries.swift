@@ -42,6 +42,7 @@ struct NodeShapeGeometry: ShapeGeometry {
     case .polygon(let corners):
       let vertices = corners.map { Point(x: center.x + $0.x, y: center.y + $0.y) }
       return RayIntersection.rayPolygon(center: center, vertices: vertices, outside: outsidePoint)
+        ?? NodeShape.rectangle.geometry.intersect(center: center, size: size, outsidePoint: outsidePoint)
     case .box(let size, let radii):
       return RayIntersection.rayRoundedBox(center: center, size: size, radii: radii, outside: outsidePoint)
     }

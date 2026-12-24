@@ -114,19 +114,25 @@ private struct LabelReader {
 
   /// The name that starts here, in lower case. The longest one that counts has ten letters.
   private static func tagName(in text: Substring.UnicodeScalarView) -> String {
-    String(String.UnicodeScalarView(text.prefix(11).prefix { $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0)) })).lowercased()
+    String(String.UnicodeScalarView(text.prefix(11).prefix(while: isLetterOrDigit))).lowercased()
+  }
+
+  private static func isLetterOrDigit(_ character: Unicode.Scalar) -> Bool {
+    switch character {
+    case "a"..."z", "A"..."Z", "0"..."9": true
+    default: false
+    }
   }
 
   /// Leaves out a tag. A tag without its end stays, because it can be the `<T>` of a type, except if it has attributes.
   private mutating func skipTag() -> Bool {
     var after = rest.dropFirst()
-    let isEnd = after.first == "/"
-    if isEnd { after.removeFirst() }
+    if after.first == "/" { after.removeFirst() }
     let name = Self.tagName(in: after)
     guard Self.blocks.contains(name) || Self.inlines.contains(name) else { return false }
     after = after.dropFirst(name.count)
     guard let attributes = Self.skipAttributes(in: &after) else { return false }
-    guard isEnd || attributes > 0 || Self.empty.contains(name) || closedTags.contains(name) else { return false }
+    guard attributes > 0 || Self.empty.contains(name) || closedTags.contains(name) else { return false }
 
     rest = after
     if name == "br" {
@@ -200,7 +206,7 @@ private struct LabelReader {
     guard let colon = start.firstIndex(of: ":"), ["fa", "fab", "fak", "fal", "far", "fas", "fad", "fat"].contains(String(start[..<colon])) else { return false }
     let after = rest[rest.index(after: colon)...]
     guard after.starts(with: "fa-".unicodeScalars) else { return false }
-    let name = after.dropFirst(3).prefix { $0 == "-" || $0 == "_" || ($0.isASCII && ($0.properties.isAlphabetic || $0.properties.numericType != nil)) }
+    let name = after.dropFirst(3).prefix { $0 == "-" || $0 == "_" || Self.isLetterOrDigit($0) }
     guard !name.isEmpty else { return false }
     icons.append(String(String.UnicodeScalarView(name)))
     rest = rest[name.endIndex...]

@@ -227,6 +227,21 @@ final class ShapeGeometryTests: XCTestCase {
         }
     }
 
+    /// There is a border also for a box without a size, and for a line that comes from the middle.
+    func test_SG17_noDirectionAndNoSize() {
+        let center = Point(x: 7, y: -3), sizes = [0.0, 0.1, 40]
+        for shape in allShapes {
+            for size in sizes.flatMap({ width in sizes.map { Size(width: width, height: $0) } }) {
+                for (x, y) in [(0.0, 0.0), (90, 0), (0, 90), (-90, 0), (0, -90), (90, 90), (-90, 30)] {
+                    let border = shape.geometry.intersect(center: center, size: size, outsidePoint: Point(x: center.x + x, y: center.y + y))
+                    let reach = shape == .doubleCircle ? 4 + accuracy : accuracy, place = "\(shape) \(size.width)x\(size.height) from \(x) \(y)"
+                    XCTAssertLessThanOrEqual(abs(border.x - center.x), size.width / 2 + reach, place)
+                    XCTAssertLessThanOrEqual(abs(border.y - center.y), size.height / 2 + reach, place)
+                }
+            }
+        }
+    }
+
     /// `A>text]` in a flowchart: the notch is where the text begins.
     func test_SG17_notchOfTheFlag() {
         let flag = NodeShape.asymmetric.geometry, size = Size(width: 100, height: 40), center = Point(x: 0, y: 0)

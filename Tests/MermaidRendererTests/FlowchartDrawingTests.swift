@@ -161,6 +161,7 @@ final class FlowchartDrawingTests: XCTestCase {
     func test_MR27_subgraphThatComesTwice() {
         XCTAssertEqual(MermaidDrawing("flowchart\nsubgraph one\nA\nend\nB\nsubgraph one [Title]\nC\nend\nB --> C").tree, "one(A C) B")
         XCTAssertEqual(MermaidDrawing("flowchart\nsubgraph one\nA\nend\nB\nsubgraph one [Title]\nC\nend").nodeLabels["one"], "Title")
+        XCTAssertEqual(MermaidDrawing("flowchart\nsubgraph one\nA\nend\nsubgraph one\nB\nend\nsubgraph two\nC\nend").tree, "one(A B) two(C)")
         XCTAssertEqual(MermaidDrawing("flowchart\nsubgraph one\nA\nsubgraph one\nB\nend\nend").tree, "one(A B)")
         XCTAssertEqual(MermaidDrawing("flowchart\nsubgraph one\nsubgraph two\nA\nend\nend\nsubgraph two\nsubgraph one\nB\nend\nend").tree, "one(two(A) B)")
     }
@@ -218,6 +219,21 @@ final class FlowchartDrawingTests: XCTestCase {
             XCTAssertEqual(size.height - b.maxY, try XCTUnwrap(plain.layout).size.height - plain.node("B").frame.maxY, accuracy: 0.01)
         }
         XCTAssertEqual(MermaidDrawing("---\ntitle: \"\"\n---\n\(text)").nodes.count, 2)
+    }
+
+    /// A subgraph without an ID has its title as ID. That can be any text.
+    func test_MR31_titleDoesNotTakeTheIdOfASubgraph() throws {
+        let drawing = MermaidDrawing("---\ntitle: T\n---\nflowchart\nsubgraph \"\ntitle\"\nA\nend\nsubgraph \"\npicture\"\nB\nend")
+        XCTAssertEqual(drawing.tree, "\ntitle(A) \npicture(B) \n\ntitle")
+        XCTAssertEqual(drawing.nodes.map { drawing.nodeLabels[$0.id] }, ["title", "A", "picture", "B", "T"])
+    }
+
+    func test_MR32_marginOfThePicture() throws {
+        for title in ["", "---\ntitle: T\n---\n"] {
+            let drawing = MermaidDrawing("\(title)flowchart LR\nA --> B"), size = try XCTUnwrap(drawing.layout).size
+            let frame = drawing.nodes.map(\.frame).reduce(CGRect.null) { $0.union($1) }
+            XCTAssertEqual([frame.minX, frame.minY, size.width - frame.maxX, size.height - frame.maxY], [8, 8, 8, 8], title)
+        }
     }
 
     /// Nothing is drawn beyond the edge of the picture.
