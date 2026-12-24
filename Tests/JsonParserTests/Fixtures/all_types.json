@@ -1,0 +1,1 @@
+{"string": "hello", "integer": 42, "decimal": 3.14, "bool_true": true, "bool_false": false, "null_val": null, "empty_object": {}, "empty_array": []}
