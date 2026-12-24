@@ -1,0 +1,5 @@
+label,int_val,double_val,bool_val,date_val,null_val,string_val
+row1,42,3.14,true,2026-03-31,,hello
+row2,-7,1.5e10,false,2026-03-31T14:30:00Z,null,world
+row3,0,.5,TRUE,2026-01-01,NA,"quoted string"
+row4,100,10.0,False,2026-12-25,N/A,007
