@@ -47,6 +47,7 @@ final class FlowchartArrowTests: XCTestCase {
             "-. yes .->": "none dotted arrow", "-. yes .-": "none dotted none", "-.yes.->": "none dotted arrow",
             "-. yes -.->": "none dotted arrow", "-. yes ..->": "none dotted arrow", "<-. yes .->": "arrow dotted arrow",
             "o-. yes .-o": "circle dotted circle",
+            "-- yes x--x": "cross solid cross", "-- yes <-->": "arrow solid arrow", "== yes o==o": "circle thick circle",
         ]
         for (arrow, meaning) in meanings {
             XCTAssertEqual(arrows("A \(arrow) B"), ["A \(meaning) B: yes"], arrow)
@@ -64,6 +65,7 @@ final class FlowchartArrowTests: XCTestCase {
             XCTAssertEqual(arrows("A -- \(text) --> B"), ["A none solid arrow B: \(text)"], text)
         }
         XCTAssertEqual(arrows("A -. v1.2, or a.b. .-> B"), ["A none dotted arrow B: v1.2, or a.b."])
+        for text in ["x", "o", "a <"] { XCTAssertEqual(arrows("A -. \(text).-> B"), ["A none dotted arrow B: \(text)"], text) }
         XCTAssertEqual(arrows("A == a = b --> c ==> B"), ["A none thick arrow B: a = b --> c"])
     }
 
@@ -88,6 +90,15 @@ final class FlowchartArrowTests: XCTestCase {
             XCTAssertEqual(diagram?.edges.last?.from, "X", statement)
             XCTAssertEqual(diagnostics.errors.count, 1, statement)
             XCTAssertEqual(diagnostics.errors.first?.range.start.line, 1, statement)
+        }
+    }
+
+    func test_FP39_nothingBehindTheArrow() {
+        for arrow in ["-->", "-- yes -->", "x== yes ==x", "-->|yes|"] {
+            let diagnostics = parseFlowchart("A \(arrow)\nB").diagnostics
+            XCTAssertEqual(diagnostics.map(\.message), ["Expected target node after arrow"], arrow)
+            XCTAssertEqual(diagnostics.map(\.range.start.column), [2], arrow)
+            XCTAssertEqual(diagnostics.map(\.range.end.column), [arrow == "-->|yes|" ? 5 : 2 + arrow.count], arrow)
         }
     }
 

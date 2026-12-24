@@ -95,7 +95,7 @@ final class StateListTests: XCTestCase {
     // MARK: - STP-60 Names
 
     func test_STP60_namesWithDigitsAndSigns() {
-        for name in ["1", "2.5", "s.1", "a/b", "R&D", "1a", "a-b", "end", "click", "ä1"] {
+        for name in ["1", "2.5", "s.1", "a/b", "R&D", "1a", "a-b", "a-1.5", "a*b", "a$b", "end", "click", "ä1", "#lt;x"] {
             XCTAssertEqual(states("\(name) --> Z"), [name, "Z"], name)
             XCTAssertEqual(states("Z --> \(name)"), ["Z", name], name)
             XCTAssertEqual(states("\(name) : text"), ["\(name): text"], name)
@@ -104,6 +104,11 @@ final class StateListTests: XCTestCase {
             XCTAssertEqual(parse("note left of \(name) : text").diagram?.notes.map(\.stateId), [name], name)
             XCTAssertTrue(parse("\(name) --> Z").diagnostics.isEmpty, name)
         }
+    }
+
+    /// `[*]` is the start or the end of an arrow, not a state.
+    func test_STP09_STP10_startAndEnd() {
+        XCTAssertEqual(states("[*] --> A\nA --> [*]\nstate C {\n[*] --> B\n--\nB --> [*]\n}"), ["A", "C composite {B} {B}"])
     }
 
     // MARK: - STP-51, GP-42 to GP-44

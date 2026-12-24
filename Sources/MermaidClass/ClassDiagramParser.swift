@@ -214,9 +214,9 @@ private struct ClassParserState {
   // MARK: - Body Parsing
 
   mutating func parseBody(insideNamespace: Bool) {
-    while !isAtEnd {
+    while true {
       skipTriviaAndNewlines()
-      if isAtEnd || (insideNamespace && current.kind == .braceClose) { break }
+      if isAtEnd || (insideNamespace && current.kind == .braceClose) { return }
 
       if case .kwNamespace = current.kind {
         parseNamespace()
@@ -337,9 +337,7 @@ private struct ClassParserState {
     let generic = parseGeneric()
     let label = parseLabel()
     let styleClasses = parseStyleClasses()
-    let reference = ClassReference(name: name, generic: generic, label: label, styleClasses: styleClasses, range: range(from: start))
-    skipTrivia()
-    return reference
+    return ClassReference(name: name, generic: generic, label: label, styleClasses: styleClasses, range: range(from: start))
   }
 
   /// Adds the class to the diagram, with what stands beside its name. Only for a statement that is understood.
@@ -358,7 +356,7 @@ private struct ClassParserState {
     case .identifier(let name) where current.lexeme.hasPrefix("`"):
       advance()
       return name
-    case .integerLiteral, .floatLiteral, .text:
+    case .integerLiteral, .floatLiteral:
       break
     default:
       if !current.isWord { return nil }
@@ -368,12 +366,12 @@ private struct ClassParserState {
     return name
   }
 
-  /// `~T~` after a name. The type reaches up to the last `~` in front of a bracket, a `:`, a text or an arrow.
+  /// `~T~` after a name. The type reaches up to the last `~` in front of a `{`, a `:`, a quoted text or an arrow.
   mutating func parseGeneric() -> String? {
     guard case .tilde = current.kind else { return nil }
     let rest = tokens[position...].prefix { token in
       switch token.kind {
-      case .newline, .semicolon, .braceOpen, .bracketOpen, .colon, .stringLiteral, .eof: false
+      case .newline, .semicolon, .braceOpen, .colon, .stringLiteral: false
       default: token.kind.relationship == nil
       }
     }
@@ -407,12 +405,9 @@ private struct ClassParserState {
   mutating func parseStyleClasses() -> [String] {
     var names: [String] = []
     while true {
-      let start = position
       skipTrivia()
-      guard (0..<3).allSatisfy({ peek(ahead: $0)?.kind == .colon }) else {
-        position = start
-        return names
-      }
+      let start = position
+      guard (0..<3).allSatisfy({ peek(ahead: $0)?.kind == .colon }) else { return names }
       position += 3
       skipTrivia()
       guard let name = consumeName() else {
@@ -457,7 +452,7 @@ private struct ClassParserState {
     }
 
     let isMethod: Bool
-    var name: String
+    let name: String
     var type: String?
     var parameters: [MethodParameter]?
 
@@ -483,7 +478,6 @@ private struct ClassParserState {
       (type, name) = splitTypeAndName(memberText)
     }
 
-    if name.isEmpty { name = memberText }
     guard !name.isEmpty else {
       diagnostics.warnUnrecognized(tokens[start..<position])
       return nil

@@ -45,6 +45,14 @@ final class ClassRelationTests: XCTestCase {
             relations("A --order\nA --o order\nfoo--bar\no --> x\nA o--o o\nA..other\nA \"1\"--o\"2\" B"),
             ["A -- order", "A --o order", "foo -- bar", "o --> x", "A o--o o", "A .. other", "A \"1\" --o \"2\" B"]
         )
+        XCTAssertEqual(parseClassDiagram("A --order\nA..other").diagram?.relationships.map(\.type), [.link, .dashed])
+    }
+
+    func test_CP32_arrowsWithoutBlanks() {
+        for arrow in ["-->", "--|>", "--*", "--()", "..>", "..|>", "..*", "..()", "<|--", "*--", "--"] {
+            XCTAssertEqual(relations("A\(arrow)B"), ["A \(arrow) B"], arrow)
+            XCTAssertEqual(parseClassDiagram("A\(arrow)B").diagram?.relationships.map(\.type), parseClassDiagram("A \(arrow) B").diagram?.relationships.map(\.type), arrow)
+        }
     }
 
     // MARK: - CP-36, CP-37, CP-60, CP-64 What stands beside the names

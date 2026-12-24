@@ -417,9 +417,8 @@ private struct Scanner {
   mutating func scanStringLiteral() -> MermaidToken {
     let startPos = currentPosition
     let startIdx = index
-    let isMarkdown = peek(ahead: 1) == "`"
+    let isMarkdown = peek(ahead: 1) == "`" && peek(ahead: 2) != "\"" // a text of one backtick is no Markdown
     advance() // consume opening "
-    if isMarkdown { advance() } // consume `
 
     let end = endOfString(isMarkdown: isMarkdown)
     while index < end {
@@ -448,7 +447,7 @@ private struct Scanner {
         continue
       case "\"":
         let isClosing = isMarkdown
-          ? next > index && scalars[scalars.index(before: next)] == "`"
+          ? scalars[scalars.index(before: next)] == "`"
           : lineEnd == nil || closesLabel(at: after)
         if isClosing { return after }
         if let lineEnd { return lineEnd }
@@ -1342,7 +1341,7 @@ private extension MermaidTokenKind {
   /// Whether a node comes next in a flowchart, and not an arrow. Nil if this token changes nothing about that.
   var isFollowedByNode: Bool? {
     switch self {
-    case .whitespace, .lineComment, .directiveOpen, .directiveContent, .directiveClose: nil
+    case .whitespace, .directiveOpen, .directiveContent, .directiveClose: nil
     case .newline, .semicolon, .arrow, .ampersand, .pipe: true
     default: false
     }

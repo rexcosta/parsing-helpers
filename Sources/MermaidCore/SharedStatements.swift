@@ -50,7 +50,7 @@ package extension ArraySlice where Element == MermaidToken {
         action = .url(url)
       } else if word == "call", let callback = name() {
         action = .callback(callback)
-        if rest.first?.kind == .parenOpen, rest.dropFirst().first?.kind == .parenClose { rest = rest.dropFirst(2) }
+        if rest.prefix(2).map(\.kind) == [.parenOpen, .parenClose] { rest = rest.dropFirst(2) }
       } else {
         action = .callback(word)
       }

@@ -458,6 +458,7 @@ private struct StateParserState {
   }
 
   /// Parses the regions after the first one, each from its `--` on. What `body` has so far is the first region.
+  /// `body` lets go of the regions that it has already, so that the list can grow without a copy.
   mutating func parseFurtherRegions(of body: inout StateBody, from bodyStart: Int) {
     var regions = body.regions ?? []
     body.regions = nil
@@ -749,7 +750,6 @@ private struct StateParserState {
   /// A name reaches up to a blank, a `:`, a bracket or an arrow: `A`, `1`, `s.1` or `R&D`.
   mutating func consumeName() -> String? {
     switch current.kind {
-    case .kwEndNote: return nil
     case .integerLiteral, .floatLiteral, .text: break
     default: if !current.isWord { return nil }
     }

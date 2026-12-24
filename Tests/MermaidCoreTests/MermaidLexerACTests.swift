@@ -393,6 +393,14 @@ struct MermaidLexerACTests {
     }
   }
 
+  @Test("LX-38: a single backtick in quotes is a plain text", arguments: ["", "flowchart LR\n", "classDiagram\n"])
+  func lx38_oneBacktick(declaration: String) {
+    let tokens = kinds("\(declaration)\"`\" \"``\" \"`a`\"").filter { if case .whitespace = $0 { false } else { true } }
+    #expect(tokens.suffix(4) == [
+      .stringLiteral("\"`\""), .markdownStringLiteral("\"``\""), .markdownStringLiteral("\"`a`\""), .eof,
+    ])
+  }
+
   // MARK: - LX-40: Empty string literal
 
   @Test("LX-40: Empty string literal is valid")
@@ -560,6 +568,25 @@ struct MermaidLexerACTests {
       let tokens = kinds("\(declaration)\n\(keyword)\nX --> Y : a")
       #expect(tokens.map { $0 == .identifier(keyword) ? .identifier("word") : $0 } == other, "\(keyword)")
     }
+  }
+
+  @Test("LX-59: Only the first diagram keyword of a line counts")
+  func lx59_twoDiagramKeywordsOnOneLine() {
+    #expect(words("flowchart gantt\nA --> B") == [
+      .kwFlowchart, .identifier("gantt"), .newline, .identifier("A"), .arrow("-->"), .identifier("B"), .eof,
+    ])
+  }
+
+  /// The tokens without blanks.
+  private func words(_ source: String) -> [MermaidTokenKind] {
+    kinds(source).filter { if case .whitespace = $0 { false } else { true } }
+  }
+
+  @Test("LX-59: A directive does not change what comes next in a flowchart")
+  func lx59_directiveInAStatement() {
+    let tokens = words("flowchart LR\nA --> %%{init: {}}%%x-->B")
+    #expect(tokens.suffix(4) == [.identifier("x"), .arrow("-->"), .identifier("B"), .eof])
+    #expect(words("flowchart LR\nA %%{init: {}}%%x--x B").suffix(3) == [.arrow("x--x"), .identifier("B"), .eof])
   }
 
   @Test("LX-65: Mode switch occurs at newline after declaration")

@@ -67,6 +67,28 @@ final class FlowchartSubgraphTests: XCTestCase {
         }
     }
 
+    /// Only quotes around the whole name go away.
+    func test_FP45_quotesInAName() {
+        for name in ["say \"yes\"", "\"yes\" or no", "`yes` or \"no\""] {
+            let subgraphs = parseFlowchart("subgraph \(name)\nA\nend").diagram?.subgraphs
+            XCTAssertEqual(subgraphs?.map(\.id), [name])
+            XCTAssertEqual(subgraphs?.map(\.label), [nil], name)
+        }
+    }
+
+    func test_FP44_endOfTheHeader() {
+        for text in ["subgraph one; A --> B; B --> C; end", "subgraph one %% text\nA --> B\nB --> C\nend"] {
+            let (diagram, diagnostics) = parseFlowchart("\(text)\nD")
+            XCTAssertEqual(diagram?.subgraphs.map(\.id), ["one"], text)
+            XCTAssertEqual(diagram?.subgraphs.map(\.label), [nil], text)
+            XCTAssertEqual(diagram?.subgraphs.map(\.nodeIds), [["A", "B", "C"]], text)
+            XCTAssertEqual(diagram?.nodes.map(\.id), ["A", "B", "C", "D"], text)
+            XCTAssertTrue(diagnostics.isEmpty, text)
+        }
+        XCTAssertEqual(parseFlowchart("subgraph one").diagram?.subgraphs.map(\.id), ["one"])
+        XCTAssertEqual(parseFlowchart("subgraph one").diagnostics.map(\.code), [MermaidDiagnosticCode.unclosedBlock.rawValue])
+    }
+
     /// Without a name there is nothing to show as a title.
     func test_subgraphWithoutAName() {
         let subgraphs = parseFlowchart("subgraph\nA\nend\nsubgraph\nB\nend").diagram?.subgraphs ?? []

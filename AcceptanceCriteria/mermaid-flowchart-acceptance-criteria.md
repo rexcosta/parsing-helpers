@@ -81,7 +81,7 @@
 | FP-19 | `subgraph` as a node ID: if `subgraph` appears as a bare identifier outside of subgraph-opening position, it is treated as a node ID; at the start of a statement, it opens a subgraph block |
 | FP-20 | Node ID containing adjacent hyphens (e.g., `my--node`): the lexer's longest-match for arrows takes precedence; `my--node` is not treated as a single node ID because `--` begins arrow token scanning, splitting the input into multiple tokens |
 | FP-21 | Empty label `A[]` is valid: creates a node with ID `A`, shape `.rectangle`, and empty label |
-| FP-22 | Label containing shape delimiters `A[text [with] brackets]`: the parser matches the outermost delimiter pair; inner brackets are part of the label text. If an inner bracket has no partner, the first closing one ends the label |
+| FP-22 | Label containing shape delimiters `A[text [with] brackets]`: the parser matches the outermost delimiter pair; inner brackets are part of the label text. If an inner bracket has no partner, the last closing one in front of the next arrow, `&`, `;` or line break ends the label |
 | FP-23 | Label containing line breaks `A[line1<br>line2]`: the label is parsed as structured content with `[.text("line1"), .lineBreak, .text("line2")]` |
 | FP-24 | Very long labels (>1000 characters): the parser accepts them without truncation; label length limits are a rendering concern |
 | FP-72 | The delimiter counts, and not the token it is in: `A[f(x)]` and `A[src/]` are rectangles with the labels `f(x)` and `src/`. A label without its closing delimiter reaches to the end of the line and produces a `syntaxError` |

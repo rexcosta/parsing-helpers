@@ -77,6 +77,20 @@ final class FlowchartNodeTests: XCTestCase {
         XCTAssertEqual(nodes("A(a (b) & B(c); C"), ["A roundedRect: a (b", "B roundedRect: c", "C"])
         XCTAssertEqual(nodes("A(a (b); B(c)"), ["A roundedRect: a (b", "B roundedRect: c"])
         XCTAssertEqual(nodes("A(a (b)"), ["A roundedRect: a (b"])
+        XCTAssertEqual(nodes("A(a ( b (c) d) --> B"), ["A roundedRect: a ( b (c) d", "B"])
+        XCTAssertEqual(parseFlowchart("A(a (b):::red --> B").diagram?.nodes.map(\.styleClasses), [["red"], []])
+        // The label of the next node does not close this one
+        for separator in ["-->", "&", ";"] {
+            XCTAssertEqual(nodes("A(sad :() \(separator) B[happy :)]"), ["A roundedRect: sad :(", "B rectangle: happy :)"], separator)
+        }
+        XCTAssertEqual(nodes("A[(a)]b] --> B"), ["A cylinder: a"])
+        XCTAssertEqual(nodes("A(\"`a (`\") b)"), ["A roundedRect: \"`a (`\""])
+    }
+
+    func test_FP22_quotesInALabel() {
+        for label in ["say \"yes\"", "\"no\" way", "\"`\"One\" two`\"", "\"a\"\t"] {
+            XCTAssertEqual(nodes("A[\(label)] --> B"), ["A rectangle: \(label)", "B"], label)
+        }
     }
 
     func test_FP72_labelOverSeveralLines() {
@@ -84,6 +98,9 @@ final class FlowchartNodeTests: XCTestCase {
         XCTAssertEqual(diagram?.nodes.map(\.label), ["\"`One\n  **two**`\"", "\"one\n  two\"", nil])
         XCTAssertEqual(diagram?.edges.map(\.range.start.line), [1, 4])
         XCTAssertTrue(diagnostics.isEmpty)
+        for lineBreak in ["\r", "\r\n", "\n"] {
+            XCTAssertEqual(parseFlowchart("A[\"one\(lineBreak)two\"\t]\nB").diagram?.nodes.map(\.range.start.line), [1, 3], lineBreak.debugDescription)
+        }
     }
 
     func test_FP72_labelThatNeverEnds() {
@@ -112,6 +129,7 @@ final class FlowchartNodeTests: XCTestCase {
         XCTAssertEqual(edges?.map(\.to), ["B", "C", "C"])
         XCTAssertEqual(edges?.map(\.label), [nil, "yes ==x", nil])
         XCTAssertEqual(nodes("A e1@--> B"), ["A", "B"])
+        XCTAssertEqual(parseFlowchart("A e1@B").diagnostics.map(\.message), ["Unrecognized text 'e1@B' is left out of the diagram"])
     }
 
     /// An id belongs to one edge, also between groups of nodes.
@@ -133,7 +151,8 @@ final class FlowchartNodeTests: XCTestCase {
     }
 
     func test_EH11_everyLeftoverIsReported() {
-        for (statement, rest) in [("A@{ shape: docs } B", "B"), ("end", "end"), ("end --> B", "end --> B"), ("subgraph s [T] more\nA\nend", "more")] {
+        for (statement, rest) in [("A@{ shape: docs } B", "B"), ("A@B", "@B"), ("A:::", ":::"), ("A::: --> B", "::: --> B"),
+            ("A x~~~ B", "x~~~ B"), ("direction", "direction"), ("direction LR A --> B", "A --> B"), ("end", "end"), ("end --> B", "end --> B"), ("subgraph s [T] more\nA\nend", "more")] {
             let diagnostics = parseFlowchart("\(statement)\nX --> Y").diagnostics
             XCTAssertEqual(diagnostics.all.last?.message, "Unrecognized text '\(rest)' is left out of the diagram", statement)
             XCTAssertFalse(diagnostics.hasErrors, statement)

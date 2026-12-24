@@ -606,7 +606,7 @@ Text alias tokens for cardinality:
 | ID | Criteria |
 |----|----------|
 | LX-58 | The lexer begins in a `neutral` mode that recognizes frontmatter, directives, comments, and diagram declaration keywords |
-| LX-59 | After the diagram declaration keyword is recognized, the lexer switches to a diagram-specific mode: `flowchart`, `sequence`, `classDiagram`, `stateDiagram`, `erDiagram`, `gitgraph`, `timeline`, or `gantt`. Inside of a diagram the declaration keywords are identifiers |
+| LX-59 | After the diagram declaration keyword is recognized, the lexer switches to a diagram-specific mode: `flowchart`, `sequence`, `classDiagram`, `stateDiagram`, `erDiagram`, `gitgraph`, `timeline`, or `gantt`. Inside of a diagram, and behind the declaration on its line, the declaration keywords are identifiers |
 | LX-60 | In `flowchart` mode: `\|` is `pipe`, `{` is `braceOpen`, `-->` is `arrowSolid`, `--` within body is part of edge syntax |
 | LX-61 | In `sequence` mode: `-->` is `seqArrowDotted`, `->>` is `seqArrowSolidFilled`, `+`/`-` after actor name are activation/deactivation shorthand |
 | LX-62 | In `classDiagram` mode: `-->` is `classArrowAssociation`, `<\|--` is `classArrowInherit`, `~` is generic delimiter, `..` is dashed link |
@@ -707,8 +707,8 @@ These rules apply across **all** diagram types. The parser consumes the token st
 | GP-17 | `TB` and `TD` are equivalent (both mean top-to-bottom) |
 | GP-18 | If no direction is specified, the default depends on the diagram type (flowchart: `TD`, class/state/ER: `TB`) |
 | GP-19 | The direction modifier on the diagram declaration line (e.g., `flowchart LR`) is syntactic sugar for an implicit `direction LR` statement |
-| GP-20 | Direction modifiers are case-sensitive and must be uppercase |
-| GP-21 | An unrecognized direction modifier produces a `syntaxError` diagnostic; the parser falls back to the default direction |
+| GP-20 | Direction modifiers are read in upper and lower case |
+| GP-21 | An unrecognized direction modifier has no effect. Class diagrams report it as an `invalidDirection` error, the other diagrams as EH-11 says |
 
 ### 5.5 Keyword Case Sensitivity
 
@@ -718,7 +718,7 @@ These rules apply across **all** diagram types. The parser consumes the token st
 | GP-23 | Block keywords are case-sensitive: `subgraph`, `end`, `loop`, `alt`, `else`, `opt`, `par`, `and`, `critical`, `option`, `break`, `state`, `namespace` |
 | GP-24 | The `Note` keyword in sequence diagrams is case-sensitive: `Note` (capital N) is required |
 | GP-25 | Node IDs, participant names, class names, state IDs, and entity names are case-sensitive |
-| GP-26 | Direction modifiers (`TB`, `TD`, `BT`, `RL`, `LR`) are case-sensitive and must be uppercase |
+| GP-26 | Direction modifiers (`TB`, `TD`, `BT`, `RL`, `LR`) are not case-sensitive (GP-20) |
 
 ### 5.6 Style and Class Statement Parsing
 

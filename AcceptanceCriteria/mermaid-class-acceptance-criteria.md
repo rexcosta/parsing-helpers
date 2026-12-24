@@ -51,7 +51,7 @@
 |----|----------|
 | CP-11 | Class name containing only underscores or hyphens: valid identifier per lexer rules |
 | CP-64 | A class name reaches up to a blank, a bracket, a `:` or an arrow, and may have digits, dots and hyphens: `1`, `a.b`, `a-b`. Keywords such as `end` are class names too, where the text expects one. Between backticks a name can be any text on one line: `` `Animal class!` `` |
-| CP-12 | Class with generics: `class List~int~` — the `~int~` is parsed as a generic type parameter; the AST stores `id: "List"` with a `Generic` field `{baseType: "List", typeParameter: "int"}`. A relationship, a note or an annotation can name the class like this too |
+| CP-12 | Class with generics: `class List~int~` — the `~int~` is parsed as a generic type parameter; the AST stores `id: "List"` with a `Generic` field `{baseType: "List", typeParameter: "int"}`. The type reaches to the last `~` in front of a `{`, a `:`, a quoted text, an arrow or the end of the statement, so it can have brackets and other types in it (`List~int[]~`, `Map~K, List~V~~`). A relationship, a note or an annotation can name the class like this too |
 | CP-12a | `ClassDefinition.generic` field — `class List~T~` produces `ClassDefinition(id: "List", generic: Generic(baseType: "List", typeParameter: "T"))` |
 | CP-13 | Empty class body: `class Foo { }` is valid; produces a class with zero members |
 | CP-14 | Class with only methods: all lines containing `()` are parsed as methods |
@@ -80,7 +80,7 @@
 | CP-27 | Method with complex parameters: `+method(List~int~ param)` — the generic type is resolved within the parameter |
 | CP-28 | Member name containing special characters: the parser accepts the member text as a raw string if it doesn't match standard member syntax |
 | CP-29 | Both `*` and `$` on a member: `+method()$ *` — both classifiers are applied; the parser stores the last or combines them (define precedence: `abstract` wins if both present, or store as compound) |
-| CP-30 | Member line with only whitespace inside a class body: ignored (no AST node produced). A line with only `+`, `*` or another sign is no member either; it is reported as EH-11 says |
+| CP-30 | Member line with only whitespace inside a class body: ignored (no AST node produced). A line without a name, such as `+`, `*` or `+(int a) int`, is no member either; it is reported as EH-11 says |
 | CP-31 | Member with no visibility prefix and no type: `memberName` — parsed as attribute with `visibility: nil`, `type: nil`, `name: "memberName"` |
 
 ### 8.4 Relationship Parsing

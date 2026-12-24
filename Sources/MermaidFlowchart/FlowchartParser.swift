@@ -176,7 +176,7 @@ private struct FlowchartParserState {
     var subgraphs: [FlowchartSubgraph] = []
     var ownDirection: FlowchartDirection? // has no effect outside of a subgraph
 
-    parseBody(nodeIds: &nodeIds, edges: &edges, subgraphs: &subgraphs, direction: &ownDirection, terminator: nil)
+    parseBody(nodeIds: &nodeIds, edges: &edges, subgraphs: &subgraphs, direction: &ownDirection, insideSubgraph: false)
 
     let endRange = position > 0 ? tokens[position - 1].range : startRange
     let diagramRange = SourceRange(start: startRange.start, end: endRange.end)
@@ -219,14 +219,11 @@ private struct FlowchartParserState {
     edges: inout [FlowchartEdge],
     subgraphs: inout [FlowchartSubgraph],
     direction: inout FlowchartDirection?,
-    terminator: MermaidTokenKind?
+    insideSubgraph: Bool
   ) {
-    while !isAtEnd {
+    while true {
       skipTriviaAndNewlines()
       if isAtEnd { break }
-
-      // Check for terminator (end keyword for subgraphs)
-      if let terminator, current.kind == terminator { break }
 
       // Check for subgraph
       if case .kwSubgraph = current.kind {
@@ -236,14 +233,11 @@ private struct FlowchartParserState {
         continue
       }
 
-      // Check for end keyword outside subgraph (stray end)
       if case .kwEnd = current.kind {
-        if terminator == nil {
-          // Stray end at top level
-          skipUnrecognized()
-          continue
-        }
-        break
+        if insideSubgraph { break }
+        // Stray end at top level
+        skipUnrecognized()
+        continue
       }
 
       // Parse style/classDef/class/click/linkStyle statements
@@ -464,30 +458,28 @@ private struct FlowchartParserState {
     guard let first = shapes.first, let closer = first.close.last else { return (.default, nil) }
     let opener: Character = closer == "]" ? "[" : closer == ")" ? "(" : "{"
     let opening = advance()
+    let start = position
 
     var label = ""
     var openBrackets = 0
     // Where the label ends if a bracket in it has no partner.
-    var firstEnd: (position: Int, shape: FlowchartNodeShape, label: String)?
+    var lastEnd: (position: Int, close: String, shape: FlowchartNodeShape)?
 
     while !isAtEnd, current.kind != .newline {
-      if firstEnd != nil, current.separatesNodes { break }
+      if lastEnd != nil, current.separatesNodes { break }
       let token = advance()
       label += token.lexeme
       if token.isString { continue }
       for character in token.lexeme { openBrackets += character == opener ? 1 : character == closer ? -1 : 0 }
       // The lexer joins brackets, so `)]` can end a rectangle whose text ends with `)`.
       guard let match = shapes.first(where: { label.hasSuffix($0.close) }) else { continue }
-      let isLast = openBrackets + match.close.count(where: { $0 == closer }) <= 0
-      guard isLast || firstEnd == nil else { continue }
-      let text = String(label.dropLast(match.close.count))
-      if isLast { return (match.shape, text) }
-      firstEnd = (position, match.shape, text)
+      lastEnd = (position, match.close, match.shape)
+      if openBrackets + match.close.count(where: { $0 == closer }) <= 0 { break }
     }
 
-    if let firstEnd {
-      position = firstEnd.position
-      return (firstEnd.shape, firstEnd.label)
+    if let (end, close, shape) = lastEnd {
+      position = end
+      return (shape, String(tokens[start..<end].map(\.lexeme).joined().dropLast(close.count)))
     }
     diagnostics.append(.error(
       "The label of '\(id)' is not closed; expected '\(first.close)'",
@@ -675,7 +667,7 @@ private struct FlowchartParserState {
     var subgraphs: [FlowchartSubgraph] = []
     var direction: FlowchartDirection?
 
-    parseBody(nodeIds: &nodeIds, edges: &edges, subgraphs: &subgraphs, direction: &direction, terminator: .kwEnd)
+    parseBody(nodeIds: &nodeIds, edges: &edges, subgraphs: &subgraphs, direction: &direction, insideSubgraph: true)
 
     // Expect end
     if case .kwEnd = current.kind {
