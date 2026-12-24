@@ -242,11 +242,22 @@ final class LayeredPictureTests: XCTestCase {
         XCTAssertEqual(abs(there[0].x - back[0].x), 10, accuracy: 0.01)
     }
 
+    /// Two arrows with texts meet at B. A stands right above it, so its arrow is straight from end to end.
+    func test_wholeLinesAreStraightBeforeTheirParts() {
+        let text = LabelSize(width: 30, height: 16)
+        for routing in [EdgeRouting.orthogonal, .polyline] {
+            let options = LayoutOptions(edgeRouting: routing, layeredOptions: LayeredOptions(nodePlacement: .simple))
+            let picture = draw([box("left"), box("A"), box("far"), box("B")], [arrow("far>B", label: text), arrow("A>B", label: text)], options)
+            XCTAssertEqual(picture.problems, [])
+            XCTAssertEqual(picture.line("A>B").count, 2, "\(routing)")
+        }
+    }
+
     func test_linesHaveNoNeedlessBends() {
         // Arrows, boxes without an arrow, and the bends that the arrows need together.
         let graphs: [([String], String, Int)] = [
-            (["A>B", "A>B", "A>B*"], "C", 2), (["A>B", "A>B*", "A>C"], "", 4), (["A>B", "A>B", "A>C", "A>C"], "", 2),
-            (["A>B", "A>B", "A>C", "A>C*"], "", 4), (["A>B", "A>C", "A>C*"], "D", 4), (["B>C", "B>C", "B>D"], "A", 4),
+            (["A>B", "A>B", "A>B*"], "C", 0), (["A>B", "A>B*", "A>C"], "", 4), (["A>B", "A>B", "A>C", "A>C"], "", 0),
+            (["A>B", "A>B", "A>C", "A>C*"], "", 4), (["A>B", "A>C", "A>C*"], "D", 4), (["B>C", "B>C", "B>D"], "A", 2),
             (["B>A", "D>A", "D>A", "D>B"], "C", 4)
         ]
         for (arrows, boxes, bends) in graphs {

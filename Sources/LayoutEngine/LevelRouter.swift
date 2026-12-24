@@ -17,8 +17,6 @@ struct LevelRouter {
   private let routing: EdgeRouting
   /// The middle of each vertex, across the flow.
   private var places: [Double]
-  /// The number of each vertex in its row.
-  private var position: [Int]
   /// The middle of the title, if there is one.
   private var titlePlace: Double?
   private var rowOfVertex: [Int]
@@ -26,10 +24,11 @@ struct LevelRouter {
   /// Where each segment leaves the upper row, and where it enters the lower one.
   private var upperEnds: [Double]
   private var lowerEnds: [Double]
-  /// Where these ends could be for a straight line. An end at a lane or at a border, or one that several lines share, has
-  /// only one place.
+  /// Where these ends could be for a straight line. An end that several lines share has only one place.
   private var upperRanges: [ClosedRange<Double>]
   private var lowerRanges: [ClosedRange<Double>]
+  /// What meets the sides of the boxes, from left to right.
+  private var sides: [[SideItem]] = []
   /// The bends of each segment.
   private var bends: [[Spot]]
 
@@ -39,12 +38,8 @@ struct LevelRouter {
     self.spacing = spacing
     self.routing = routing
     rowOfVertex = Array(repeating: 0, count: level.vertices.count)
-    position = rowOfVertex
     for (row, vertices) in level.rows.enumerated() {
-      for (place, vertex) in vertices.enumerated() {
-        rowOfVertex[vertex] = row
-        position[vertex] = place
-      }
+      for vertex in vertices { rowOfVertex[vertex] = row }
     }
     upperEnds = Array(repeating: 0, count: level.segments.count)
     lowerEnds = upperEnds
@@ -55,9 +50,11 @@ struct LevelRouter {
 
   mutating func route() -> LayeredLevel.Result {
     placeEnds()
-    straightenLanes()
-    if let title = level.title { keepClear(of: title) }
-    placeEnds()
+    straightenLines()
+    if let title = level.title {
+      keepClear(of: title)
+      straightenLines()
+    }
     var along = 0.0
     for (row, vertices) in level.rows.enumerated() {
       rowStarts.append(along)
@@ -99,83 +96,57 @@ struct LevelRouter {
     titlePlace = middle
   }
 
-  // MARK: - Lanes
+  // MARK: - Straight lines
 
-  /// Moves lanes in line with the ends above and below them, or with one of them, if their neighbours leave room for it.
-  private mutating func straightenLanes() {
-    for cable in level.cables {
-      let path = level.paths[cable[0]]
-      var first = 0
-      while first < path.count {
-        guard level.vertices[path[first]].isLane else {
-          first += 1
-          continue
-        }
-        let own = places[path[first]]
-        var last = first
-        while last + 1 < path.count, level.vertices[path[last + 1]].isLane, abs(places[path[last + 1]] - own) < 1e-6 { last += 1 }
-
-        func nearest(in range: ClosedRange<Double>, margin: Double = 0) -> Double {
-          let margin = min(margin, (range.upperBound - range.lowerBound) / 2)
-          return max(range.lowerBound + margin, min(range.upperBound - margin, own))
-        }
-        func isNearer(_ a: Double, _ b: Double) -> Bool { abs(a - own) < abs(b - own) }
-        let ends = [first > 0 ? target(of: cable, first - 1, .upper) : nil, last < path.count - 1 ? target(of: cable, last, .lower) : nil]
-          .compactMap { $0 }
-        var wishes: [Double] = []
-        if ends.count == 2, ends[0].range.overlaps(ends[1].range) {
-          // Near the corner of a box only if there is no other place for a straight line.
-          let common = ends[0].range.clamped(to: ends[1].range)
-          wishes = [nearest(in: common, margin: 4), nearest(in: common)]
-        }
-        wishes += ends.map(\.place).sorted(by: isNearer) + ends.map { nearest(in: $0.range) }.sorted(by: isNearer)
-        let place = wishes.first { wish in abs(wish - own) < 1e-6 || path[first...last].allSatisfy { hasRoom($0, at: wish) } }
-        if let place { for step in first...last { move(cable, step, to: place) } }
-        first = last + 1
-      }
-    }
+  /// A straight line may pass boxes and other lines more closely than others do.
+  private func leastDistance(_ left: Int, _ right: Int) -> Double {
+    let (left, right) = (level.vertices[left], level.vertices[right])
+    let close = left.after + (left.isLane && right.isLane ? Self.closeness : 1.5) * spacing.edgeSpacing + right.before
+    return min(NodePlacer.distance(from: left, to: right, spacing: spacing), close) - 1e-6
   }
 
-  /// Where the lanes of a cable have to be for a straight line to its next vertex: its place, and the places that would do.
-  private func target(of cable: [Int], _ step: Int, _ side: Side) -> (place: Double, range: ClosedRange<Double>) {
-    var place = 0.0, range = -Double.infinity...Double.infinity
-    for link in cable {
-      let part = level.segmentsOfLink[link][step], segment = level.segments[part]
-      let offset = (side == .upper ? segment.lowerPort : segment.upperPort) ?? 0
-      let own = side == .upper ? upperRanges[part] : lowerRanges[part]
-      place += (end(of: part, side) - offset) / Double(cable.count)
-      let shifted = (own.lowerBound - offset)...(own.upperBound - offset)
-      range = range.overlaps(shifted) ? range.clamped(to: shifted) : shifted
-    }
-    return (place, range)
+  /// Lines that meet a side of a box at the same place.
+  private struct SideItem {
+    var side: Side
+    var parts: [Int]
+    var place: Double
+    var range: ClosedRange<Double>
   }
 
-  private mutating func move(_ cable: [Int], _ step: Int, to place: Double) {
-    places[level.paths[cable[0]][step]] = place
-    for link in cable {
-      let parts = level.segmentsOfLink[link]
-      if step > 0 {
-        let end = place + level.segments[parts[step - 1]].lowerPort!
-        (lowerEnds[parts[step - 1]], lowerRanges[parts[step - 1]]) = (end, end...end)
-      }
-      if step < parts.count {
-        let end = place + level.segments[parts[step]].upperPort!
-        (upperEnds[parts[step]], upperRanges[parts[step]]) = (end, end...end)
+  /// The rows and the sides of the boxes are arranged one by one. Now lines get a common place for their ends where there is
+  /// one. Lanes that have made way for the title stay where they are.
+  private mutating func straightenLines() {
+    var items = level.vertices.indices.map { number in
+      let place = places[number]
+      let canMove = level.vertices[number].isLane && (titlePlace == nil || level.kinds[rowOfVertex[number]] != .border)
+      return LineStraightener.Item(place: place, range: canMove ? -.infinity ... .infinity : place...place)
+    }
+    var rows = level.rows.map { row in (items: row, distances: zip(row, row.dropFirst()).map(leastDistance)) }
+    var ends = level.segments.enumerated().map { part, segment -> LineStraightener.Part in
+      (
+        upper: LineStraightener.End(item: segment.upper, offset: segment.upperPort ?? 0, range: upperRanges[part]),
+        lower: LineStraightener.End(item: segment.lower, offset: segment.lowerPort ?? 0, range: lowerRanges[part])
+      )
+    }
+    for side in sides {
+      rows.append((Array(items.count..<items.count + side.count), side.dropLast().map { _ in Self.closeness * spacing.edgeSpacing }))
+      for item in side {
+        for part in item.parts {
+          switch item.side {
+          case .upper: (ends[part].upper.item, ends[part].upper.offset) = (items.count, 0)
+          case .lower: (ends[part].lower.item, ends[part].lower.offset) = (items.count, 0)
+          }
+        }
+        items.append(LineStraightener.Item(place: item.place, range: item.range))
       }
     }
-  }
-
-  /// Whether a lane can move there. A straight line may pass boxes and other lines more closely than others do.
-  private func hasRoom(_ vertex: Int, at place: Double) -> Bool {
-    let row = level.rows[rowOfVertex[vertex]], number = position[vertex]
-    func distance(_ left: Int, _ right: Int) -> Double {
-      let (left, right) = (level.vertices[left], level.vertices[right])
-      let close = left.after + (left.isLane && right.isLane ? Self.closeness : 1.5) * spacing.edgeSpacing + right.before
-      return min(NodePlacer.distance(from: left, to: right, spacing: spacing), close) - 1e-6
+    var straightener = LineStraightener(items, rows: rows, lines: level.segmentsOfLink.map { $0.map { ends[$0] } })
+    straightener.straighten()
+    for vertex in level.vertices.indices { places[vertex] = straightener.items[vertex].place }
+    for (part, ends) in ends.enumerated() {
+      upperEnds[part] = straightener.place(of: ends.upper)
+      lowerEnds[part] = straightener.place(of: ends.lower)
     }
-    if number > 0, place - places[row[number - 1]] < distance(row[number - 1], vertex) { return false }
-    if number < row.count - 1, places[row[number + 1]] - place < distance(vertex, row[number + 1]) { return false }
-    return true
   }
 
   // MARK: - Ends
@@ -192,9 +163,8 @@ struct LevelRouter {
   private mutating func placeEnds() {
     var above = [[Int]](repeating: [], count: level.boxes.count), below = above
     for (part, segment) in level.segments.enumerated() {
-      let upper = places[segment.upper] + (segment.upperPort ?? 0), lower = places[segment.lower] + (segment.lowerPort ?? 0)
-      setEnd(of: part, .upper, to: upper, range: upper...upper)
-      setEnd(of: part, .lower, to: lower, range: lower...lower)
+      setEnd(of: part, .upper, to: places[segment.upper] + (segment.upperPort ?? 0), range: -.infinity ... .infinity)
+      setEnd(of: part, .lower, to: places[segment.lower] + (segment.lowerPort ?? 0), range: -.infinity ... .infinity)
       if segment.upper < level.boxes.count { below[segment.upper].append(part) }
       if segment.lower < level.boxes.count { above[segment.lower].append(part) }
     }
@@ -223,7 +193,7 @@ struct LevelRouter {
     guard !parts.isEmpty else { return }
     let middle = places[box], otherSide = side == .upper ? Side.lower : .upper
     let reach = level.boxes[box].reach, nearCorner = reach - min(reach / 8, 1), almost = min(nearCorner, 1.5 * spacing.edgeSpacing)
-    var fixed: [(origin: Double, place: Double)] = []
+    var fixed: [(origin: Double, place: Double)] = [], items: [SideItem] = []
     var forward: [Int] = [], backward: [Int] = [], bundles: [Bundle] = []
 
     func add(_ parts: [Int], straightWithin tolerance: Double, wanted: Double, rank: Int) {
@@ -237,7 +207,9 @@ struct LevelRouter {
     for part in parts {
       let segment = level.segments[part]
       if (side == .upper ? segment.upperPort : segment.lowerPort) != nil {
-        fixed.append((end(of: part, otherSide), end(of: part, side)))
+        let place = end(of: part, side)
+        fixed.append((end(of: part, otherSide), place))
+        items.append(SideItem(side: side, parts: [part], place: place, range: place...place))
       } else if level.isTwin[segment.link] {
         add([part], straightWithin: nearCorner, wanted: end(of: part, otherSide), rank: 2)
       } else if level.links[segment.link].isReversed {
@@ -251,10 +223,14 @@ struct LevelRouter {
       add(group, straightWithin: nearCorner, wanted: middle + (isLeft ? -1 : 1) * min(reach / 2, 2 * spacing.edgeSpacing), rank: 2)
     }
     for group in groups(of: forward, side, cutAt: bundles.map(\.origin)) { add(group, straightWithin: almost, wanted: middle, rank: 1) }
-    for (bundle, place) in arrange(bundles, around: fixed, in: (middle - nearCorner)...(middle + nearCorner)) {
-      let range = bundle.parts.count == 1 ? (middle - bundle.tolerance)...(middle + bundle.tolerance) : place...place
+    for (bundle, place, room) in arrange(bundles, around: fixed, in: (middle - nearCorner)...(middle + nearCorner)) {
+      let least = max(middle - bundle.tolerance, room.least), most = min(middle + bundle.tolerance, room.most)
+      let range = bundle.parts.count == 1 && least <= most ? least...most : place...place
       for part in bundle.parts { setEnd(of: part, side, to: place, range: range) }
+      let free = min(place, room.least)...max(place, room.most)
+      items.append(SideItem(side: side, parts: bundle.parts, place: place, range: free))
     }
+    sides.append(items.sorted { $0.place < $1.place })
   }
 
   /// The lines that can meet a side of a box together: they look the same there, and no other line comes in between them.
@@ -286,10 +262,13 @@ struct LevelRouter {
     }
   }
 
+  /// A bundle with its place, and with the places that it could have if the others make way.
+  private typealias Arranged = (bundle: Bundle, place: Double, room: (least: Double, most: Double))
+
   /// Gives each bundle a place between the fixed ones.
   private func arrange(
     _ bundles: [Bundle], around fixed: [(origin: Double, place: Double)], in limits: ClosedRange<Double>
-  ) -> [(Bundle, Double)] {
+  ) -> [Arranged] {
     let fixed = fixed.sorted { $0.place < $1.place }
     var rooms = (0...fixed.count).map { number in
       Room(
@@ -310,25 +289,30 @@ struct LevelRouter {
 
   /// Places the bundles of a room side by side in the order of their origins. The ones with the lowest rank get nearest to
   /// their wish, the others keep room beside them.
-  private func arrange(_ room: Room) -> [(Bundle, Double)] {
+  private func arrange(_ room: Room) -> [Arranged] {
     let bundles = room.bundles.sorted { ($0.origin, $0.parts[0]) < ($1.origin, $1.parts[0]) }
     let step = room.step(for: bundles.count, spacing: spacing.edgeSpacing)
     var places = [Double?](repeating: nil, count: bundles.count)
-    for number in bundles.indices.sorted(by: { (bundles[$0].rank, $0) < (bundles[$1].rank, $1) }) {
+    /// Where a bundle can be while no other has its place.
+    func outerLimits(_ number: Int, _ step: Double) -> (least: Double, most: Double) {
+      let left = number + (room.hasLeftNeighbour ? 1 : 0), right = bundles.count - 1 - number + (room.hasRightNeighbour ? 1 : 0)
+      return (room.low + Double(left) * step, room.high - Double(right) * step)
+    }
+    func limits(_ number: Int, _ step: Double) -> (least: Double, most: Double) {
       let before = places[..<number].lastIndex { $0 != nil }, after = places[number...].firstIndex { $0 != nil }
-      func limits(_ step: Double) -> (least: Double, most: Double) {
-        let left = number + (room.hasLeftNeighbour ? 1 : 0), right = bundles.count - 1 - number + (room.hasRightNeighbour ? 1 : 0)
-        return (
-          before.map { places[$0]! + Double(number - $0) * step } ?? room.low + Double(left) * step,
-          after.map { places[$0]! - Double($0 - number) * step } ?? room.high - Double(right) * step
-        )
-      }
-      let wanted = bundles[number].wanted, close = limits(Self.closeness * step)
-      var (least, most) = limits(step)
+      let outer = outerLimits(number, step)
+      return (
+        before.map { places[$0]! + Double(number - $0) * step } ?? outer.least,
+        after.map { places[$0]! - Double($0 - number) * step } ?? outer.most
+      )
+    }
+    for number in bundles.indices.sorted(by: { (bundles[$0].rank, $0) < (bundles[$1].rank, $1) }) {
+      let wanted = bundles[number].wanted, close = limits(number, Self.closeness * step)
+      var (least, most) = limits(number, step)
       if least > most || (close.least <= wanted && wanted <= close.most) { (least, most) = close }
       places[number] = max(least, min(most, wanted))
     }
-    return zip(bundles, places).map { ($0, $1!) }
+    return bundles.indices.map { (bundles[$0], places[$0]!, outerLimits($0, Self.closeness * step)) }
   }
 
   /// Where lines can meet a side of a box and still are clear of the corners.
