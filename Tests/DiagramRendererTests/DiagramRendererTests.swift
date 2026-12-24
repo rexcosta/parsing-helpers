@@ -134,6 +134,52 @@ final class DiagramRendererTests: XCTestCase {
         }
     }
 
+    /// Groups lie below the arrows, inner groups above outer ones, and boxes above everything.
+    @MainActor
+    func test_DR09_orderOfDrawing() throws {
+        let inner = PositionedNode(id: "inner", x: 20, y: 20, width: 100, height: 160, shape: .rectangle, children: [
+            PositionedNode(id: "A", x: 40, y: 30, width: 60, height: 40, shape: .rectangle, children: []),
+            PositionedNode(id: "B", x: 40, y: 130, width: 60, height: 40, shape: .rectangle, children: [])
+        ])
+        let result = LayoutResult(
+            nodes: [PositionedNode(id: "outer", x: 0, y: 0, width: 140, height: 200, shape: .rectangle, children: [inner])],
+            edges: [PositionedEdge(id: "e1", source: "A", target: "B", points: [Point(x: 70, y: 50), Point(x: 70, y: 130)], label: nil)],
+            size: Size(width: 140, height: 200)
+        )
+        var style = DiagramStyle(nodeFillColor: .white, edgeStrokeColor: Color(red: 0, green: 0, blue: 1), edgeStrokeWidth: 6)
+        style.nodeStyles["outer"] = NodeStyleOverride(fillColor: Color(red: 1, green: 0, blue: 0))
+        style.nodeStyles["inner"] = NodeStyleOverride(fillColor: Color(red: 0, green: 1, blue: 0))
+
+        let color = try pixels(of: DiagramView(result: result, style: style), width: 140, height: 200)
+        XCTAssertEqual(color(10, 100), "red", "outer group")
+        XCTAssertEqual(color(30, 100), "green", "inner group")
+        XCTAssertEqual(color(70, 100), "blue", "arrow inside the groups")
+        XCTAssertEqual(color(70, 60), "white", "box above its arrow")
+    }
+
+    /// Draws a view and names the colour at a point.
+    @MainActor
+    private func pixels(of view: some View, width: Int, height: Int) throws -> (Int, Int) -> String {
+        let image = try XCTUnwrap(ImageRenderer(content: view).cgImage)
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let copy = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let colors = (0..<width * height).map { pixel in (0..<3).map { copy[pixel * 4 + $0] > 127 } }
+        return { x, y in
+            switch colors[y * width + x] {
+            case [true, false, false]: "red"
+            case [false, true, false]: "green"
+            case [false, false, true]: "blue"
+            case [true, true, true]: "white"
+            default: "other"
+            }
+        }
+    }
+
     // MARK: - Names
 
     /// This file imports SwiftUI and LayoutEngine together. The layout direction type
