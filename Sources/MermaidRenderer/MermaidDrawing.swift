@@ -21,7 +21,7 @@ public struct MermaidDrawing: Sendable, Equatable {
     layout: LayoutResult?,
     nodeLabels: [String: String] = [:],
     edgeLabels: [String: String] = [:],
-    style: DiagramStyle = .default,
+    style: DiagramStyle = .mermaid,
     diagnostics: DiagnosticCollection = DiagnosticCollection()
   ) {
     self.layout = layout

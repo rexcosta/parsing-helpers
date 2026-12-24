@@ -30,3 +30,22 @@ What a label says is drawn as plain text. This holds for boxes, arrows, titles a
 | MR-15 | In a Markdown string (between `` "` `` and `` `" ``) the marks of Markdown are left out. Any other label keeps them: `2*3*4` |
 | MR-16 | Time grows linearly with the length of a label |
 | MR-17 | The size of a text is measured with the font that draws it |
+
+## 3. Flowcharts
+
+| ID | Criteria |
+|----|----------|
+| MR-20 | Each of the 15 shapes has its `NodeShape`. A node without brackets is a rectangle |
+| MR-21 | A box is as large as its text needs in this shape: the whole text lies inside of the outline, below the lid of a cylinder and beside the notch of a flag |
+| MR-22 | Boxes have the ID of their node, and groups the ID of their subgraph. A node or subgraph without a label shows its ID. An empty label is no text |
+| MR-23 | The layout gets boxes and groups in the order in which the text uses them first |
+| MR-24 | An arrow has its number in the text as ID, from `0` on, as in `linkStyle` |
+| MR-25 | An arrow has the heads that the text gives it. How an arrowhead looks is up to `DiagramStyle.arrowStyle`. `-.->` is dotted, and `==>` is 2 points thicker than other lines. `~~~` keeps its boxes in order, but it is not drawn. Arrows with different lines or heads do not meet a box at the same place |
+| MR-26 | A subgraph is a group with a title and its direction, inside of other subgraphs too. If an arrow goes through its border, it has the direction around it, as in Mermaid |
+| MR-27 | A node that several subgraphs name is in the one that ends first, as in Mermaid. Subgraphs with the same ID are one group, at the place of the first one |
+| MR-28 | A subgraph without nodes is a box that looks like a group |
+| MR-29 | An arrow from or to a subgraph ends at its border |
+| MR-30 | The direction is the one of the first line: `TB`, `TD`, `BT`, `LR` or `RL` |
+| MR-31 | The title of the frontmatter stands above the picture, in its middle |
+| MR-32 | Nothing is drawn beyond `layout.size`, with lines as thick as in `DiagramStyle.mermaid` |
+| MR-33 | `nodeStyles` and `edgeStyles` of the app are kept. They count more than what the text says. The colours of the text (`classDef`, `style`, `linkStyle`) and `click` are not used yet |

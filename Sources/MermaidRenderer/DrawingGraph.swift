@@ -1,0 +1,138 @@
+import DiagramRenderer
+import LayoutEngine
+import ParserCore
+import SwiftUI
+
+/// The boxes and arrows of a diagram, with their texts and looks but without their places.
+struct DrawingGraph {
+  /// The style of the app.
+  let style: DiagramStyle
+  var direction: LayoutFlowDirection
+  /// The title above the picture. Empty if there is none.
+  var title: String
+  var nodes: [LayoutNode] = []
+
+  private var edges: [LayoutEdge] = []
+  private var hiddenEdges: Set<String> = []
+  private var nodeIDs: Set<String> = []
+  private var nodeLabels: [String: String] = [:]
+  private var edgeLabels: [String: String] = [:]
+  private var nodeStyles: [String: NodeStyleOverride] = [:]
+  private var edgeStyles: [String: EdgeStyleOverride] = [:]
+
+  init(style: DiagramStyle, direction: LayoutFlowDirection, title: String?) {
+    self.style = style
+    self.direction = direction
+    self.title = LabelText.plain(title ?? "")
+  }
+
+  // MARK: - Parts
+
+  /// A box around a text.
+  mutating func box(_ id: String, text: String, shape: NodeShape) -> LayoutNode {
+    let size = shape.size(around: keep(text, of: id), fontSize: style.nodeFontSize)
+    return LayoutNode(id: id, width: size.width, height: size.height, shape: shape)
+  }
+
+  /// A frame around boxes, with a title. Without boxes it is a box that looks like a frame.
+  mutating func group(_ id: String, title: String, direction: LayoutFlowDirection?, children: [LayoutNode]) -> LayoutNode {
+    guard !children.isEmpty else {
+      nodeStyles[id] = NodeStyleOverride(
+        fillColor: style.groupFillColor, strokeColor: style.groupStrokeColor, strokeWidth: style.groupStrokeWidth,
+        strokePattern: style.groupStrokePattern
+      )
+      return box(id, text: title, shape: .roundedRect)
+    }
+    let size = keep(title, of: id)
+    return LayoutNode(
+      id: id, width: 0, height: 0, shape: .rectangle, label: LabelSize(width: size.width, height: size.height), children: children,
+      options: NodeOptions(direction: direction, spacing: .default)
+    )
+  }
+
+  private mutating func keep(_ text: String, of id: String) -> Size {
+    nodeIDs.insert(id)
+    if !text.isEmpty { nodeLabels[id] = text }
+    return TextSize.of(text, fontSize: style.nodeFontSize)
+  }
+
+  /// An arrow. One that is hidden only holds its boxes in order.
+  mutating func connect(_ edge: LayoutEdge, text: String = "", style own: EdgeStyleOverride = EdgeStyleOverride(), isHidden: Bool = false) {
+    var edge = edge
+    if !text.isEmpty {
+      let size = TextSize.of(text, fontSize: style.edgeFontSize)
+      edge.label = LabelSize(width: size.width, height: size.height)
+      edgeLabels[edge.id] = text
+    }
+    edges.append(edge)
+    if own != EdgeStyleOverride() { edgeStyles[edge.id] = own }
+    if isHidden { hiddenEdges.insert(edge.id) }
+  }
+
+  // MARK: - The drawing
+
+  /// Finds the places. Without a box there is no layout.
+  func drawing(diagnostics: DiagnosticCollection) -> MermaidDrawing {
+    var drawing = MermaidDrawing(layout: nil, style: style, diagnostics: diagnostics)
+    guard !nodes.isEmpty else { return drawing }
+
+    // The whole picture is a group of its own. So the layout makes room at the edge and for the title.
+    let margin = 8.0, titleSize = TextSize.of(title, fontSize: style.nodeFontSize)
+    let titleHeight = title.isEmpty ? 0 : titleSize.height + margin
+    var spacing = SpacingOptions.default
+    spacing.groupPadding = margin
+    let picture = LayoutNode(
+      id: unusedID("picture"), width: 0, height: 0, shape: .rectangle, label: LabelSize(width: titleSize.width, height: titleHeight),
+      children: nodes, options: NodeOptions(spacing: spacing)
+    )
+    var layout = LayoutEngine().layout(LayoutGraph(nodes: [picture], edges: edges, options: LayoutOptions(direction: direction)))
+    layout.nodes = layout.nodes[0].children
+    layout.edges.removeAll { hiddenEdges.contains($0.id) }
+
+    drawing.nodeLabels = nodeLabels
+    drawing.edgeLabels = edgeLabels
+    drawing.style.nodeStyles.merge(nodeStyles) { app, own in own.replaced(by: app) }
+    drawing.style.edgeStyles.merge(edgeStyles) { app, own in own.replaced(by: app) }
+    if !title.isEmpty {
+      let id = unusedID("title")
+      layout.nodes.append(PositionedNode(
+        id: id, x: (layout.size.width - titleSize.width) / 2, y: margin, width: titleSize.width, height: titleSize.height,
+        shape: .rectangle, children: []
+      ))
+      drawing.nodeLabels[id] = title
+      drawing.style.nodeStyles[id] = NodeStyleOverride(
+        fillColor: style.edgeLabelBackground, strokeColor: .clear, fontColor: style.edgeFontColor
+      )
+    }
+    drawing.layout = layout
+    return drawing
+  }
+
+  /// An id for a box that the text does not name. Ids in a text hardly ever begin with a line break.
+  private func unusedID(_ name: String) -> String {
+    var id = "\n" + name
+    while nodeIDs.contains(id) { id = "\n" + id }
+    return id
+  }
+}
+
+private extension NodeStyleOverride {
+  /// This look with the fields of another one in front.
+  func replaced(by other: Self) -> Self {
+    Self(
+      fillColor: other.fillColor ?? fillColor, strokeColor: other.strokeColor ?? strokeColor, strokeWidth: other.strokeWidth ?? strokeWidth,
+      fontColor: other.fontColor ?? fontColor, strokePattern: other.strokePattern ?? strokePattern,
+      innerFillColor: other.innerFillColor ?? innerFillColor
+    )
+  }
+}
+
+private extension EdgeStyleOverride {
+  /// This look with the fields of another one in front.
+  func replaced(by other: Self) -> Self {
+    Self(
+      strokeColor: other.strokeColor ?? strokeColor, strokeWidth: other.strokeWidth ?? strokeWidth, arrowStyle: other.arrowStyle ?? arrowStyle,
+      sourceArrowStyle: other.sourceArrowStyle ?? sourceArrowStyle, strokePattern: other.strokePattern ?? strokePattern
+    )
+  }
+}

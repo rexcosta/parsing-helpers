@@ -15,7 +15,7 @@ public struct MermaidRenderer: Sendable {
   /// The look of the drawing. What the text says about single boxes and arrows comes on top.
   public var style: DiagramStyle
 
-  public init(style: DiagramStyle = .default) {
+  public init(style: DiagramStyle = .mermaid) {
     self.style = style
   }
 
@@ -25,7 +25,9 @@ public struct MermaidRenderer: Sendable {
     let result = MermaidParser().parse(text)
     var drawing = MermaidDrawing(layout: nil, style: style, diagnostics: result.diagnostics)
     switch result.diagram {
-    case nil, .flowchart, .state:
+    case .flowchart(let diagram):
+      return DrawingGraph(diagram, style: style).drawing(diagnostics: result.diagnostics)
+    case nil, .state:
       break
     case .sequence, .classDiagram, .erDiagram, .gitgraph, .timeline, .gantt:
       drawing.diagnostics.append(Self.notDrawn(result.tokens))

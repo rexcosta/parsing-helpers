@@ -17,7 +17,7 @@ public struct MermaidView: View {
 
   private let content: Content
 
-  public init(_ text: String, style: DiagramStyle = .default) {
+  public init(_ text: String, style: DiagramStyle = .mermaid) {
     content = .text(text, style)
   }
 
