@@ -236,7 +236,7 @@ private struct Scanner {
     }
 
     // Entity codes, where a `;` would end the label they stand in
-    if ch == "#", mode == .sequence || mode == .stateDiagram, let token = scanEntityCode() {
+    if ch == "#", mode == .sequence || mode == .stateDiagram || mode == .erDiagram, let token = scanEntityCode() {
       return token
     }
 

@@ -174,3 +174,16 @@ public enum MermaidDirection: Sendable, Equatable, Codable {
   /// Right to left layout.
   case rightToLeft
 }
+
+package extension MermaidDirection {
+  /// The direction behind the word `direction`: `TB`, `TD`, `BT`, `LR` or `RL`, in upper or lower case.
+  init?(keyword: String) {
+    switch keyword.uppercased() {
+    case "TB", "TD": self = .topToBottom
+    case "BT": self = .bottomToTop
+    case "LR": self = .leftToRight
+    case "RL": self = .rightToLeft
+    default: return nil
+    }
+  }
+}

@@ -265,19 +265,12 @@ private struct ClassParserState {
     advance() // consume 'direction'
     skipTrivia()
 
-    if case .identifier(let dirText) = current.kind {
-      switch dirText {
-      case "TB", "td", "TD":
-        direction = .topToBottom
-      case "BT":
-        direction = .bottomToTop
-      case "LR":
-        direction = .leftToRight
-      case "RL":
-        direction = .rightToLeft
-      default:
+    if case .identifier(let text) = current.kind {
+      if let direction = MermaidDirection(keyword: text) {
+        self.direction = direction
+      } else {
         diagnostics.append(.error(
-          "Invalid direction '\(dirText)'",
+          "Invalid direction '\(text)'",
           at: current.range,
           code: MermaidDiagnosticCode.invalidDirection.rawValue
         ))
@@ -441,7 +434,9 @@ private struct ClassParserState {
     var isAbstract = false
 
     var memberText = ""
-    while !isAtEnd, current.kind != .newline, current.kind != .braceClose, !(endsAtSemicolon && current.kind == .semicolon) {
+    while !isAtEnd, current.kind != .newline, current.kind != .braceClose {
+      // The `#` of `#x` is a sign, not the start of an entity code
+      if endsAtSemicolon, current.kind == .semicolon, !endsWithEntityName(memberText.dropFirst()) { break }
       memberText += advance().lexeme
     }
     memberText = memberText.trimmingCharacters(in: .whitespaces)
@@ -923,7 +918,7 @@ private struct ClassParserState {
   }
 
   /// Whether `text` ends like `a #lt`.
-  func endsWithEntityName(_ text: String) -> Bool {
+  func endsWithEntityName(_ text: some StringProtocol) -> Bool {
     let name = text.reversed().prefix { $0.isLetter || $0.isNumber }
     return !name.isEmpty && text.dropLast(name.count).last == "#"
   }

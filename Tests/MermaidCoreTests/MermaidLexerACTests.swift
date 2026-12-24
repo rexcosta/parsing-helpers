@@ -774,7 +774,7 @@ struct MermaidLexerACTests {
     #expect(tokenize("classDiagram\nclass A[\"a\nb\"]").map(\.lexeme).filter { $0.hasPrefix("\"") } == ["\"a", "\"]"])
   }
 
-  @Test("LX-37: an entity code is one token where `;` separates statements", arguments: ["sequenceDiagram", "stateDiagram-v2"])
+  @Test("LX-37: an entity code is one token where `;` separates statements", arguments: ["sequenceDiagram", "stateDiagram-v2", "erDiagram"])
   func lx37_entityCodes(declaration: String) {
     let tokens = kinds("\(declaration)\n#lt; #9829; #x3C; #a b; #;")
     #expect(tokens.filter { [.text("#lt;"), .text("#9829;"), .text("#x3C;")].contains($0) }.count == 3)

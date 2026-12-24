@@ -564,7 +564,7 @@ Text alias tokens for cardinality:
 | LX-34 | Double-quoted string literals begin with `"` and end with the next unescaped `"` |
 | LX-35 | Within double-quoted strings, the following escape sequences are recognized: `\"` (literal quote), `\\` (literal backslash) |
 | LX-36 | HTML line break tags `<br>` and `<br/>` within labels are preserved in the token lexeme; the parser interprets them as line breaks |
-| LX-37 | HTML entity codes (`#amp;`, `#lt;`, `#gt;`, `#quot;`, `#<number>;`) within labels are preserved in the token lexeme. In sequence and state diagrams, where a `;` would end the label, `#name;` is one `text` token |
+| LX-37 | HTML entity codes (`#amp;`, `#lt;`, `#gt;`, `#quot;`, `#<number>;`) within labels are preserved in the token lexeme. In sequence, state and ER diagrams, where a `;` would end the label, `#name;` is one `text` token. In class diagrams, where `#` is also a sign, the parser takes the `;` as a part of the label or member |
 | LX-38 | Markdown string literals use the `` "`...`" `` syntax (double-quote, backtick, content, backtick, double-quote). In a flowchart they can go over several lines |
 | LX-39 | An unterminated string literal (no closing `"` before end of line) produces the string token up to end of line and emits an `unknownToken` diagnostic. In a flowchart it goes on in the next lines if the next `"` there closes it, that is, if a closing bracket, `\|`, `/`, `\`, `,` or the end of the line comes after it |
 | LX-40 | An empty string literal `""` is a valid `stringLiteral` token with empty content |
@@ -811,7 +811,7 @@ The parser is error-tolerant by design. It collects all diagnostics and produces
 |----|----------|
 | EH-09 | **Panic-mode recovery**: on a syntax error within a statement, the parser skips tokens until it reaches a synchronization point (newline, semicolon, `end`, or closing brace), records the skipped range in the diagnostic, and resumes parsing |
 | EH-10 | **Block-level recovery**: on an unclosed block construct (`subgraph`, `loop`, `alt`, `opt`, `par`, `critical`, `break`, `state {`, `namespace {`), the parser implicitly inserts the missing terminator at end of input or at the next block-level keyword that is inconsistent with nesting; a `syntaxError` diagnostic is emitted identifying the unclosed block and its start position |
-| EH-11 | **Statement-level recovery**: on a malformed statement that cannot be parsed as any valid construct, the parser skips to the next newline or semicolon, records the skipped text in the diagnostic, and continues. Flowcharts, sequence, class and state diagrams report it as an `unexpectedToken` warning that quotes the text, also for Mermaid syntax they do not support yet. A statement they do not know adds nothing to the diagram, and a multi-line note is left out as a whole. An error about a skipped statement covers all of it |
+| EH-11 | **Statement-level recovery**: on a malformed statement that cannot be parsed as any valid construct, the parser skips to the next newline or semicolon, records the skipped text in the diagnostic, and continues. Flowcharts, sequence, class, state and ER diagrams report it as an `unexpectedToken` warning that quotes the text, also for Mermaid syntax they do not support yet. A statement they do not know adds nothing to the diagram, and a multi-line note is left out as a whole. An error about a skipped statement covers all of it |
 | EH-12 | **Missing-reference recovery**: on a reference to an undeclared node, participant, state, or entity, the parser creates an implicit declaration with default properties; no diagnostic is emitted (implicit declaration is standard Mermaid behavior) |
 | EH-13 | Skipped content (from panic-mode or statement-level recovery) is recorded in the diagnostic's `sourceLineContent` field for debugging |
 
@@ -1376,15 +1376,12 @@ erDiagram
 | AC-GAP-018 | **No `click` statements in state diagrams** — Click actions on states not parsed | State click confirmed in Mermaid `stateDb.ts` but deferred to P2 |
 | AC-GAP-019 | **No `MD_PARENT` (`u`) ER cardinality marker** — Undirected parent marker not recognized | Rare ER extension |
 | AC-GAP-020 | **No `:::` style on ER entities** — ER entity styling via style separator not parsed | ER styling confirmed in `erDb.ts` (addClass, setClass, addCssStyles) but deferred to P2 |
-| AC-GAP-021 | **`"1"` entity name vs cardinality disambiguation** — Digit strings in entity positions may be misread as cardinality | Context-dependent; requires lookahead heuristic |
 | AC-GAP-022 | **`@` lookahead conflict: LINK_ID vs SHAPE_DATA** — `@` prefix ambiguity between edge IDs and extended shape syntax | Requires multi-token lookahead; edge ID + `@{` shape data co-occurrence deferred |
 | AC-GAP-023 | **No `clickActions` on StateDiagram in v1** — Field reserved in type but always empty | Click handling for states deferred to P2 |
 | AC-GAP-024 | **No styling fields on ERDiagram in v1** — `styleDefinitions`, `classApplications` fields not present | ER styling support deferred to P2 |
 | AC-GAP-025 | **No `callback` (legacy click) in class diagrams** — Legacy callback keyword syntax not parsed | Modern `click` with URL/callback supported |
 | AC-GAP-027 | **No `hide empty description` in state diagrams** — Rendering directive not parsed | Rendering concern; no AST impact beyond a boolean flag |
 | AC-GAP-028 | **No `scale N width` in state diagrams** — Scale directive not parsed | Rendering concern; no AST impact |
-| AC-GAP-029 | **No `DECIMAL_NUM` entity names in ER** — Numeric-format entity names (e.g., `1.5`) not recognized | Rare edge case |
-| AC-GAP-030 | **No bare `many` text alias in ER** — `many` without `(0)` or `(1)` not recognized as cardinality | Partial alias; `one or more` / `zero or more` supported |
 | AC-GAP-031 | **No mixed `.-`/`-.` ER identification lines** — Only `--` (identifying) and `..` (non-identifying) recognized | Hybrid identification markers deferred |
 | AC-GAP-032 | **No `+`/`-` activation on non-standard arrow types** — Activation shorthand only confirmed on standard arrows | Edge case with cross/async/half-arrow types |
 | AC-GAP-033 | **No dual `()` central connection** — `->()` supported but `()` prefix and dual `()..()` deferred | Uncommon variant |

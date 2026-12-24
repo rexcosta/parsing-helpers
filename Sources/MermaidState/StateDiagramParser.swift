@@ -247,7 +247,7 @@ private struct StateParserState {
       let start = position
       advance()
       skipTrivia()
-      if let text = consumeIdentifierText(), let parsed = parseDirection(text) {
+      if let text = consumeIdentifierText(), let parsed = MermaidDirection(keyword: text) {
         body.direction = parsed
       } else {
         position = start
@@ -264,23 +264,6 @@ private struct StateParserState {
 
     default:
       if !tryParseTransitionOrState(in: &body) { skipUnrecognized() }
-    }
-  }
-
-  // MARK: - Direction Parsing
-
-  func parseDirection(_ text: String) -> MermaidDirection? {
-    switch text.uppercased() {
-    case "TB", "TD":
-      return .topToBottom
-    case "BT":
-      return .bottomToTop
-    case "LR":
-      return .leftToRight
-    case "RL":
-      return .rightToLeft
-    default:
-      return nil
     }
   }
 

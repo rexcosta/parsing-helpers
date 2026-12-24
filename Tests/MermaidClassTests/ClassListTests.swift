@@ -107,6 +107,15 @@ final class ClassListTests: XCTestCase {
         XCTAssertEqual(diagnostics.map(\.message), ["Unclosed body of class 'B' started at line 3; insert '}' to close it"])
     }
 
+    /// The `;` of an entity code ends nothing. The `#` of `#x` is a sign, and starts no code.
+    func test_GP40_entityCodes() {
+        let statements = "A --> B : a #lt; b; C : +less#lt;int#gt;() bool; D : #x; note for A \"x #amp; y\""
+        XCTAssertEqual(relations(statements), ["A --> B : a #lt; b"])
+        XCTAssertEqual(classes(statements), ["A", "B", "C {+less#lt;int#gt;() bool}", "D {#x}"])
+        XCTAssertEqual(parseClassDiagram(statements).diagram?.notes.map(\.text), ["x #amp; y"])
+        XCTAssertTrue(parseClassDiagram(statements).diagnostics.isEmpty)
+    }
+
     func test_CP30_signsWithoutAName() {
         for (statements, sign) in [("class A {\n+\n}", "+"), ("class A {\n*\n}", "*"), ("A : - $", "- $")] {
             XCTAssertEqual(classes(statements), ["A"], sign)

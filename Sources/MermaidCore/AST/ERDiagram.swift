@@ -2,6 +2,8 @@ import ParserCore
 
 /// AST for a Mermaid entity-relationship diagram.
 public struct ERDiagram: Sendable, Equatable, Codable {
+  /// Optional layout direction for the diagram.
+  public let direction: MermaidDirection?
   /// All entity definitions.
   public let entities: [EREntity]
   /// All relationships between entities.
@@ -18,6 +20,7 @@ public struct ERDiagram: Sendable, Equatable, Codable {
   public var directives: [Directive]
 
   public init(
+    direction: MermaidDirection? = nil,
     entities: [EREntity],
     relationships: [ERRelationship],
     range: SourceRange,
@@ -26,6 +29,7 @@ public struct ERDiagram: Sendable, Equatable, Codable {
     frontmatter: FrontmatterConfig? = nil,
     directives: [Directive] = []
   ) {
+    self.direction = direction
     self.entities = entities
     self.relationships = relationships
     self.range = range
@@ -44,7 +48,7 @@ public struct EREntity: Sendable, Equatable, Codable {
   public let alias: String?
   /// The entity's attributes.
   public let attributes: [ERAttribute]
-  /// The source range of the entity definition.
+  /// The first statement that declares the entity (`A`, `A[…]` or `A { … }`), or else its first use.
   public let range: SourceRange
 
   public init(id: String, alias: String? = nil, attributes: [ERAttribute], range: SourceRange) {
