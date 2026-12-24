@@ -98,6 +98,12 @@ MermaidView("""
 
 <img src="images/flowchart.png" width="584" alt="A flowchart: an arrow leads from Mermaid text to the question Can it be read? From there, yes leads to Draw it, and a dotted arrow with no leads to Say what is wrong.">
 
+It also draws state diagrams, class diagrams and ER diagrams:
+
+<img src="images/class.png" width="478" alt="A class diagram: a drawing shows any number of shapes. The abstract class Shape has a name and an area, and the classes Circle and Square inherit from it.">
+
+<img src="images/er.png" width="483" alt="An ER diagram: the entities Customer and Order with the type, name and key of each attribute. One customer places zero or more orders.">
+
 `MermaidRenderer().render(text)` returns the same picture without a view: the places, the texts, the style and the diagnostics. A diagram type that cannot be drawn yet gives no picture and a warning.
 
 Every format parser, and `MermaidParser`, also has `parseFile(at:)`, which throws `SourceFileError` when the file cannot be read.
