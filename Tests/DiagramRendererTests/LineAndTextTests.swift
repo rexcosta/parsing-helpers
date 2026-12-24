@@ -173,6 +173,24 @@ final class LineAndTextTests: XCTestCase {
         }
     }
 
+    /// The lid of a cylinder and the notch of a flag take some of the room.
+    @MainActor
+    func test_DR14_textStandsInTheFreePartOfItsShape() throws {
+        let clear = Color(red: 1, green: 1, blue: 1)
+        let style = DiagramStyle(nodeStrokeColor: clear)
+        let middles: [(NodeShape, CGPoint)] = [
+            (.rectangle, CGPoint(x: 100, y: 100)), (.cylindrical, CGPoint(x: 100, y: 105)), (.asymmetric, CGPoint(x: 109, y: 100)),
+            (.doubleCircle, CGPoint(x: 100, y: 100)),
+        ]
+        for (shape, middle) in middles {
+            let node = box("n", CGRect(x: 40, y: 50, width: 120, height: 100), shape)
+            let row = rows(try picture([node], [], style, texts: ["n": "HHHH"]), in: CGRect(x: 0, y: 0, width: 200, height: 200))
+            XCTAssertEqual(row.count, 1, "\(shape)")
+            XCTAssertEqual((row[0].left + row[0].right) / 2, middle.x, accuracy: 1.1, "\(shape)")
+            XCTAssertEqual(row[0].top + 5, middle.y, accuracy: 1.6, "\(shape)")
+        }
+    }
+
     @MainActor
     func test_DR13_emptyLineKeepsItsPlace() throws {
         let style = DiagramStyle(nodeStrokeColor: Color(red: 1, green: 1, blue: 1))

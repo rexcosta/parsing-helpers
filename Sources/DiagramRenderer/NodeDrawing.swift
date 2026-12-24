@@ -22,7 +22,7 @@ enum NodeDrawing {
     }
 
     if let text = labelText {
-      TextDrawing.draw(text, middle: CGPoint(x: rect.midX, y: rect.midY), fontSize: style.nodeFontSize,
+      TextDrawing.draw(text, middle: ShapeDrawing.textMiddle(of: node.shape, in: rect), fontSize: style.nodeFontSize,
                        color: style.resolvedNodeFontColor(for: node.id), in: &context)
     }
   }

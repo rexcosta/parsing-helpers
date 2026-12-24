@@ -38,6 +38,15 @@ enum ShapeDrawing {
     return path
   }
 
+  /// The middle of the part that is free for a text: below the lid of a cylinder, and beside the notch of a flag.
+  static func textMiddle(of shape: NodeShape, in rect: CGRect) -> CGPoint {
+    switch shape {
+    case .cylindrical: CGPoint(x: rect.midX, y: rect.midY + rect.height * 0.05)
+    case .asymmetric: CGPoint(x: rect.midX + rect.width * 0.075, y: rect.midY)
+    default: CGPoint(x: rect.midX, y: rect.midY)
+    }
+  }
+
   /// The lines inside of the outline, if the shape has any.
   static func details(of shape: NodeShape, in rect: CGRect) -> Path {
     var path = Path()
