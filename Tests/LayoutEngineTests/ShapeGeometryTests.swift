@@ -1,0 +1,201 @@
+import XCTest
+@testable import LayoutEngine
+
+final class ShapeGeometryTests: XCTestCase {
+
+    private let accuracy = 1e-6
+
+    // MARK: - SG-01: Rectangle
+
+    func test_SG01_rectangleIntersectFromRight() {
+        let shape = NodeShape.rectangle.geometry
+        let center = Point(x: 50, y: 50)
+        let size = Size(width: 100, height: 60)
+        let outside = Point(x: 200, y: 50)
+        let result = shape.intersect(center: center, size: size, outsidePoint: outside)
+        XCTAssertEqual(result.x, 100, accuracy: accuracy)
+        XCTAssertEqual(result.y, 50, accuracy: accuracy)
+    }
+
+    func test_SG02_rectangleIntersectFromTop() {
+        let shape = NodeShape.rectangle.geometry
+        let center = Point(x: 50, y: 50)
+        let size = Size(width: 100, height: 60)
+        let outside = Point(x: 50, y: -100)
+        let result = shape.intersect(center: center, size: size, outsidePoint: outside)
+        XCTAssertEqual(result.x, 50, accuracy: accuracy)
+        XCTAssertEqual(result.y, 20, accuracy: accuracy)
+    }
+
+    func test_SG03_rectangleIntersectFromCorner() {
+        let shape = NodeShape.rectangle.geometry
+        let center = Point(x: 50, y: 50)
+        let size = Size(width: 100, height: 100)
+        let outside = Point(x: 200, y: 200)
+        let result = shape.intersect(center: center, size: size, outsidePoint: outside)
+        XCTAssertEqual(result.x, 100, accuracy: accuracy)
+        XCTAssertEqual(result.y, 100, accuracy: accuracy)
+    }
+
+    // MARK: - SG-04: Circle
+
+    func test_SG04_circleIntersectFromRight() {
+        let shape = NodeShape.circle.geometry
+        let center = Point(x: 50, y: 50)
+        let size = Size(width: 60, height: 60)
+        let outside = Point(x: 200, y: 50)
+        let result = shape.intersect(center: center, size: size, outsidePoint: outside)
+        XCTAssertEqual(result.x, 80, accuracy: accuracy)
+        XCTAssertEqual(result.y, 50, accuracy: accuracy)
+    }
+
+    func test_SG05_circleIntersectFromDiagonal() {
+        let shape = NodeShape.circle.geometry
+        let center = Point(x: 0, y: 0)
+        let size = Size(width: 20, height: 20)
+        let outside = Point(x: 100, y: 100)
+        let result = shape.intersect(center: center, size: size, outsidePoint: outside)
+        let r = 10.0 / 2.0.squareRoot()
+        XCTAssertEqual(result.x, r, accuracy: accuracy)
+        XCTAssertEqual(result.y, r, accuracy: accuracy)
+    }
+
+    // MARK: - SG-06: Ellipse
+
+    func test_SG06_ellipseIntersectFromRight() {
+        let shape = NodeShape.ellipse.geometry
+        let center = Point(x: 0, y: 0)
+        let size = Size(width: 100, height: 60)
+        let outside = Point(x: 200, y: 0)
+        let result = shape.intersect(center: center, size: size, outsidePoint: outside)
+        XCTAssertEqual(result.x, 50, accuracy: accuracy)
+        XCTAssertEqual(result.y, 0, accuracy: accuracy)
+    }
+
+    func test_SG07_ellipseIntersectFromTop() {
+        let shape = NodeShape.ellipse.geometry
+        let center = Point(x: 0, y: 0)
+        let size = Size(width: 100, height: 60)
+        let outside = Point(x: 0, y: -200)
+        let result = shape.intersect(center: center, size: size, outsidePoint: outside)
+        XCTAssertEqual(result.x, 0, accuracy: accuracy)
+        XCTAssertEqual(result.y, -30, accuracy: accuracy)
+    }
+
+    // MARK: - SG-08: Diamond
+
+    func test_SG08_diamondIntersectFromRight() {
+        let shape = NodeShape.diamond.geometry
+        let center = Point(x: 0, y: 0)
+        let size = Size(width: 100, height: 100)
+        let outside = Point(x: 200, y: 0)
+        let result = shape.intersect(center: center, size: size, outsidePoint: outside)
+        XCTAssertEqual(result.x, 50, accuracy: accuracy)
+        XCTAssertEqual(result.y, 0, accuracy: accuracy)
+    }
+
+    func test_SG09_diamondIntersectFromDiagonal() {
+        let shape = NodeShape.diamond.geometry
+        let center = Point(x: 0, y: 0)
+        let size = Size(width: 100, height: 100)
+        let outside = Point(x: 100, y: 100)
+        let result = shape.intersect(center: center, size: size, outsidePoint: outside)
+        XCTAssertEqual(result.x, 25, accuracy: accuracy)
+        XCTAssertEqual(result.y, 25, accuracy: accuracy)
+    }
+
+    // MARK: - SG-10: Hexagon
+
+    func test_SG10_hexagonIntersectFromRight() {
+        let shape = NodeShape.hexagon.geometry
+        let center = Point(x: 0, y: 0)
+        let size = Size(width: 120, height: 80)
+        let outside = Point(x: 200, y: 0)
+        let result = shape.intersect(center: center, size: size, outsidePoint: outside)
+        XCTAssertEqual(result.x, 60, accuracy: accuracy)
+        XCTAssertEqual(result.y, 0, accuracy: accuracy)
+    }
+
+    // MARK: - SG-11: Stadium
+
+    func test_SG11_stadiumIntersectFromRight() {
+        let shape = NodeShape.stadium.geometry
+        let center = Point(x: 0, y: 0)
+        let size = Size(width: 100, height: 40)
+        let outside = Point(x: 200, y: 0)
+        let result = shape.intersect(center: center, size: size, outsidePoint: outside)
+        XCTAssertEqual(result.x, 50, accuracy: accuracy)
+        XCTAssertEqual(result.y, 0, accuracy: accuracy)
+    }
+
+    // MARK: - SG-12: RoundedRect
+
+    func test_SG12_roundedRectIntersectFromRight() {
+        let shape = NodeShape.roundedRect.geometry
+        let center = Point(x: 0, y: 0)
+        let size = Size(width: 100, height: 60)
+        let outside = Point(x: 200, y: 0)
+        let result = shape.intersect(center: center, size: size, outsidePoint: outside)
+        XCTAssertEqual(result.x, 50, accuracy: accuracy)
+        XCTAssertEqual(result.y, 0, accuracy: accuracy)
+    }
+
+    // MARK: - SG-13: Subroutine (same as rectangle)
+
+    func test_SG13_subroutineSameAsRectangle() {
+        let sub = NodeShape.subroutine.geometry
+        let rect = NodeShape.rectangle.geometry
+        let center = Point(x: 50, y: 50)
+        let size = Size(width: 100, height: 60)
+        let outside = Point(x: 200, y: 80)
+        let r1 = sub.intersect(center: center, size: size, outsidePoint: outside)
+        let r2 = rect.intersect(center: center, size: size, outsidePoint: outside)
+        XCTAssertEqual(r1.x, r2.x, accuracy: accuracy)
+        XCTAssertEqual(r1.y, r2.y, accuracy: accuracy)
+    }
+
+    // MARK: - SG-14: DoubleCircle
+
+    func test_SG14_doubleCircleLargerThanCircle() {
+        let dc = NodeShape.doubleCircle.geometry
+        let center = Point(x: 0, y: 0)
+        let size = Size(width: 60, height: 60)
+        let outside = Point(x: 200, y: 0)
+        let result = dc.intersect(center: center, size: size, outsidePoint: outside)
+        XCTAssertGreaterThan(result.x, 30)
+    }
+
+    // MARK: - SG-15: Custom geometry override
+
+    func test_SG15_customGeometry() {
+        struct FixedIntersection: ShapeGeometry {
+            func intersect(center: Point, size: Size, outsidePoint: Point) -> Point {
+                return Point(x: 999, y: 999)
+            }
+        }
+        let custom = FixedIntersection()
+        let result = custom.intersect(center: Point(x: 0, y: 0), size: Size(width: 10, height: 10), outsidePoint: Point(x: 100, y: 100))
+        XCTAssertEqual(result.x, 999)
+        XCTAssertEqual(result.y, 999)
+    }
+
+    // MARK: - SG-16: All shapes return geometry
+
+    func test_SG16_allShapesHaveGeometry() {
+        let shapes: [NodeShape] = [
+            .rectangle, .roundedRect, .stadium, .circle, .ellipse,
+            .diamond, .hexagon, .parallelogram, .parallelogramAlt,
+            .trapezoid, .trapezoidAlt, .subroutine, .cylindrical,
+            .doubleCircle, .asymmetric
+        ]
+        let center = Point(x: 50, y: 50)
+        let size = Size(width: 80, height: 40)
+        let outside = Point(x: 200, y: 50)
+
+        for shape in shapes {
+            let result = shape.geometry.intersect(center: center, size: size, outsidePoint: outside)
+            XCTAssertLessThanOrEqual(result.x, outside.x, "Shape \(shape) intersection x should be <= outside x")
+            XCTAssertGreaterThanOrEqual(result.x, center.x - size.width / 2, "Shape \(shape) intersection x should be >= left edge")
+        }
+    }
+}

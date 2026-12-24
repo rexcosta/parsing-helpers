@@ -28,6 +28,8 @@ let package = Package(
         .library(name: "MermaidTimeline", targets: ["MermaidTimeline"]),
         .library(name: "MermaidGantt", targets: ["MermaidGantt"]),
         .library(name: "MermaidParser", targets: ["MermaidParser"]),
+        .library(name: "LayoutEngine", targets: ["LayoutEngine"]),
+        .library(name: "DiagramRenderer", targets: ["DiagramRenderer"]),
     ],
     targets: [
         // MARK: - Library Targets
@@ -60,6 +62,8 @@ let package = Package(
             "MermaidTimeline",
             "MermaidGantt",
         ]),
+        .target(name: "LayoutEngine"),
+        .target(name: "DiagramRenderer", dependencies: ["LayoutEngine"]),
 
         // MARK: - Test Utility Target
         .target(name: "ParserTestUtilities", dependencies: ["ParserCore"], path: "Tests/ParserTestUtilities"),
@@ -84,6 +88,8 @@ let package = Package(
         .testTarget(name: "MermaidTimelineTests", dependencies: ["MermaidTimeline", "MermaidCore", "ParserCore", "ParserTestUtilities"]),
         .testTarget(name: "MermaidGanttTests", dependencies: ["MermaidGantt", "MermaidCore", "ParserCore", "ParserTestUtilities"]),
         .testTarget(name: "MermaidParserTests", dependencies: ["MermaidParser", "MermaidCore", "ParserCore", "ParserTestUtilities"], exclude: ["Fixtures"]),
+        .testTarget(name: "LayoutEngineTests", dependencies: ["LayoutEngine"]),
+        .testTarget(name: "DiagramRendererTests", dependencies: ["DiagramRenderer", "LayoutEngine"]),
     ],
     swiftLanguageModes: [.v6]
 )
