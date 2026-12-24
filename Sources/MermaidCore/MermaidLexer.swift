@@ -43,6 +43,7 @@ public struct MermaidLexer: Sendable {
 
     while !scanner.isAtEnd {
       let token = scanner.scanNextToken()
+      scanner.expectsNode = token.kind.isFollowedByNode ?? scanner.expectsNode
       tokens.append(token)
     }
 
@@ -78,6 +79,10 @@ private struct Scanner {
   var hasContent: Bool
   /// True once a search for `}%%` has failed, so that later `%%{` do not search to the end again.
   var noDirectiveCloseAhead: Bool
+  /// The same for the `"` at the end of a string over several lines.
+  var noStringCloseAhead = false
+  /// True where a flowchart needs a node next. An `o` or `x` is its name there, not the head of an arrow.
+  var expectsNode = true
 
   enum OpenBlock { case frontmatter, directive }
 
@@ -224,7 +229,7 @@ private struct Scanner {
 
     // Quoted strings
     if ch == "\"" {
-      return scanStringLiteral()
+      return opensString ? scanStringLiteral() : scanText(upTo: scalars.index(after: index)) { .text($0) }
     }
 
     // Numbers (digits at start)
@@ -233,7 +238,7 @@ private struct Scanner {
     }
 
     // Entity codes, where a `;` would end the label they stand in
-    if ch == "#", mode == .sequence || mode == .stateDiagram, let token = scanEntityCode() {
+    if ch == "#", mode == .sequence || mode == .stateDiagram || mode == .erDiagram, let token = scanEntityCode() {
       return token
     }
 
@@ -260,6 +265,9 @@ private struct Scanner {
     }
     if ch.isIdentifierStart {
       return scanIdentifierOrKeyword()
+    }
+    if ch == "`", mode == .classDiagram, let token = scanBacktickName() {
+      return token
     }
 
     // Unknown character
@@ -411,50 +419,69 @@ private struct Scanner {
   mutating func scanStringLiteral() -> MermaidToken {
     let startPos = currentPosition
     let startIdx = index
+    let isMarkdown = peek(ahead: 1) == "`" && peek(ahead: 2) != "\"" // a text of one backtick is no Markdown
+    let opener = scalars[..<index].last { $0 != " " && $0 != "\t" }
     advance() // consume opening "
 
-    // Check for markdown string: "`
-    let isMarkdown = peek() == "`"
-    if isMarkdown {
-      advance() // consume `
+    let end = endOfString(isMarkdown: isMarkdown, behind: opener)
+    while index < end {
+      if scalars[index] == "\n" || scalars[index] == "\r" { advanceNewline() } else { advance() }
     }
 
-    // Scan content
-    var closed = false
-    while let ch = peek() {
-      if ch == "\n" || ch == "\r" {
-        // Unterminated string at end of line
+    // Diagnostic for unterminated strings handled by parser
+    let lexeme = String(source[startIdx..<index])
+    let kind: MermaidTokenKind = isMarkdown ? .markdownStringLiteral(lexeme) : .stringLiteral(lexeme)
+    return MermaidToken(kind: kind, lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
+  }
+
+  /// Whether the `"` at the current position begins a string. In a flowchart it does not behind a word, as in `A[5"]`,
+  /// but only behind a blank or a sign that can stand in front of a label.
+  var opensString: Bool {
+    guard mode == .flowchart else { return true }
+    return " \t\r\n[({>/\\|-=.:,".unicodeScalars.contains(scalars[scalars.index(before: index)])
+  }
+
+  /// The position after the string whose content starts here. A string without an end reaches to the end of its line.
+  /// In a flowchart it goes on in the next lines, if the next `"` there closes it and does not open another string.
+  mutating func endOfString(isMarkdown: Bool, behind opener: Unicode.Scalar?) -> String.Index {
+    var lineEnd: String.Index?
+    var next = index
+    while next < scalars.endIndex {
+      let after = scalars.index(after: next)
+      switch scalars[next] {
+      case "\n", "\r":
+        guard mode == .flowchart, !noStringCloseAhead else { return next }
+        lineEnd = lineEnd ?? next
+      case "\\" where !isMarkdown && after < scalars.endIndex && (scalars[after] == "\"" || scalars[after] == "\\"):
+        next = scalars.index(after: after) // an escaped character
+        continue
+      case "\"":
+        let isClosing = isMarkdown
+          ? scalars[scalars.index(before: next)] == "`"
+          : lineEnd == nil || isCounterpart(of: opener, at: after)
+        if isClosing { return after }
+        if let lineEnd { return lineEnd }
+      default:
         break
       }
-      if isMarkdown {
-        // Close on `"
-        if ch == "`" && peek(ahead: 1) == "\"" {
-          advance() // `
-          advance() // "
-          closed = true
-          break
-        }
-      } else {
-        if ch == "\\" {
-          advance() // consume backslash
-          advance() // consume escaped char
-          continue
-        }
-        if ch == "\"" {
-          advance() // consume closing "
-          closed = true
-          break
-        }
-      }
-      advance()
+      next = after
     }
+    noStringCloseAhead = true
+    return lineEnd ?? scalars.endIndex
+  }
 
-    let lexeme = String(source[startIdx..<index])
-    let kind: MermaidTokenKind = isMarkdown
-    ? .markdownStringLiteral(lexeme)
-    : .stringLiteral(lexeme)
-    _ = closed // Diagnostic for unterminated strings handled by parser
-    return MermaidToken(kind: kind, lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
+  /// Whether the text behind a string fits to the character before it, as the `]` of `["text"]`.
+  func isCounterpart(of opener: Unicode.Scalar?, at position: String.Index) -> Bool {
+    let rest = scalars[position...].drop { $0 == " " || $0 == "\t" }
+    switch opener {
+    case "[", ">": return rest.first == "]"
+    case "(": return rest.first == ")"
+    case "{": return rest.first == "}"
+    case "/", "\\": return ["/", "\\"].contains(rest.first) && rest.dropFirst().first == "]"
+    case "|", "-", "=", ".": return rest.first == opener
+    case ":": return [",", "}", "\r", "\n", nil].contains(rest.first)
+    default: return ["\r", "\n", nil].contains(rest.first)
+    }
   }
 
   // MARK: - Numbers
@@ -509,11 +536,11 @@ private struct Scanner {
 
     switch mode {
     case .flowchart:
-      return tryFlowchartArrow(ch)
+      return tryFlowchartArrow()
     case .sequence:
       return trySequenceArrow(ch)
     case .classDiagram:
-      return tryClassDiagramArrow(ch)
+      return tryClassDiagramArrow()
     case .stateDiagram:
       return tryStateDiagramArrow(ch)
     case .erDiagram:
@@ -525,50 +552,43 @@ private struct Scanner {
 
   // MARK: Flowchart arrows
 
-  mutating func tryFlowchartArrow(_ ch: Unicode.Scalar) -> MermaidToken? {
-    // Patterns: -->, --->, -.->, -.-, ==>, ===, ~~~, --o, --x, o--o, x--x, <-->
-    // Also extended lengths
-
-    if ch == "~" && peek(ahead: 1) == "~" && peek(ahead: 2) == "~" {
-      return scanFixedArrow("~~~", kind: .arrow("~~~"))
+  /// An arrow with its heads. The line between them is `--`, `==`, `-.-` or `~~~`, or longer.
+  ///
+  /// `--`, `==` and `-.` open an arrow with a text. Its second half can leave out the first dash of a dotted line: `.->`.
+  mutating func tryFlowchartArrow() -> MermaidToken? {
+    var rest = scalars[index...]
+    func skip(_ scalar: Unicode.Scalar) -> Int {
+      let run = rest.prefix { $0 == scalar }
+      rest = rest[run.endIndex...]
+      return run.count
+    }
+    func skipHead(_ heads: String) -> Bool {
+      guard let head = rest.first, heads.unicodeScalars.contains(head) else { return false }
+      rest.removeFirst()
+      return true
     }
 
-    if ch == "<" && peek(ahead: 1) == "-" && peek(ahead: 2) == "-" {
-      // <--> bidirectional
-      return scanBidiFlowchartArrow()
-    }
-
-    if ch == "o" && peek(ahead: 1) == "-" && peek(ahead: 2) == "-" {
-      // o--o bidirectional circles or o--> etc
-      return scanFlowchartArrowWithPrefix("o")
-    }
-
-    if ch == "x" && peek(ahead: 1) == "-" && peek(ahead: 2) == "-" {
-      // x--x bidirectional crosses
-      return scanFlowchartArrowWithPrefix("x")
-    }
-
-    if ch == "-" {
-      // Solid arrows: -->, --->, --o, --x or dotted: -.->
-      if peek(ahead: 1) == "." {
-        // Dotted: -.->, -.-, -..->
-        return scanDottedFlowchartArrow()
+    let hasHead = skipHead(expectsNode ? "<" : "<ox")
+    var isComplete = true
+    switch rest.first {
+    case "-":
+      if skip("-") == 1 {
+        guard skip(".") > 0 else { return nil }
+        isComplete = skip("-") > 0
       }
-      if peek(ahead: 1) == "-" {
-        return scanSolidFlowchartArrow()
-      }
+    case ".":
+      guard !hasHead, skip(".") > 0, skip("-") > 0 else { return nil }
+    case "=":
+      guard skip("=") > 1 else { return nil }
+    case "~":
+      guard !hasHead, skip("~") > 2 else { return nil }
+      return scanText(upTo: rest.startIndex) { .arrow($0) }
+    default:
       return nil
     }
-
-    if ch == "=" {
-      // Thick arrows: ==>, ===
-      if peek(ahead: 1) == "=" {
-        return scanThickFlowchartArrow()
-      }
-      return nil
-    }
-
-    return nil
+    guard rest.first != ")" else { return nil } // `-)` ends a node
+    _ = skipHead(isComplete ? ">ox" : ">")
+    return scanText(upTo: rest.startIndex) { .arrow($0) }
   }
 
   mutating func scanFixedArrow(_ text: String, kind: MermaidTokenKind) -> MermaidToken {
@@ -577,121 +597,6 @@ private struct Scanner {
       advance()
     }
     return MermaidToken(kind: kind, lexeme: text, range: SourceRange(start: startPos, end: currentPosition))
-  }
-
-  mutating func scanSolidFlowchartArrow() -> MermaidToken? {
-    let startPos = currentPosition
-    let startIdx = index
-    // Consume dashes
-    var dashCount = 0
-    while peek() == "-" {
-      advance()
-      dashCount += 1
-    }
-    guard dashCount >= 2 else {
-      // Restore - not an arrow, just dashes. But we've consumed them.
-      // This is a tricky case. We'll treat as an arrow open if >= 2 dashes, otherwise rewind.
-      // Actually, we enter this only when we've confirmed at least 2 dashes from the caller.
-      let lexeme = String(source[startIdx..<index])
-      return MermaidToken(kind: .arrow(lexeme), lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
-    }
-    // Check ending
-    if peek() == ">" {
-      advance()
-      let lexeme = String(source[startIdx..<index])
-      return MermaidToken(kind: .arrow(lexeme), lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
-    }
-    if peek() == "o" {
-      advance()
-      let lexeme = String(source[startIdx..<index])
-      return MermaidToken(kind: .arrow(lexeme), lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
-    }
-    if peek() == "x" {
-      advance()
-      let lexeme = String(source[startIdx..<index])
-      return MermaidToken(kind: .arrow(lexeme), lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
-    }
-    if peek() == "(" && peek(ahead: 1) == ")" {
-      // --() lollipop-like in flowchart context, treat as arrow
-      advance(); advance()
-      let lexeme = String(source[startIdx..<index])
-      return MermaidToken(kind: .arrow(lexeme), lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
-    }
-    // Just dashes: --- is arrowSolidOpen
-    let lexeme = String(source[startIdx..<index])
-    return MermaidToken(kind: .arrow(lexeme), lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
-  }
-
-  mutating func scanDottedFlowchartArrow() -> MermaidToken? {
-    let startPos = currentPosition
-    let startIdx = index
-    advance() // consume first -
-    // Consume dots
-    while peek() == "." {
-      advance()
-    }
-    // Consume trailing dashes
-    while peek() == "-" {
-      advance()
-    }
-    // Check ending
-    if peek() == ">" {
-      advance()
-    }
-    let lexeme = String(source[startIdx..<index])
-    return MermaidToken(kind: .arrow(lexeme), lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
-  }
-
-  mutating func scanThickFlowchartArrow() -> MermaidToken? {
-    let startPos = currentPosition
-    let startIdx = index
-    // Consume equals
-    while peek() == "=" {
-      advance()
-    }
-    // Check ending
-    if peek() == ">" {
-      advance()
-    }
-    let lexeme = String(source[startIdx..<index])
-    return MermaidToken(kind: .arrow(lexeme), lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
-  }
-
-  mutating func scanBidiFlowchartArrow() -> MermaidToken? {
-    let startPos = currentPosition
-    let startIdx = index
-    advance() // <
-    // Consume dashes
-    while peek() == "-" {
-      advance()
-    }
-    if peek() == ">" {
-      advance()
-      let lexeme = String(source[startIdx..<index])
-      return MermaidToken(kind: .arrow(lexeme), lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
-    }
-    let lexeme = String(source[startIdx..<index])
-    return MermaidToken(kind: .arrow(lexeme), lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
-  }
-
-  mutating func scanFlowchartArrowWithPrefix(_ prefix: String) -> MermaidToken? {
-    let startPos = currentPosition
-    let startIdx = index
-    advance() // consume prefix char (o or x)
-    // Consume dashes
-    while peek() == "-" {
-      advance()
-    }
-    // Check ending
-    if peek() == ">" {
-      advance()
-    } else if prefix == "o" && peek() == "o" {
-      advance() // o--o
-    } else if prefix == "x" && peek() == "x" {
-      advance() // x--x
-    }
-    let lexeme = String(source[startIdx..<index])
-    return MermaidToken(kind: .arrow(lexeme), lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
   }
 
   // MARK: Sequence arrows
@@ -806,55 +711,41 @@ private struct Scanner {
 
   // MARK: Class diagram arrows
 
-  mutating func tryClassDiagramArrow(_ ch: Unicode.Scalar) -> MermaidToken? {
-    if ch == "<" && peek(ahead: 1) == "|" && peek(ahead: 2) == "-" && peek(ahead: 3) == "-" {
-      return scanFixedArrow("<|--", kind: .classArrowInherit)
+  /// A relation with its heads. The line between them is `--` or `..`. The kind follows from the most telling head.
+  mutating func tryClassDiagramArrow() -> MermaidToken? {
+    var rest = scalars[index...]
+    func skip(_ texts: String...) -> String? {
+      guard let text = texts.first(where: { rest.starts(with: $0.unicodeScalars) }) else { return nil }
+      rest = rest.dropFirst(text.unicodeScalars.count)
+      return text
     }
-    if ch == "*" && peek(ahead: 1) == "-" && peek(ahead: 2) == "-" {
-      return scanFixedArrow("*--", kind: .classArrowComposition)
+
+    let start = skip("<|", "<", "*", "o", "()")
+    guard let line = skip("--", "..") else { return nil }
+    let afterLine = rest
+    var end = skip("|>", ">", "*", "o", "()")
+    if end == "o", rest.first?.isIdentifierContinue == true { // the first letter of a name
+      rest = afterLine
+      end = nil
     }
-    if ch == "o" && peek(ahead: 1) == "-" && peek(ahead: 2) == "-" {
-      return scanFixedArrow("o--", kind: .classArrowAggregation)
-    }
-    if ch == "(" && peek(ahead: 1) == ")" && peek(ahead: 2) == "-" && peek(ahead: 3) == "-" {
-      return scanFixedArrow("()--", kind: .classLollipopLeft)
-    }
-    if ch == "-" {
-      if peek(ahead: 1) == "-" {
-        // Check for --() lollipop right
-        if peek(ahead: 2) == "(" && peek(ahead: 3) == ")" {
-          return scanFixedArrow("--()", kind: .classLollipopRight)
-        }
-        // Check for --|> inheritance right
-        if peek(ahead: 2) == "|" && peek(ahead: 3) == ">" {
-          return scanFixedArrow("--|>", kind: .classArrowInherit)
-        }
-        if peek(ahead: 2) == ">" {
-          return scanFixedArrow("-->", kind: .classArrowAssociation)
-        }
-        // Just --
-        let startPos = currentPosition
-        advance(); advance()
-        return MermaidToken(kind: .classArrowLink, lexeme: "--", range: SourceRange(start: startPos, end: currentPosition))
+
+    let heads = [start, end]
+    let isDashed = line == ".."
+    let kind: MermaidTokenKind =
+      if heads.contains("<|") || heads.contains("|>") {
+        isDashed ? .classArrowRealization : .classArrowInherit
+      } else if heads.contains("*") {
+        .classArrowComposition
+      } else if heads.contains("o") {
+        .classArrowAggregation
+      } else if heads.contains("()") {
+        start == "()" ? .classLollipopLeft : .classLollipopRight
+      } else if heads.contains("<") || heads.contains(">") {
+        isDashed ? .classArrowDependency : .classArrowAssociation
+      } else {
+        isDashed ? .classArrowDashedLink : .classArrowLink
       }
-      return nil
-    }
-    if ch == "." {
-      if peek(ahead: 1) == "." {
-        if peek(ahead: 2) == "|" && peek(ahead: 3) == ">" {
-          return scanFixedArrow("..|>", kind: .classArrowRealization)
-        }
-        if peek(ahead: 2) == ">" {
-          return scanFixedArrow("..>", kind: .classArrowDependency)
-        }
-        // Just ..
-        let startPos = currentPosition
-        advance(); advance()
-        return MermaidToken(kind: .classArrowDashedLink, lexeme: "..", range: SourceRange(start: startPos, end: currentPosition))
-      }
-      return nil
-    }
-    return nil
+    return scanText(upTo: rest.startIndex) { _ in kind }
   }
 
   // MARK: State diagram arrows
@@ -1256,6 +1147,13 @@ private struct Scanner {
     return MermaidToken(kind: kind, lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
   }
 
+  /// A class name between backticks, which can hold any text. Nil if no second backtick is on the line.
+  mutating func scanBacktickName() -> MermaidToken? {
+    let name = scalars[index...].dropFirst().prefix { $0 != "`" && $0 != "\n" && $0 != "\r" }
+    guard !name.isEmpty, name.endIndex < scalars.endIndex, scalars[name.endIndex] == "`" else { return nil }
+    return scanText(upTo: scalars.index(after: name.endIndex)) { _ in .identifier(String(name)) }
+  }
+
   // MARK: - Arrow lookahead
 
   /// Check if the current position (which must be `-`) starts an arrow pattern
@@ -1295,8 +1193,8 @@ private struct Scanner {
   // MARK: - Keyword resolution
 
   mutating func resolveKeyword(_ lexeme: String) -> MermaidTokenKind {
-    // Diagram declarations (neutral mode)
-    if mode == .neutral || pendingModeSwitch == nil {
+    // Diagram declarations. Inside of a diagram they are plain words.
+    if mode == .neutral && pendingModeSwitch == nil {
       switch lexeme {
       case "flowchart":
         pendingModeSwitch = .flowchart
@@ -1455,6 +1353,17 @@ private struct Scanner {
     }
 
     return .identifier(lexeme)
+  }
+}
+
+private extension MermaidTokenKind {
+  /// Whether a node comes next in a flowchart, and not an arrow. Nil if this token changes nothing about that.
+  var isFollowedByNode: Bool? {
+    switch self {
+    case .whitespace, .directiveOpen, .directiveContent, .directiveClose: nil
+    case .newline, .semicolon, .arrow, .ampersand, .pipe: true
+    default: false
+    }
   }
 }
 

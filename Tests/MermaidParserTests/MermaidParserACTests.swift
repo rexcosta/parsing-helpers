@@ -455,6 +455,44 @@ struct MermaidParserACTests {
     #expect(frontmatter.diagnostics.errors.first?.message == "Unterminated frontmatter; expected closing `---`")
   }
 
+  // MARK: - GP-15 to GP-21: Directions
+
+  /// The texts of the four diagrams that have a direction, with `keyword` as theirs.
+  private static func diagrams(direction keyword: String) -> [String] {
+    [
+      "flowchart \(keyword)\nA --> B", "classDiagram\ndirection \(keyword)\nA --> B",
+      "stateDiagram-v2\ndirection \(keyword)\nA --> B", "erDiagram\ndirection \(keyword)\nA ||--|| B : x",
+    ]
+  }
+
+  private func direction(in result: MermaidParseResult) -> MermaidDirection? {
+    switch result.diagram {
+    case .flowchart(let diagram): diagram.direction == .LR ? .leftToRight : nil
+    case .classDiagram(let diagram): diagram.direction
+    case .state(let diagram): diagram.direction
+    case .erDiagram(let diagram): diagram.direction
+    default: nil
+    }
+  }
+
+  @Test("GP-15, GP-20: a direction is read in upper and lower case", arguments: ["LR", "lr", "Lr"])
+  func gp20_directionInAnyCase(keyword: String) {
+    for source in Self.diagrams(direction: keyword) {
+      let result = parser.parse(source)
+      #expect(direction(in: result) == .leftToRight, "\(source)")
+      #expect(result.diagnostics.isEmpty, "\(source)")
+    }
+  }
+
+  @Test("GP-21: an unknown direction has no effect, and is reported")
+  func gp21_unknownDirection() {
+    for source in Self.diagrams(direction: "XY") {
+      let result = parser.parse(source)
+      #expect(result.diagram != nil && direction(in: result) == nil, "\(source)")
+      #expect(result.diagnostics.count == 1, "\(source)")
+    }
+  }
+
   // MARK: - Tokens always present in result
 
   @Test("MermaidParseResult.tokens is always populated even on error")

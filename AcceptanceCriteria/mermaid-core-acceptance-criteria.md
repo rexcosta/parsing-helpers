@@ -358,11 +358,13 @@ Note: In gantt mode, keywords are case-insensitive. Task tags (`done`, `active`,
 | `arrowThick` | `==>` | Thick line, arrowhead |
 | `arrowThickOpen` | `===` | Thick line, no arrowhead |
 | `arrowInvisible` | `~~~` | Invisible link |
-| `arrowCircleEnd` | `--o` | Solid line, circle end |
-| `arrowCrossEnd` | `--x` | Solid line, cross end |
-| `arrowBidiCircle` | `o--o` | Bidirectional circles |
-| `arrowBidiCross` | `x--x` | Bidirectional crosses |
-| `arrowBidi` | `<-->` | Bidirectional arrowheads |
+| `arrowCircleEnd` | `--o`, `-.-o`, `==o` | Circle end |
+| `arrowCrossEnd` | `--x`, `-.-x`, `==x` | Cross end |
+| `arrowBidiCircle` | `o--o`, `o-.-o`, `o==o` | Bidirectional circles |
+| `arrowBidiCross` | `x--x`, `x-.-x`, `x==x` | Bidirectional crosses |
+| `arrowBidi` | `<-->`, `<-.->`, `<==>` | Bidirectional arrowheads |
+| `arrowTextOpen` | `--`, `-.`, `==` | First half of an arrow with a text inside, also with `<`, `o` or `x` before it |
+| `arrowTextClose` | `.->`, `.-` | Second half of a dotted one without its first dash. All other arrows close as they are |
 
 Extended length variants (`--->`, `---->`, `---->`, `-..->`, etc.) are recognized as the same token kind with an additional `minLength` property derivable from the lexeme length.
 
@@ -427,7 +429,7 @@ Half-arrow tokens:
 | `classLollipopLeft` | `()--` | Lollipop interface (left) |
 | `classLollipopRight` | `--()` | Lollipop interface (right) |
 
-All arrows also recognized in reverse direction (e.g., `--\|>` for inheritance right-to-left).
+A token has the heads at both ends, in any combination (e.g., `--\|>`, `*-->`, `<..>`). Its kind follows from the most telling head (see CP-63).
 
 | ID | Criteria |
 |----|----------|
@@ -562,9 +564,9 @@ Text alias tokens for cardinality:
 | LX-34 | Double-quoted string literals begin with `"` and end with the next unescaped `"` |
 | LX-35 | Within double-quoted strings, the following escape sequences are recognized: `\"` (literal quote), `\\` (literal backslash) |
 | LX-36 | HTML line break tags `<br>` and `<br/>` within labels are preserved in the token lexeme; the parser interprets them as line breaks |
-| LX-37 | HTML entity codes (`#amp;`, `#lt;`, `#gt;`, `#quot;`, `#<number>;`) within labels are preserved in the token lexeme. In sequence and state diagrams, where a `;` would end the label, `#name;` is one `text` token |
-| LX-38 | Markdown string literals use the `` "`...`" `` syntax (double-quote, backtick, content, backtick, double-quote) |
-| LX-39 | An unterminated string literal (no closing `"` before end of line) produces the string token up to end of line and emits an `unknownToken` diagnostic |
+| LX-37 | HTML entity codes (`#amp;`, `#lt;`, `#gt;`, `#quot;`, `#<number>;`) within labels are preserved in the token lexeme. In sequence, state and ER diagrams, where a `;` would end the label, `#name;` is one `text` token. In class diagrams, where `#` is also a sign, the parser takes the `;` as a part of the label or member |
+| LX-38 | Markdown string literals use the `` "`...`" `` syntax (double-quote, backtick, content, backtick, double-quote). In a flowchart they can go over several lines |
+| LX-39 | An unterminated string literal (no closing `"` before end of line) produces the string token up to end of line and emits an `unknownToken` diagnostic. In a flowchart it goes on in the next lines if the next `"` there closes it, that is, if the text behind it fits to the sign in front of the string: `["…"]`, `\|"…"\|`, `-- "…" --`, `label: "…",`. After a blank or a line break nothing but the end of the line fits. A `"` opens a string there only behind a blank, an opening bracket or another sign that can stand in front of a label. Behind a word it is plain text: `A[5"]` |
 | LX-40 | An empty string literal `""` is a valid `stringLiteral` token with empty content |
 | LX-41 | String literals may contain Mermaid keywords, arrow syntax, or any other characters without those being interpreted as Mermaid syntax |
 
@@ -587,7 +589,7 @@ Text alias tokens for cardinality:
 | LX-49 | Identifiers are case-sensitive; `MyNode` and `mynode` are distinct identifiers |
 | LX-50 | An identifier that matches a context-sensitive keyword is tokenized as that keyword, not as an identifier |
 | LX-51 | `end` is tokenized as `kwEnd` in block-terminating contexts; `End`, `END`, or `"end"` (quoted) are tokenized as identifiers |
-| LX-52 | Single-character identifiers `o` and `x` are valid identifiers when not in an edge-marker position; context determines whether they are identifiers or part of an edge token |
+| LX-52 | Single-character identifiers `o` and `x` are valid identifiers when not in an edge-marker position; context determines whether they are identifiers or part of an edge token. At the start of a statement and after an arrow, a `&` or a `\|`, they are identifiers: `o-->x` |
 | LX-53 | An identifier consisting solely of hyphens (e.g., `--`) is not valid; hyphens must be mixed with letters/digits/underscores |
 
 ### 4.6 Arrow and Edge Tokenization Strategy
@@ -604,10 +606,11 @@ Text alias tokens for cardinality:
 | ID | Criteria |
 |----|----------|
 | LX-58 | The lexer begins in a `neutral` mode that recognizes frontmatter, directives, comments, and diagram declaration keywords |
-| LX-59 | After the diagram declaration keyword is recognized, the lexer switches to a diagram-specific mode: `flowchart`, `sequence`, `classDiagram`, `stateDiagram`, `erDiagram`, `gitgraph`, `timeline`, or `gantt` |
+| LX-59 | After the diagram declaration keyword is recognized, the lexer switches to a diagram-specific mode: `flowchart`, `sequence`, `classDiagram`, `stateDiagram`, `erDiagram`, `gitgraph`, `timeline`, or `gantt`. Inside of a diagram, and behind the declaration on its line, the declaration keywords are identifiers |
 | LX-60 | In `flowchart` mode: `\|` is `pipe`, `{` is `braceOpen`, `-->` is `arrowSolid`, `--` within body is part of edge syntax |
 | LX-61 | In `sequence` mode: `-->` is `seqArrowDotted`, `->>` is `seqArrowSolidFilled`, `+`/`-` after actor name are activation/deactivation shorthand |
 | LX-62 | In `classDiagram` mode: `-->` is `classArrowAssociation`, `<\|--` is `classArrowInherit`, `~` is generic delimiter, `..` is dashed link |
+| LX-86 | In `classDiagram` mode, a text between two backticks on one line is an `identifier` token without the backticks. The lexeme has them |
 | LX-63 | In `stateDiagram` mode: `-->` is `stateArrow`, `--` inside `{}` composite is `kwConcurrentSeparator`, `[*]` is a start/end state marker |
 | LX-64 | In `erDiagram` mode: `\|o`, `\|\|`, `}o`, `}\|` and their mirrors are cardinality tokens; `--` is `erIdentifying`; `..` is `erNonIdentifying` |
 | LX-65 | The mode switch occurs at the newline (or semicolon) following the diagram declaration; direction modifiers on the same line as the declaration are parsed in neutral mode |
@@ -704,8 +707,8 @@ These rules apply across **all** diagram types. The parser consumes the token st
 | GP-17 | `TB` and `TD` are equivalent (both mean top-to-bottom) |
 | GP-18 | If no direction is specified, the default depends on the diagram type (flowchart: `TD`, class/state/ER: `TB`) |
 | GP-19 | The direction modifier on the diagram declaration line (e.g., `flowchart LR`) is syntactic sugar for an implicit `direction LR` statement |
-| GP-20 | Direction modifiers are case-sensitive and must be uppercase |
-| GP-21 | An unrecognized direction modifier produces a `syntaxError` diagnostic; the parser falls back to the default direction |
+| GP-20 | Direction modifiers are read in upper and lower case |
+| GP-21 | An unrecognized direction modifier has no effect. Class diagrams report it as an `invalidDirection` error, the other diagrams as EH-11 says |
 
 ### 5.5 Keyword Case Sensitivity
 
@@ -715,7 +718,7 @@ These rules apply across **all** diagram types. The parser consumes the token st
 | GP-23 | Block keywords are case-sensitive: `subgraph`, `end`, `loop`, `alt`, `else`, `opt`, `par`, `and`, `critical`, `option`, `break`, `state`, `namespace` |
 | GP-24 | The `Note` keyword in sequence diagrams is case-sensitive: `Note` (capital N) is required |
 | GP-25 | Node IDs, participant names, class names, state IDs, and entity names are case-sensitive |
-| GP-26 | Direction modifiers (`TB`, `TD`, `BT`, `RL`, `LR`) are case-sensitive and must be uppercase |
+| GP-26 | Direction modifiers (`TB`, `TD`, `BT`, `RL`, `LR`) are not case-sensitive (GP-20) |
 
 ### 5.6 Style and Class Statement Parsing
 
@@ -753,7 +756,7 @@ These rules apply across **all** diagram types. The parser consumes the token st
 |----|----------|
 | GP-42 | `accTitle : <text>` statements are parsed into an `accessibilityTitle: String?` field on the root diagram AST node. The text extends from after the colon to end of line, with leading/trailing whitespace trimmed |
 | GP-43 | `accDescr : <text>` statements are parsed into an `accessibilityDescription: String?` field on the root diagram AST node. The text extends from after the colon to end of line, with leading/trailing whitespace trimmed |
-| GP-44 | Multi-line `accDescr { ... }` statements are parsed by collecting all lines between `{` and the closing `}` (on its own line) into a single `accessibilityDescription: String?` field, joined by newlines |
+| GP-44 | Multi-line `accDescr { ... }` statements are parsed by collecting all lines between `{` and the closing `}` (on its own line) into a single `accessibilityDescription: String?` field, joined by newlines. Without a `}` the lines reach to the end, and an `unclosedBlock` error is reported |
 | GP-45 | Accessibility statements are valid in all eight diagram types. They may appear anywhere a top-level statement is valid (after the diagram declaration) |
 | GP-46 | Duplicate `accTitle` or `accDescr` statements: the last value wins; a `deprecated` diagnostic is emitted for the earlier occurrence |
 
@@ -808,7 +811,7 @@ The parser is error-tolerant by design. It collects all diagnostics and produces
 |----|----------|
 | EH-09 | **Panic-mode recovery**: on a syntax error within a statement, the parser skips tokens until it reaches a synchronization point (newline, semicolon, `end`, or closing brace), records the skipped range in the diagnostic, and resumes parsing |
 | EH-10 | **Block-level recovery**: on an unclosed block construct (`subgraph`, `loop`, `alt`, `opt`, `par`, `critical`, `break`, `state {`, `namespace {`), the parser implicitly inserts the missing terminator at end of input or at the next block-level keyword that is inconsistent with nesting; a `syntaxError` diagnostic is emitted identifying the unclosed block and its start position |
-| EH-11 | **Statement-level recovery**: on a malformed statement that cannot be parsed as any valid construct, the parser skips to the next newline or semicolon, records the skipped text in the diagnostic, and continues. Sequence and state diagrams report it as an `unexpectedToken` warning that quotes the text, also for Mermaid syntax they do not support yet. A statement they do not know adds nothing to the diagram, and an `accDescr { … }` or a multi-line note is left out as a whole. An error about a skipped statement covers all of it |
+| EH-11 | **Statement-level recovery**: on a malformed statement that cannot be parsed as any valid construct, the parser skips to the next newline or semicolon, records the skipped text in the diagnostic, and continues. Flowcharts, sequence, class, state and ER diagrams report it as an `unexpectedToken` warning that quotes the text, also for Mermaid syntax they do not support yet. A statement they do not know adds nothing to the diagram, and a multi-line note is left out as a whole. An error about a skipped statement covers all of it |
 | EH-12 | **Missing-reference recovery**: on a reference to an undeclared node, participant, state, or entity, the parser creates an implicit declaration with default properties; no diagnostic is emitted (implicit declaration is standard Mermaid behavior) |
 | EH-13 | Skipped content (from panic-mode or statement-level recovery) is recorded in the diagnostic's `sourceLineContent` field for debugging |
 
@@ -942,7 +945,7 @@ Source position tracking is a first-class feature of the parser. Every token and
 | SR-03 | The `end` position is exclusive: it points to the position immediately after the last character of the construct |
 | SR-04 | Every `MermaidToken` carries a `range: SourceRange` spanning its exact lexeme |
 | SR-05 | Every AST node carries a `range: SourceRange` spanning its entire syntactic construct |
-| SR-06 | For single-line constructs (e.g., an edge statement), the source range spans from the first token to the last token on that line |
+| SR-06 | For single-line constructs (e.g., an edge statement), the source range spans from the first word to the last word of the statement; blanks and comments behind it do not belong to it |
 | SR-07 | For multi-line constructs (e.g., subgraphs, composite states, class bodies, control flow blocks), the source range spans from the opening keyword to the closing `end` or `}` |
 | SR-08 | For implicitly closed constructs (missing `end`/`}`), the source range ends at the position where the implicit close was inserted |
 | SR-09 | Tab characters advance the column by 1 (one tab = one column) |
@@ -1373,16 +1376,12 @@ erDiagram
 | AC-GAP-018 | **No `click` statements in state diagrams** — Click actions on states not parsed | State click confirmed in Mermaid `stateDb.ts` but deferred to P2 |
 | AC-GAP-019 | **No `MD_PARENT` (`u`) ER cardinality marker** — Undirected parent marker not recognized | Rare ER extension |
 | AC-GAP-020 | **No `:::` style on ER entities** — ER entity styling via style separator not parsed | ER styling confirmed in `erDb.ts` (addClass, setClass, addCssStyles) but deferred to P2 |
-| AC-GAP-021 | **`"1"` entity name vs cardinality disambiguation** — Digit strings in entity positions may be misread as cardinality | Context-dependent; requires lookahead heuristic |
 | AC-GAP-022 | **`@` lookahead conflict: LINK_ID vs SHAPE_DATA** — `@` prefix ambiguity between edge IDs and extended shape syntax | Requires multi-token lookahead; edge ID + `@{` shape data co-occurrence deferred |
 | AC-GAP-023 | **No `clickActions` on StateDiagram in v1** — Field reserved in type but always empty | Click handling for states deferred to P2 |
 | AC-GAP-024 | **No styling fields on ERDiagram in v1** — `styleDefinitions`, `classApplications` fields not present | ER styling support deferred to P2 |
 | AC-GAP-025 | **No `callback` (legacy click) in class diagrams** — Legacy callback keyword syntax not parsed | Modern `click` with URL/callback supported |
-| AC-GAP-026 | **No backtick class names** — `` `ClassName` `` syntax not recognized | Confirmed in jison `bqstring` state; deferred as edge case |
 | AC-GAP-027 | **No `hide empty description` in state diagrams** — Rendering directive not parsed | Rendering concern; no AST impact beyond a boolean flag |
 | AC-GAP-028 | **No `scale N width` in state diagrams** — Scale directive not parsed | Rendering concern; no AST impact |
-| AC-GAP-029 | **No `DECIMAL_NUM` entity names in ER** — Numeric-format entity names (e.g., `1.5`) not recognized | Rare edge case |
-| AC-GAP-030 | **No bare `many` text alias in ER** — `many` without `(0)` or `(1)` not recognized as cardinality | Partial alias; `one or more` / `zero or more` supported |
 | AC-GAP-031 | **No mixed `.-`/`-.` ER identification lines** — Only `--` (identifying) and `..` (non-identifying) recognized | Hybrid identification markers deferred |
 | AC-GAP-032 | **No `+`/`-` activation on non-standard arrow types** — Activation shorthand only confirmed on standard arrows | Edge case with cross/async/half-arrow types |
 | AC-GAP-033 | **No dual `()` central connection** — `->()` supported but `()` prefix and dual `()..()` deferred | Uncommon variant |

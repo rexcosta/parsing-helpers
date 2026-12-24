@@ -29,11 +29,11 @@
 | ID | Criteria |
 |----|----------|
 | EP-04 | An entity is implicitly declared when it appears in a relationship statement |
-| EP-05 | An entity is explicitly declared by its name on its own line (no relationship or attribute) |
-| EP-06 | Entity names accept alphanumeric characters, hyphens, and underscores |
+| EP-05 | An entity is explicitly declared by its name on its own line (no relationship or attribute). A line with other text behind the name declares nothing and is reported as EH-11 says, among them `style`, `class` and `classDef` |
+| EP-06 | An entity name reaches up to a blank, a bracket, a `:` or a cardinality marker, and may have digits, dots and hyphens: `ORDER`, `LINE-ITEM`, `1.5`. Keywords such as `end` are entity names too |
 | EP-07 | Entity names containing spaces must be enclosed in double quotes: `"Order Item"` |
-| EP-08 | Entity display alias uses square brackets: `EntityName["Display Name"]`; the alias is stored in the `alias` field |
-| EP-09 | An entity declared multiple times: attributes from all declarations are merged; duplicate attributes produce a `deprecated` diagnostic |
+| EP-08 | Entity display alias uses square brackets: `EntityName["Display Name"]` or `EntityName[Name]`; the alias is stored in the `alias` field. The first one counts |
+| EP-09 | An entity declared multiple times: attributes from all declarations are merged; duplicate attributes produce a `deprecated` diagnostic. `entities` lists each entity once, in the order of their first use in the text. The `range` is that of the first statement that declares the entity, or else of its first use |
 
 ### 10.3 Attribute Parsing
 
@@ -41,9 +41,9 @@
 |----|----------|
 | EP-10 | Attributes are defined within an entity block: `EntityName { type name KEY "comment" }` |
 | EP-11 | Each attribute line has the form: `type name [KEY[,KEY]] ["comment"]` |
-| EP-12 | The `type` is the first word on the attribute line; the `name` is the second |
+| EP-12 | The `type` is the first word on the attribute line; the `name` is the second. A word reaches up to a blank or a comma, but both belong to it inside of `(…)`, `[…]` and `~…~`: `string[]`, `string(99)`, `decimal(10, 2)`, `*id` |
 | EP-13 | Key designations follow the name: `PK` (primary key), `FK` (foreign key), `UK` (unique key) |
-| EP-14 | Multiple key designations are comma-separated: `PK,FK` produces `keys: [.primaryKey, .foreignKey]` |
+| EP-14 | Multiple key designations are comma-separated: `PK,FK` or `PK, FK` produces `keys: [.primaryKey, .foreignKey]`. They can be in lower case |
 | EP-15 | An optional comment follows the keys, enclosed in double quotes: `"This is a comment"` |
 | EP-16 | Attributes with no keys and no comment are valid: `string name` produces `keys: []`, `comment: nil` |
 
@@ -57,6 +57,9 @@
 | EP-20 | Attribute comment containing quotes: `string name PK "He said \"hello\""` — escaped quotes within the comment |
 | EP-21 | Attribute line with only whitespace inside entity body: ignored (no AST node produced) |
 | EP-22 | Entity with no attributes: `EntityName { }` is valid; produces an entity with empty `attributes` |
+| EP-41 | Attributes can stand on one line, with or without a `;` between them: `A { int x PK string y }`. The closing `}` ends the statement |
+| EP-43 | Attribute without a type or a name: an `expectedToken` error that covers the rest of the line; the next line is read again |
+| EP-44 | An entity body without its `}` reaches to the end of the input, with an `unclosedBlock` error (see EH-37) |
 
 ### 10.4 Relationship Parsing
 
@@ -83,7 +86,7 @@
 
 | ID | Criteria |
 |----|----------|
-| EP-27 | Text aliases for cardinality are recognized as multi-word sequences: `one or more`, `zero or one`, `one or many`, `zero or many`, `many(0)`, `many(1)`, `0+`, `1+`, `only one`, `1` |
+| EP-27 | Text aliases for cardinality are recognized as multi-word sequences, in upper or lower case: `one or more`, `one or many`, `many(1)` and `1+`; `zero or more`, `zero or many`, `many(0)`, `0+` and `many`; `zero or one` and `one or zero`; `only one`, `one` and `1` |
 | EP-28 | Text alias `to` maps to `.identifying` relationship; `optionally to` maps to `.nonIdentifying` |
 | EP-29 | Text aliases require multi-token lookahead: the parser tries the longest matching alias first |
 | EP-30 | Mixed symbol and text alias syntax is not allowed on the same relationship; the parser emits a `syntaxError` if symbol and text markers are mixed |
@@ -93,7 +96,7 @@
 | ID | Criteria |
 |----|----------|
 | EP-31 | A complete relationship: `Customer \|\|--o{ Order : places` → `from: "Customer"`, `fromCardinality: .exactlyOne`, `identification: .identifying`, `toCardinality: .zeroOrMore`, `to: "Order"`, `label: "places"` |
-| EP-32 | The label following the colon is required; if missing, the parser stores an empty string and emits a `warning` diagnostic |
+| EP-32 | The label following the colon is required; if missing, the parser stores an empty string and emits a `warning` diagnostic. It reaches up to the end of the line or a `;` |
 
 #### Relationship Edge Cases
 
@@ -104,9 +107,15 @@
 | EP-35 | Relationship with empty label `""`: valid; label is empty string |
 | EP-36 | Entity names with spaces in relationships: `"Order Item" \|\|--o{ "Line Detail" : contains` — quoted entity names are resolved to their entity IDs |
 | EP-37 | Relationship referencing undeclared entity: the entity is implicitly declared with no attributes |
-| EP-38 | Malformed cardinality marker (e.g., `\|}`, `{o`): produces a `syntaxError` diagnostic; the parser skips the line |
+| EP-38 | Malformed cardinality marker (e.g., `\|}`, `{o`), or a missing marker or entity: produces a `syntaxError` diagnostic that covers the statement; the parser skips the line and declares no entity |
 
-### 10.5 Unicode and Markdown (ER Diagram)
+### 10.5 Direction
+
+| ID | Criteria |
+|----|----------|
+| EP-42 | `direction TB`, `TD`, `BT`, `LR` or `RL`, in upper or lower case, is stored in `ERDiagram.direction`; the last one counts. With anything else behind it, `direction` is an entity name |
+
+### 10.6 Unicode and Markdown (ER Diagram)
 
 | ID | Criteria |
 |----|----------|

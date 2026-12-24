@@ -1,3 +1,4 @@
+import Foundation
 import ParserCore
 
 package extension DiagnosticCollection {
@@ -20,14 +21,15 @@ package extension ArraySlice where Element == MermaidToken {
     let text = self[first...last].map(\.lexeme).joined()
     return (text, SourceRange(start: self[first].range.start, end: self[last].range.end))
   }
+}
 
-  /// The position after an `accDescr { … }` that starts here. Its lines are text, not statements. Without a `}`
-  /// it reaches to the end.
-  var endOfDescriptionBlock: Int? {
-    guard first?.kind == .kwAccDescr, let brace = dropFirst().firstIndex(where: \.isContent),
-      self[brace].kind == .braceOpen
-    else { return nil }
-    return self[brace...].firstIndex { $0.kind == .braceClose }.map { $0 + 1 } ?? endIndex
+package extension [MermaidToken] {
+  /// The source from the token at `start` to the one before `end`, without the blanks and comments at its end.
+  func range(from start: Int, to end: Int) -> SourceRange {
+    let first = self[start].range.start
+    // A `;` can be the end of an entity code
+    let last = self[start..<end].last { $0.isContent || $0.kind == .semicolon }
+    return SourceRange(start: first, end: last?.range.end ?? first)
   }
 }
 

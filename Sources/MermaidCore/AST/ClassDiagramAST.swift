@@ -174,10 +174,16 @@ public struct ClassRelationship: Sendable, Equatable, Codable {
   public let from: String
   /// The target class name.
   public let to: String
-  /// The relationship type.
+  /// The relationship type. If the two ends differ, as in `*-->`, it is that of the most telling one.
   public let type: ClassRelationshipType
-  /// The direction of the relationship arrow.
+  /// Which end the marker of `type` is at: the target, the source or both.
   public let direction: RelationshipDirection
+  /// What the relationship has at its source class, for example a filled diamond in `*--`.
+  public let startMarker: ClassRelationshipMarker
+  /// What the relationship has at its target class, for example an arrowhead in `-->`.
+  public let endMarker: ClassRelationshipMarker
+  /// Whether the line is dashed: `..`.
+  public let isDashed: Bool
   /// The relationship label. Nil if no label.
   public let label: String?
   /// Cardinality on the "from" side (e.g., "1", "0..*").
@@ -192,6 +198,9 @@ public struct ClassRelationship: Sendable, Equatable, Codable {
     to: String,
     type: ClassRelationshipType,
     direction: RelationshipDirection = .leftToRight,
+    startMarker: ClassRelationshipMarker,
+    endMarker: ClassRelationshipMarker,
+    isDashed: Bool,
     label: String?,
     fromCardinality: String? = nil,
     toCardinality: String? = nil,
@@ -201,6 +210,9 @@ public struct ClassRelationship: Sendable, Equatable, Codable {
     self.to = to
     self.type = type
     self.direction = direction
+    self.startMarker = startMarker
+    self.endMarker = endMarker
+    self.isDashed = isDashed
     self.label = label
     self.fromCardinality = fromCardinality
     self.toCardinality = toCardinality
@@ -219,6 +231,22 @@ public enum ClassRelationshipType: String, Sendable, Equatable, Codable {
   case link
   case dashed
   case lollipop
+}
+
+/// What a class relationship has at one of its ends.
+public enum ClassRelationshipMarker: String, Sendable, Equatable, Codable {
+  /// Nothing, as at both ends of `--`.
+  case none
+  /// An arrowhead: `<` or `>`.
+  case arrow
+  /// The triangle of an inheritance: `<|` or `|>`.
+  case hollowTriangle
+  /// The diamond of a composition: `*`.
+  case filledDiamond
+  /// The diamond of an aggregation: `o`.
+  case hollowDiamond
+  /// The circle of an interface: `()`.
+  case circle
 }
 
 /// An annotation applied to a class (e.g., `<<interface>>`).

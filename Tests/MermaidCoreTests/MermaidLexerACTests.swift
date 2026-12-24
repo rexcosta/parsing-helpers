@@ -92,6 +92,39 @@ struct MermaidLexerACTests {
     #expect((arrowToken?.lexeme.count ?? 0) > 3)
   }
 
+  @Test("LX-04, LX-54 to LX-57: an arrow is one token with its heads and its whole line", arguments: [
+    "-->", "---", "--o", "--x", "<-->", "<---", "o--o", "x--x",
+    "-.->", "-.-", "-.-o", "-.-x", "<-.->", "o-.-o", "x-.-x",
+    "==>", "===", "==o", "==x", "<==>", "o==o", "x==x",
+    "~~~", "---->", "----", "<---->", "-..->", "-...-", "====>", "====", "~~~~~",
+  ])
+  func lx57_arrowsWithHeads(arrow: String) {
+    #expect(kinds("flowchart\nA \(arrow) B")[2...] == [
+      .identifier("A"), .whitespace(" "), .arrow(arrow), .whitespace(" "), .identifier("B"), .eof,
+    ])
+    #expect(kinds("flowchart\nA[a]\(arrow)|t|B").contains(.arrow(arrow)))
+  }
+
+  @Test("LX-60: the two halves of an arrow with a text", arguments: [
+    ("--", "-->"), ("<--", "-->"), ("o--", "--o"), ("x--", "--x"), ("--", "---"),
+    ("==", "==>"), ("<==", "==>"), ("o==", "==o"), ("x==", "==x"), ("==", "==="),
+    ("-.", ".->"), ("<-.", ".->"), ("o-.", ".-o"), ("x-.", ".-x"), ("-.", ".-"), ("-.", "..->"), ("-.", "-.->"),
+  ])
+  func lx60_halvesOfAnArrow(open: String, close: String) {
+    for source in ["A \(open) yes \(close) B", "A \(open)yes\(close)B"] {
+      let arrows = kinds("flowchart\n\(source)").filter { if case .arrow = $0 { true } else { false } }
+      #expect(arrows == [.arrow(open), .arrow(close)], "\(source)")
+    }
+  }
+
+  @Test("LX-52: `o` and `x` are names where a node stands", arguments: [
+    "o-->x", "x==>o", "o-.->x", "A-->o-->x", "A & o-->x", "A;x-->o", "A-->|t|x-->o",
+  ])
+  func lx52_circleAndCrossAsNames(source: String) {
+    let tokens = kinds("flowchart\n\(source)")
+    #expect(tokens.contains(.identifier("o")) && tokens.contains(.identifier("x")))
+  }
+
   // MARK: - LX-06: Context-sensitive arrow tokenization
 
   @Test("LX-06: --> in sequence mode produces seqArrowDotted, not flowchart arrow")
@@ -298,10 +331,12 @@ struct MermaidLexerACTests {
     // All should complete without crashing
   }
 
-  @Test("LX-27: the lexer always ends, and its lexemes add up to the source", arguments: [
+  @Test("LX-27: the lexer always ends, and its lexemes add up to the source", .timeLimit(.minutes(1)), arguments: [
     "---", "---\r\n\r\n---\r\n", "---\u{301}\n---\n",
     "%%{", "%%{}%%", "%%{a}%%\u{301}x", "%%{\n%%{\n}%%", "  %%{ a\n b }%% c",
     String(repeating: "%%{ a\n", count: 100_000),
+    "flowchart LR\nA[\"a\n" + String(repeating: "\\\"b\n", count: 100_000),
+    "flowchart\no--o x==x<-.->.-.-->~~~~ -.o=x (-a.-) <= <- .. -. o-", "flowchart\n" + String(repeating: "o--", count: 100_000),
   ])
   func lx27_lossless(source: String) {
     #expect(tokenize(source).map(\.lexeme).joined() == source)
@@ -357,6 +392,14 @@ struct MermaidLexerACTests {
     } else {
       Issue.record("Expected markdownStringLiteral")
     }
+  }
+
+  @Test("LX-38: a single backtick in quotes is a plain text", arguments: ["", "flowchart LR\n", "classDiagram\n"])
+  func lx38_oneBacktick(declaration: String) {
+    let tokens = kinds("\(declaration)\"`\" \"``\" \"`a`\"").filter { if case .whitespace = $0 { false } else { true } }
+    #expect(tokens.suffix(4) == [
+      .stringLiteral("\"`\""), .markdownStringLiteral("\"``\""), .markdownStringLiteral("\"`a`\""), .eof,
+    ])
   }
 
   // MARK: - LX-40: Empty string literal
@@ -512,6 +555,39 @@ struct MermaidLexerACTests {
     let tokens = tokenize("sequenceDiagram\nparticipant Alice")
     let participantKw = tokens.first { $0.kind == .kwParticipant }
     #expect(participantKw != nil, "participant should be a keyword in sequence mode")
+  }
+
+  @Test("LX-59: the keyword of a diagram is a plain word inside of a diagram", arguments: [
+    "flowchart LR", "graph TD", "sequenceDiagram", "classDiagram", "stateDiagram-v2", "erDiagram", "gitGraph", "timeline", "gantt",
+  ])
+  func lx59_diagramKeywordInsideOfADiagram(declaration: String) {
+    for keyword in [
+      "flowchart", "graph", "sequenceDiagram", "classDiagram", "classDiagram-v2", "stateDiagram", "stateDiagram-v2", "erDiagram",
+      "gitGraph", "timeline", "gantt",
+    ] {
+      let other = kinds("\(declaration)\nword\nX --> Y : a")
+      let tokens = kinds("\(declaration)\n\(keyword)\nX --> Y : a")
+      #expect(tokens.map { $0 == .identifier(keyword) ? .identifier("word") : $0 } == other, "\(keyword)")
+    }
+  }
+
+  @Test("LX-59: Only the first diagram keyword of a line counts")
+  func lx59_twoDiagramKeywordsOnOneLine() {
+    #expect(words("flowchart gantt\nA --> B") == [
+      .kwFlowchart, .identifier("gantt"), .newline, .identifier("A"), .arrow("-->"), .identifier("B"), .eof,
+    ])
+  }
+
+  /// The tokens without blanks.
+  private func words(_ source: String) -> [MermaidTokenKind] {
+    kinds(source).filter { if case .whitespace = $0 { false } else { true } }
+  }
+
+  @Test("LX-59: A directive does not change what comes next in a flowchart")
+  func lx59_directiveInAStatement() {
+    let tokens = words("flowchart LR\nA --> %%{init: {}}%%x-->B")
+    #expect(tokens.suffix(4) == [.identifier("x"), .arrow("-->"), .identifier("B"), .eof])
+    #expect(words("flowchart LR\nA %%{init: {}}%%x--x B").suffix(3) == [.arrow("x--x"), .identifier("B"), .eof])
   }
 
   @Test("LX-65: Mode switch occurs at newline after declaration")
@@ -697,7 +773,62 @@ struct MermaidLexerACTests {
     }
   }
 
-  @Test("LX-37: an entity code is one token where `;` separates statements", arguments: ["sequenceDiagram", "stateDiagram-v2"])
+  @Test("LX-38, LX-39: a string in a flowchart can go over several lines", arguments: [
+    ("[\"`a\n b`\"]", ["\"`a\n b`\""]),
+    ("[\"a\n b\"]", ["\"a\n b\""]),
+    ("(\"a \\\"\r\n\r\nb \\\"\" )", ["\"a \\\"\r\n\r\nb \\\"\""]),
+    ("@{ label: \"a\nb\", w: 1 }", ["\"a\nb\""]),
+    ("@{\n label: \"a\nb\" \n}", ["\"a\nb\""]),
+    ("[\"a\\\nb\"]", ["\"a\\\nb\""]),
+    ("[\"C:\\\\\"] --> B[\"b\"]", ["\"C:\\\\\"", "\"b\""]),
+    ("{\"a\nb\"}", ["\"a\nb\""]),
+    ("[\t\"a\nb\"\t]", ["\"a\nb\""]),
+    (">\"a\nb\"]", ["\"a\nb\""]),
+    ("[/\"a\nb\"\\]", ["\"a\nb\""]),
+    ("[\\\"a\nb\"/]", ["\"a\nb\""]),
+    (" -->|\"a\nb\"| B", ["\"a\nb\""]),
+    (" -- \"a\nb\" --> B", ["\"a\nb\""]),
+    (" == \"a\nb\" ==> B", ["\"a\nb\""]),
+    (" -. \"a\nb\" .-> B", ["\"a\nb\""]),
+    ("\nsubgraph \"a\nb\"\nend", ["\"a\nb\""]),
+    // The next `"` opens another string, so the first one has no end.
+    ("[\"a]\nD[\"/api\"]", ["\"a]", "\"/api\""]),
+    ("[\"a]\nD[\") b\"]", ["\"a]", "\") b\""]),
+    ("[\"a]\nD[\"\nb\"]", ["\"a]", "\"\nb\""]),
+    ("@{ label: \"a }\nD[\"] b\"]", ["\"a }", "\"] b\""]),
+    ("[\"a\nB[\"b\"]", ["\"a", "\"b\""]),
+    ("[\"`a\nB[\"`b`\"]", ["\"`a", "\"`b`\""]),
+    ("[\"`a\nB[\"b\"]", ["\"`a", "\"b\""]),
+    ("[\"a\nb", ["\"a"]),
+  ])
+  func lx38_stringOverSeveralLines(text: String, strings: [String]) {
+    let source = "flowchart LR\nA\(text)\nZ"
+    let tokens = tokenize(source)
+    #expect(tokens.map(\.lexeme).filter { $0.hasPrefix("\"") } == strings)
+    #expect(tokens.first { $0.lexeme == "Z" }?.range.start == SourcePosition(
+      offset: source.utf8.count - 1, line: source.unicodeScalars.count { $0 == "\n" }, column: 0
+    ))
+    #expect(tokens.map(\.lexeme).joined() == source)
+  }
+
+  @Test("LX-39: a `\"` behind a word or its end opens no string in a flowchart", arguments: [
+    ("[5\"]", []), ("[5'6\" tall, 7\" wide]", []), (" -- 5\" --> B", []), ("[é\"]", []), ("[(5)\"]", []), ("[why?\"]", []), ("[`a`\"]", []),
+    ("[x=\"a]\"]", ["\"a]\""]), ("[f(\"]\")]", ["\"]\""]), ("@{label:\"a}\"}", ["\"a}\""]),
+    ("[\"5\"\"]", ["\"5\""]), ("[\"a\"b\"c\"]", ["\"a\""]), ("[\"\"\"]", ["\"\""]), ("[say \"yes\"]", ["\"yes\""]),
+  ])
+  func lx39_quoteThatOpensNoString(text: String, strings: [String]) {
+    let tokens = tokenize("flowchart LR\nA\(text)\nZ[6\"]")
+    #expect(tokens.map(\.lexeme).filter { $0.hasPrefix("\"") && $0 != "\"" } == strings)
+    #expect(tokens.map(\.kind).contains(.text("\"")))
+    #expect(tokenize("classDiagram\nA\"1\" --> \"2\"B").map(\.lexeme).filter { $0.hasPrefix("\"") } == ["\"1\"", "\"2\""])
+  }
+
+  @Test("LX-39: outside of a flowchart a string ends with its line")
+  func lx39_stringOutsideOfAFlowchart() {
+    #expect(tokenize("classDiagram\nclass A[\"a\nb\"]").map(\.lexeme).filter { $0.hasPrefix("\"") } == ["\"a", "\"]"])
+  }
+
+  @Test("LX-37: an entity code is one token where `;` separates statements", arguments: ["sequenceDiagram", "stateDiagram-v2", "erDiagram"])
   func lx37_entityCodes(declaration: String) {
     let tokens = kinds("\(declaration)\n#lt; #9829; #x3C; #a b; #;")
     #expect(tokens.filter { [.text("#lt;"), .text("#9829;"), .text("#x3C;")].contains($0) }.count == 3)
@@ -757,6 +888,26 @@ struct MermaidLexerACTests {
     let tokens = tokenize("classDiagram\nA <|-- B")
     let arrow = tokens.first { $0.kind == .classArrowInherit }
     #expect(arrow != nil)
+  }
+
+  @Test("LX-62: A relation is one token with its heads. The kind follows from the most telling head", arguments: [
+    ("<--", MermaidTokenKind.classArrowAssociation), ("<-->", .classArrowAssociation), ("<..>", .classArrowDependency),
+    ("<|--|>", .classArrowInherit), ("<|..*", .classArrowRealization), ("*-->", .classArrowComposition), ("..*", .classArrowComposition),
+    ("--o", .classArrowAggregation), ("o..>", .classArrowAggregation), ("()..", .classLollipopLeft), ("..()", .classLollipopRight),
+    ("--", .classArrowLink), ("..", .classArrowDashedLink),
+  ])
+  func lx62_classRelations(arrow: String, kind: MermaidTokenKind) {
+    let tokens = tokenize("classDiagram\nA \(arrow) B").filter { $0.lexeme == arrow }
+    #expect(tokens.map(\.kind) == [kind])
+  }
+
+  @Test("LX-86: A name between backticks is one identifier in a class diagram")
+  func lx86_backticks() {
+    let names = tokenize("classDiagram\n`A b!` --> `C`").filter { $0.lexeme.contains("`") }
+    #expect(names.map(\.lexeme) == ["`A b!`", "`C`"])
+    #expect(names.map(\.kind) == [.identifier("A b!"), .identifier("C")])
+    #expect(tokenize("classDiagram\n`A\n`").filter { $0.lexeme.contains("`") }.map(\.kind) == [.unknown("`"), .unknown("`")])
+    #expect(tokenize("flowchart LR\n`A`").contains { $0.kind == .unknown("`") })
   }
 
   // MARK: - State diagram arrow
