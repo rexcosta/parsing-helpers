@@ -11,23 +11,31 @@ public struct DiagramView: View {
   public var style: DiagramStyle
   public var nodeLabels: [String: String]
   public var edgeLabels: [String: String]
+  /// The texts beside the lines at their sources, by edge.
+  public var sourceLabels: [String: String]
+  /// The texts beside the lines at their targets, by edge.
+  public var targetLabels: [String: String]
 
   public init(
     result: LayoutResult,
     style: DiagramStyle = .default,
     nodeLabels: [String: String] = [:],
-    edgeLabels: [String: String] = [:]
+    edgeLabels: [String: String] = [:],
+    sourceLabels: [String: String] = [:],
+    targetLabels: [String: String] = [:]
   ) {
     self.result = result
     self.style = style
     self.nodeLabels = nodeLabels
     self.edgeLabels = edgeLabels
+    self.sourceLabels = sourceLabels
+    self.targetLabels = targetLabels
   }
 
   public var body: some View {
     Canvas { context, _ in
-      DiagramRenderer.draw(result, in: &context, style: style,
-                           nodeLabels: nodeLabels, edgeLabels: edgeLabels)
+      DiagramRenderer.draw(result, in: &context, style: style, nodeLabels: nodeLabels,
+                           edgeLabels: edgeLabels, sourceLabels: sourceLabels, targetLabels: targetLabels)
     }
     .frame(width: result.size.width, height: result.size.height)
   }

@@ -22,10 +22,13 @@ final class LineAndTextTests: XCTestCase {
     @MainActor
     private func picture(
         _ nodes: [PositionedNode] = [], _ edges: [PositionedEdge] = [], _ style: DiagramStyle, texts: [String: String] = [:],
-        edgeTexts: [String: String] = [:], width: Int = 200, height: Int = 200
+        edgeTexts: [String: String] = [:], sourceTexts: [String: String] = [:], targetTexts: [String: String] = [:], width: Int = 200, height: Int = 200
     ) throws -> Pixels {
         let result = LayoutResult(nodes: nodes, edges: edges, size: Size(width: Double(width), height: Double(height)))
-        return try Pixels(DiagramView(result: result, style: style, nodeLabels: texts, edgeLabels: edgeTexts), width: width, height: height)
+        let view = DiagramView(
+            result: result, style: style, nodeLabels: texts, edgeLabels: edgeTexts, sourceLabels: sourceTexts, targetLabels: targetTexts
+        )
+        return try Pixels(view, width: width, height: height)
     }
 
     // MARK: - Lines
@@ -328,6 +331,64 @@ final class LineAndTextTests: XCTestCase {
             XCTAssertEqual(row.count, 1, "\(shape)")
             XCTAssertEqual((row[0].left + row[0].right) / 2, middle.x, accuracy: 1.1, "\(shape)")
             XCTAssertEqual(row[0].top + 5, middle.y, accuracy: 1.6, "\(shape)")
+        }
+    }
+
+    /// Such as "1" and "0..*"
+    @MainActor
+    func test_DR16_textsAtBothEndsOfAnArrow() throws {
+        let clear = Color(red: 1, green: 1, blue: 1)
+        let style = DiagramStyle(edgeStrokeColor: clear, arrowStyle: .none)
+        var edge = line("e", [(0, 0), (0, 1)])
+        edge.sourceLabel = PositionedLabel(x: 40, y: 30, width: 10, height: 15)
+        edge.label = PositionedLabel(x: 100, y: 100, width: 50, height: 15)
+        edge.targetLabel = PositionedLabel(x: 160, y: 170, width: 30, height: 15)
+        var bare = edge
+        bare.id = "bare"
+        let pixels = try picture([], [edge, bare], style, edgeTexts: ["e": "HHHH"], sourceTexts: ["e": "H"], targetTexts: ["e": "HH"])
+        let rows = rows(pixels, in: CGRect(x: 0, y: 0, width: 200, height: 200))
+        guard rows.count == 3 else { return XCTFail("\(rows)") }
+        for (row, middle) in zip(rows, [(40.0, 30.0), (100, 100), (160, 170)]) {
+            XCTAssertEqual((row.left + row.right) / 2, middle.0, accuracy: 1.1)
+            XCTAssertEqual(row.top + 5, middle.1, accuracy: 2)
+        }
+        XCTAssertLessThan(rows[0].right - rows[0].left, rows[2].right - rows[2].left)
+        XCTAssertLessThan(rows[2].right - rows[2].left, rows[1].right - rows[1].left)
+    }
+
+    /// The text in the middle hides its line, with a margin around it. The texts at the ends stand beside the line and have none.
+    @MainActor
+    func test_DR16_backgroundOfTheTexts() throws {
+        let style = DiagramStyle(edgeStrokeColor: Pixels.blue, edgeStrokeWidth: 4, edgeLabelBackground: Pixels.green, arrowStyle: .none)
+        var edge = line("e", [(100, 0), (100, 200)])
+        edge.sourceLabel = PositionedLabel(x: 40, y: 30, width: 20, height: 16)
+        edge.label = PositionedLabel(x: 100, y: 100, width: 50, height: 16)
+        edge.targetLabel = PositionedLabel(x: 160, y: 170, width: 30, height: 16)
+        let pixels = try picture([], [edge], style, edgeTexts: ["e": "H"], sourceTexts: ["e": "H"], targetTexts: ["e": "H"])
+        for (part, area) in [
+            (CGRect(x: 0, y: 0, width: 80, height: 60), CGRect(x: 30, y: 22, width: 20, height: 16)),
+            (CGRect(x: 0, y: 60, width: 200, height: 80), CGRect(x: 71, y: 90, width: 58, height: 20)),
+            (CGRect(x: 120, y: 140, width: 80, height: 60), CGRect(x: 145, y: 162, width: 30, height: 16)),
+        ] {
+            let green = pixels.drawn(in: part).filter { pixels[Int($0.x), Int($0.y)] == "green" }
+            XCTAssertEqual(green.reduce(CGRect.null) { $0.union(CGRect(x: $1.x - 0.5, y: $1.y - 0.5, width: 1, height: 1)) }, area)
+        }
+        XCTAssertEqual([88, 91, 108, 111].map { pixels[100, $0] }, ["blue", "green", "green", "blue"])
+    }
+
+    /// A text at an end stands close to the head there, and its background hides nothing of it.
+    @MainActor
+    func test_DR16_textsAtTheEndsLeaveTheHeadsAlone() throws {
+        for style in allArrowStyles where style != .none {
+            var look = DiagramStyle(edgeStrokeColor: Pixels.blue, edgeLabelBackground: .white, arrowStyle: style)
+            look.edgeStyles["e"] = EdgeStyleOverride(sourceArrowStyle: style)
+            var edge = line("e", [(100, 20), (100, 180)])
+            let heads = CGRect(x: 90, y: 0, width: 17, height: 200), plain = try picture([], [edge], look).drawn(in: heads)
+            edge.sourceLabel = PositionedLabel(x: 123, y: 31.5, width: 30, height: 15)
+            edge.targetLabel = PositionedLabel(x: 123, y: 168.5, width: 30, height: 15)
+            let withTexts = try picture([], [edge], look, sourceTexts: ["e": "HHH"], targetTexts: ["e": "HHH"])
+            XCTAssertEqual(withTexts.drawn(in: heads), plain, "\(style)")
+            XCTAssertFalse(withTexts.drawn(in: CGRect(x: 108, y: 0, width: 92, height: 200)).isEmpty, "\(style)")
         }
     }
 

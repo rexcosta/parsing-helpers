@@ -12,7 +12,9 @@ public enum DiagramRenderer {
     in context: inout GraphicsContext,
     style: DiagramStyle = .default,
     nodeLabels: [String: String] = [:],
-    edgeLabels: [String: String] = [:]
+    edgeLabels: [String: String] = [:],
+    sourceLabels: [String: String] = [:],
+    targetLabels: [String: String] = [:]
   ) {
     // A group comes before everything inside it, so it hides nothing.
     var groups: [PositionedNode] = [], boxes: [PositionedNode] = []
@@ -33,9 +35,10 @@ public enum DiagramRenderer {
       EdgeDrawing.draw(edge, in: &context, style: style)
     }
     for edge in result.edges {
-      if let label = edge.label, let text = edgeLabels[edge.id] {
-        EdgeDrawing.drawLabel(label, text: text, in: &context, style: style)
-      }
+      EdgeDrawing.drawLabel(edge.label, text: edgeLabels[edge.id], margin: CGSize(width: 4, height: 2), in: &context, style: style)
+      // Close to these texts is the head of their line.
+      EdgeDrawing.drawLabel(edge.sourceLabel, text: sourceLabels[edge.id], margin: .zero, in: &context, style: style)
+      EdgeDrawing.drawLabel(edge.targetLabel, text: targetLabels[edge.id], margin: .zero, in: &context, style: style)
     }
     for box in boxes {
       NodeDrawing.draw(box, in: &context, style: style, labelText: nodeLabels[box.id])
