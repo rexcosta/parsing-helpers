@@ -17,6 +17,7 @@ let package = Package(
         .library(name: "SqlParser", targets: ["SqlParser"]),
         .library(name: "MarkdownParser", targets: ["MarkdownParser"]),
         .library(name: "DbmlParser", targets: ["DbmlParser"]),
+        .library(name: "RtfParser", targets: ["RtfParser"]),
     ],
     targets: [
         // MARK: - Library Targets
@@ -28,6 +29,7 @@ let package = Package(
         .target(name: "SqlParser", dependencies: ["ParserCore"]),
         .target(name: "MarkdownParser", dependencies: ["ParserCore"]),
         .target(name: "DbmlParser", dependencies: ["ParserCore"]),
+        .target(name: "RtfParser", dependencies: ["ParserCore"]),
 
         // MARK: - Test Utility Target
         .target(name: "ParserTestUtilities", dependencies: ["ParserCore"], path: "Tests/ParserTestUtilities"),
@@ -41,6 +43,7 @@ let package = Package(
         .testTarget(name: "SqlParserTests", dependencies: ["SqlParser", "ParserCore", "ParserTestUtilities"], exclude: ["Fixtures"]),
         .testTarget(name: "MarkdownParserTests", dependencies: ["MarkdownParser", "ParserCore", "ParserTestUtilities"], exclude: ["Fixtures"]),
         .testTarget(name: "DbmlParserTests", dependencies: ["DbmlParser", "ParserCore", "ParserTestUtilities"], exclude: ["Fixtures"]),
+        .testTarget(name: "RtfParserTests", dependencies: ["RtfParser", "ParserCore", "ParserTestUtilities"]),
     ],
     swiftLanguageModes: [.v6]
 )
