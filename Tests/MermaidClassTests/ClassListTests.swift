@@ -116,6 +116,19 @@ final class ClassListTests: XCTestCase {
         XCTAssertTrue(parseClassDiagram(statements).diagnostics.isEmpty)
     }
 
+    /// CP-03: A range has no blanks at its end.
+    func test_CP03_ranges() {
+        func columns(_ range: SourceRange) -> [Int] { [range.start.column, range.end.column] }
+        let diagram = parseClassDiagram("  A  -->  B~T~  : x  ; C : +int x  ; note for A \"n\"  \n  class D {\n  +int y  \n }  \n  classDef red fill:red  ").diagram
+        XCTAssertEqual(diagram?.relationships.map(\.range).map(columns), [[2, 19]])
+        XCTAssertEqual(diagram?.classes.map(\.range).map(columns), [[2, 3], [10, 14], [23, 24], [2, 2]])
+        XCTAssertEqual(diagram?.classes.flatMap(\.members).map(\.range).map(columns), [[27, 33], [2, 8]])
+        XCTAssertEqual(diagram?.notes.map(\.range).map(columns), [[37, 51]])
+        XCTAssertEqual(diagram?.styleDefinitions.map(\.range).map(columns), [[2, 23]])
+        // The `;` of an entity code belongs to the label
+        XCTAssertEqual(parseClassDiagram("A --> B : x #lt;  ").diagram?.relationships.map(\.range).map(columns), [[0, 16]])
+    }
+
     func test_GP33_click() {
         for (text, action) in [("href \"u\"", ClickActionType.url("u")), ("\"u\"", .url("u")), ("go", .callback("go")), ("call go()", .callback("go"))] {
             let (diagram, diagnostics) = parseClassDiagram("click A \(text) \"a tip\"")

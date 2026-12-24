@@ -117,6 +117,11 @@ private struct StateParserState {
     diagnostics.append(.error(message, at: range, code: code.rawValue))
   }
 
+  /// The source from the token at `start` to here.
+  func range(from start: Int) -> SourceRange {
+    tokens.range(from: start, to: position)
+  }
+
   // MARK: - Top-level Diagram
 
   mutating func parseDiagram() -> StateDiagram? {
@@ -327,7 +332,7 @@ private struct StateParserState {
       skipTriviaAndNewlines()
 
       var inner = body.states.takeBody(of: stateId)
-      let bodyStart = current.range.start
+      let bodyStart = position
       openStates.append(stateId)
       parseBody(&inner, insideComposite: true)
       if isAtSeparator { parseFurtherRegions(of: &inner, from: bodyStart) }
@@ -344,13 +349,9 @@ private struct StateParserState {
         ))
       }
 
-      let range = SourceRange(start: startRange.start, end: tokens[position - 1].range.end)
-      body.states.addComposite(id: stateId, description: description, body: inner, range: range)
+      body.states.addComposite(id: stateId, description: description, body: inner, range: range(from: start))
     } else {
       // Simple state declaration
-      let endRange = position > 0 ? tokens[position - 1].range : startRange
-      let range = SourceRange(start: startRange.start, end: endRange.end)
-
       let stateNode = StateDefinition(
         id: stateId,
         description: description,
@@ -358,7 +359,7 @@ private struct StateParserState {
         children: nil,
         transitions: nil,
         concurrentRegions: nil,
-        range: range
+        range: range(from: start)
       )
       body.states.add(stateNode)
       skipUnrecognized()
@@ -457,7 +458,7 @@ private struct StateParserState {
   }
 
   /// Parses the regions after the first one, each from its `--` on. What `body` has so far is the first region.
-  mutating func parseFurtherRegions(of body: inout StateBody, from bodyStart: SourcePosition) {
+  mutating func parseFurtherRegions(of body: inout StateBody, from bodyStart: Int) {
     var regions = body.regions ?? []
     body.regions = nil
     regions.append(makeRegion(from: bodyStart, body))
@@ -467,7 +468,7 @@ private struct StateParserState {
       skipTriviaAndNewlines()
       if isAtEnd { break }
 
-      let start = current.range.start
+      let start = position
       var region = StateBody()
       parseBody(&region, insideComposite: true)
       regions.append(makeRegion(from: start, region))
@@ -475,12 +476,12 @@ private struct StateParserState {
     body = StateBody(regions: regions)
   }
 
-  func makeRegion(from start: SourcePosition, _ body: StateBody) -> ConcurrentRegion {
+  func makeRegion(from start: Int, _ body: StateBody) -> ConcurrentRegion {
     ConcurrentRegion(
       states: body.states.inOrder,
       transitions: body.transitions,
       direction: body.direction,
-      range: SourceRange(start: start, end: tokens[position - 1].range.end)
+      range: range(from: start)
     )
   }
 
@@ -507,15 +508,11 @@ private struct StateParserState {
       skipTrivia()
       let desc = consumeRestOfLine()
 
-      let startPos = tokens[savedPosition].range.start
-      let endPos = position > 0 ? tokens[position - 1].range.end : startPos
-      let range = SourceRange(start: startPos, end: endPos)
-
       let stateNode = StateDefinition(
         id: leftId,
         description: desc.isEmpty ? nil : desc,
         type: .simple,
-        range: range
+        range: range(from: savedPosition)
       )
       body.states.add(stateNode)
       return true
@@ -544,10 +541,7 @@ private struct StateParserState {
         if label?.isEmpty == true { label = nil }
       }
 
-      let startPos = tokens[savedPosition].range.start
-      let endPos = position > 0 ? tokens[position - 1].range.end : startPos
-      let range = SourceRange(start: startPos, end: endPos)
-
+      let range = range(from: savedPosition)
       let transition = StateTransition(
         from: leftId,
         to: rightId,
@@ -569,9 +563,7 @@ private struct StateParserState {
       position = savedPosition
       return false
     }
-    ensureState(leftId, in: &body, range: SourceRange(
-      start: tokens[savedPosition].range.start, end: tokens[position - 1].range.end
-    ))
+    ensureState(leftId, in: &body, range: range(from: savedPosition))
     skipToEndOfLine()
     return true
   }
@@ -634,14 +626,11 @@ private struct StateParserState {
       skipTrivia()
       let text = consumeRestOfLine()
 
-      let endRange = position > 0 ? tokens[position - 1].range : startRange
-      let range = SourceRange(start: startRange.start, end: endRange.end)
-
       return StateNote(
         stateId: stateId,
         position: notePosition,
         text: text,
-        range: range
+        range: range(from: start)
       )
     }
 
@@ -683,14 +672,11 @@ private struct StateParserState {
       ))
     }
 
-    let endRange = position > 0 ? tokens[position - 1].range : startRange
-    let range = SourceRange(start: startRange.start, end: endRange.end)
-
     return StateNote(
       stateId: stateId,
       position: notePosition,
       text: noteText,
-      range: range
+      range: range(from: start)
     )
   }
 

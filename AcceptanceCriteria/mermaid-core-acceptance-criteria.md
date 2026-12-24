@@ -945,7 +945,7 @@ Source position tracking is a first-class feature of the parser. Every token and
 | SR-03 | The `end` position is exclusive: it points to the position immediately after the last character of the construct |
 | SR-04 | Every `MermaidToken` carries a `range: SourceRange` spanning its exact lexeme |
 | SR-05 | Every AST node carries a `range: SourceRange` spanning its entire syntactic construct |
-| SR-06 | For single-line constructs (e.g., an edge statement), the source range spans from the first token to the last token on that line |
+| SR-06 | For single-line constructs (e.g., an edge statement), the source range spans from the first word to the last word of the statement; blanks and comments behind it do not belong to it |
 | SR-07 | For multi-line constructs (e.g., subgraphs, composite states, class bodies, control flow blocks), the source range spans from the opening keyword to the closing `end` or `}` |
 | SR-08 | For implicitly closed constructs (missing `end`/`}`), the source range ends at the position where the implicit close was inserted |
 | SR-09 | Tab characters advance the column by 1 (one tab = one column) |

@@ -122,7 +122,7 @@ private struct ERParserState {
 
   /// The source from the token at `start` to here.
   func range(from start: Int) -> SourceRange {
-    SourceRange(start: tokens[start].range.start, end: tokens[max(start, position - 1)].range.end)
+    tokens.range(from: start, to: position)
   }
 
   // MARK: - Top-level Diagram
@@ -404,16 +404,12 @@ private struct ERParserState {
 
   /// `:::red` or `:::red,blue` after a name. Styles are not supported.
   mutating func consumeStyleClasses() -> ArraySlice<MermaidToken> {
-    let start = position
     skipTrivia()
-    guard (0..<3).allSatisfy({ peek(ahead: $0)?.kind == .colon }) else {
-      position = start
-      return []
-    }
-    let first = position
+    guard (0..<3).allSatisfy({ peek(ahead: $0)?.kind == .colon }) else { return [] }
+    let start = position
     position += 3
     while current.isPartOfName || current.kind == .comma { advance() }
-    return tokens[first..<position]
+    return tokens[start..<position]
   }
 
   // MARK: - Attributes
@@ -499,12 +495,8 @@ private struct ERParserState {
 
   /// `"text"` at the end of an attribute.
   mutating func parseComment() -> String? {
-    let start = position
     skipTrivia()
-    guard case .stringLiteral(let text) = current.kind else {
-      position = start
-      return nil
-    }
+    guard case .stringLiteral(let text) = current.kind else { return nil }
     advance()
     return unquoteString(text)
   }

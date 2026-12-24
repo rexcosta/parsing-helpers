@@ -23,6 +23,16 @@ package extension ArraySlice where Element == MermaidToken {
   }
 }
 
+package extension [MermaidToken] {
+  /// The source from the token at `start` to the one before `end`, without the blanks and comments at its end.
+  func range(from start: Int, to end: Int) -> SourceRange {
+    let first = self[start].range.start
+    // A `;` can be the end of an entity code
+    let last = self[start..<end].last { $0.isContent || $0.kind == .semicolon }
+    return SourceRange(start: first, end: last?.range.end ?? first)
+  }
+}
+
 package extension MermaidToken {
   /// Whether something is lost when a parser skips this token.
   var isContent: Bool {

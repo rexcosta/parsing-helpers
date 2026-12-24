@@ -131,7 +131,7 @@ private struct ClassParserState {
 
   /// The source from the token at `start` to here.
   func range(from start: Int) -> SourceRange {
-    SourceRange(start: tokens[start].range.start, end: tokens[max(start, position - 1)].range.end)
+    tokens.range(from: start, to: position)
   }
 
   // MARK: - Top-level Diagram

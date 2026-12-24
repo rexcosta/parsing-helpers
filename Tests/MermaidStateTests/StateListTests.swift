@@ -71,6 +71,27 @@ final class StateListTests: XCTestCase {
         XCTAssertEqual(states?.map(\.range.start.line), [1, 2])
     }
 
+    // MARK: - STP-04 Ranges
+
+    /// A range has no blanks at its end.
+    func test_STP04_ranges() {
+        let text = "  A  -->  B  : x  ; B : y  \n  D  ; note left of A : n  \n state \"e\" as E { F  --> G  } \n state H  "
+        func parts(_ ranges: [SourceRange]?) -> [String] { (ranges ?? []).map { $0.substring(from: "stateDiagram-v2\n" + text) } }
+        let diagram = parse(text).diagram
+        XCTAssertEqual(parts(diagram?.transitions.map(\.range)), ["A  -->  B  : x"])
+        XCTAssertEqual(parts(diagram?.states.map(\.range)), ["A  -->  B  : x", "B : y", "D", "state \"e\" as E { F  --> G  }", "state H"])
+        XCTAssertEqual(parts(diagram?.notes.map(\.range)), ["note left of A : n"])
+        XCTAssertEqual(parts(diagram?.states[3].transitions?.map(\.range)), ["F  --> G"])
+        XCTAssertEqual(parts(diagram?.states[3].children?.map(\.range)), ["F  --> G", "F  --> G"])
+    }
+
+    /// A region without a statement has an empty range, not the one of the `--` behind it.
+    func test_STP04_rangesOfRegions() {
+        let text = "state C {\n A\n\n --\n --\n B %% note\n }"
+        let regions = parse(text).diagram?.states.first?.concurrentRegions
+        XCTAssertEqual(regions?.map { $0.range.substring(from: "stateDiagram-v2\n" + text) }, ["A", "", "B"])
+    }
+
     // MARK: - STP-60 Names
 
     func test_STP60_namesWithDigitsAndSigns() {

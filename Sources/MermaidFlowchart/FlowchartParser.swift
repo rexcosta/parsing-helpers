@@ -930,7 +930,7 @@ private struct FlowchartParserState {
 
   /// The source from the token at `start` to here.
   func range(from start: Int) -> SourceRange {
-    SourceRange(start: tokens[start].range.start, end: tokens[max(start, position - 1)].range.end)
+    tokens.range(from: start, to: position)
   }
 
   /// Skips the rest of the statement, and warns if that leaves something out.

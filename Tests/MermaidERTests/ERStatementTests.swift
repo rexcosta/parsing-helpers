@@ -55,13 +55,23 @@ final class ERStatementTests: XCTestCase {
     func test_EP09_usedFirstAndDescribedLater() {
         XCTAssertEqual(entities("B ||--|| A : x\nA {\nint y\n}\nA[Text] {\nint z\n}\nC"), ["B", "A \"Text\" {int y; int z}", "C"])
         XCTAssertEqual(parse("B ||--|| A : x\nA {\nint y\n}\nA").diagram?.entities.map(\.range.start.line), [1, 2])
+        XCTAssertEqual(parse("B ||--|| A : x\nA\nA { }").diagram?.entities.map(\.range.start.line), [1, 2])
+    }
+
+    /// EP-03: A range has no blanks at its end.
+    func test_EP03_ranges() {
+        func columns(_ range: SourceRange) -> [Int] { [range.start.column, range.end.column] }
+        let diagram = parse("  B  ||--||  A[a]  : x  ; C {\n  int x PK  \n  int y \"c\"\n  int z  \n }  ").diagram
+        XCTAssertEqual(diagram?.relationships.map(\.range).map(columns), [[2, 22]])
+        XCTAssertEqual(diagram?.entities.map(\.range).map(columns), [[2, 3], [13, 17], [26, 2]])
+        XCTAssertEqual(diagram?.entities.last?.attributes.map(\.range).map(columns), [[2, 10], [2, 11], [2, 7]])
     }
 
     // MARK: - EP-10 to EP-19, EP-41 Attributes
 
     func test_EP12_typesWithBrackets() {
         for attribute in [
-            "string[] parts", "string(99) firstName \"Only 99\"", "decimal(10,2) price", "decimal(10, 2) price", "enum('a', 'b') x", "enum(\"a\", \"b\") x",
+            "string[] parts", "string[1, 2] parts", "string(99) firstName \"Only 99\"", "decimal(10,2) price", "decimal(10, 2) price", "enum('a', 'b') x", "enum(\"a\", \"b\") x",
             "List~int~ y", "Map~K, List~V~~ z PK", "string *id PK", "string a-b", "string a--b", "int 1a", "a.b c", "a#lt;b c",
         ] {
             XCTAssertEqual(entities("A {\n\(attribute)\nint last\n}\nB"), ["A {\(attribute); int last}", "B"], attribute)
@@ -84,6 +94,7 @@ final class ERStatementTests: XCTestCase {
         XCTAssertEqual(entities("A { int x PK string y \"text\" int z; int z2 }\nB"), ["A {int x PK; string y \"text\"; int z; int z2}", "B"])
         XCTAssertTrue(parse("A { int x string y }").diagnostics.isEmpty)
         XCTAssertEqual(entities("A { }\nB {}"), ["A", "B"])
+        XCTAssertEqual(entities("A {\nint x%% note\nint y %% note\n}"), ["A {int x; int y}"])
     }
 
     /// An error takes its own line with it, not the next one and not the `}`.
@@ -103,6 +114,7 @@ final class ERStatementTests: XCTestCase {
         XCTAssertEqual(diagram?.entities.last?.attributes.map(\.name), ["x"])
         XCTAssertEqual(diagnostics.map(\.code), [MermaidDiagnosticCode.unclosedBlock.rawValue])
         XCTAssertEqual(diagnostics.map(\.message), ["Unclosed body of entity 'B' started at line 3; insert '}' to close it"])
+        XCTAssertEqual(parse("A {\nint").diagnostics.map(\.code), [MermaidDiagnosticCode.expectedToken.rawValue, MermaidDiagnosticCode.unclosedBlock.rawValue])
     }
 
     // MARK: - EP-23 to EP-35 Relationships
@@ -178,6 +190,7 @@ final class ERStatementTests: XCTestCase {
         for (line, text) in [
             ("style A fill:#f00", "style A fill:#f00"), ("class A red", "class A red"), ("classDef red fill:#f00", "classDef red fill:#f00"),
             ("C D E", "C D E"), ("?? what", "?? what"), ("direction UP", "direction UP"), ("direction LR now", "now"), ("C[x", "C[x"),
+            ("C[x; A[y]", "C[x"), ("\"\" ||--|| B : x", "\"\" ||--|| B : x"),
             ("A ||--|| B : \"x\" now", "now"), ("A:::red ||--|| B : x", ":::red"), ("A ||--|| B:::red : x", ":::red"), ("A:::red", ":::red"),
             ("A[a]:::red,blue { }", ":::red,blue"), ("direction to B", "direction to B"), ("accTitle a", "accTitle a"),
         ] {
@@ -187,6 +200,7 @@ final class ERStatementTests: XCTestCase {
             XCTAssertEqual(diagnostics.all.first?.message.contains("'\(text)'"), true, line)
         }
         XCTAssertEqual(relationships("A:::red ||--|| B:::red : x"), ["A ||--|| B : x"])
+        XCTAssertEqual(entities("C[x\nD[y]"), ["D \"y\""])
         XCTAssertEqual(entities("direction ||--|| B : x"), ["direction", "B"])
         XCTAssertEqual(entities("A\n}\nB"), ["A", "B"])
         XCTAssertEqual(parse("A\n}\nB").diagnostics.map(\.severity), [.error])
