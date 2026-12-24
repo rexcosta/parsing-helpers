@@ -16,7 +16,10 @@ struct DrawingGraph {
   private var hiddenEdges: Set<String> = []
   private var nodeIDs: Set<String> = []
   private var nodeLabels: [String: String] = [:]
+  private var nodeTables: [String: NodeTable] = [:]
   private var edgeLabels: [String: String] = [:]
+  private var sourceLabels: [String: String] = [:]
+  private var targetLabels: [String: String] = [:]
   private var nodeStyles: [String: NodeStyleOverride] = [:]
   private var edgeStyles: [String: EdgeStyleOverride] = [:]
 
@@ -33,6 +36,22 @@ struct DrawingGraph {
     let size = shape.size(around: keep(text, look, of: id), fontSize: style.nodeFontSize)
     return LayoutNode(id: id, width: size.width, height: size.height, shape: shape)
   }
+
+  /// A box with rows.
+  mutating func box(_ id: String, table: NodeTable) -> LayoutNode {
+    nodeTables[id] = table
+    let size = table.size(fontSize: style.nodeFontSize)
+    return LayoutNode(id: id, width: size.width, height: size.height, shape: .rectangle)
+  }
+
+  /// The box of a note.
+  mutating func note(_ number: Int, text: String) -> LayoutNode {
+    let look = NodeStyleOverride(fillColor: style.groupFillColor, strokeColor: style.groupStrokeColor)
+    return box(Self.noteID(number), text: LabelText.plain(text), shape: .rectangle, look: look)
+  }
+
+  /// Nothing that a text names has the same id.
+  private static func noteID(_ number: Int) -> String { "\nnote \(number)" }
 
   /// A small sign without a text. Its size is in font sizes.
   mutating func sign(_ id: String, shape: NodeShape, width: Double, height: Double, look: NodeStyleOverride? = nil) -> LayoutNode {
@@ -64,17 +83,34 @@ struct DrawingGraph {
     return TextSize.of(text, fontSize: style.nodeFontSize)
   }
 
-  /// An arrow. One that is hidden only holds its boxes in order.
-  mutating func connect(_ edge: LayoutEdge, text: String = "", style own: EdgeStyleOverride = EdgeStyleOverride(), isHidden: Bool = false) {
-    var edge = edge
-    if !text.isEmpty {
+  /// An arrow, with texts in its middle, at its start and at its end. One that is hidden only holds its boxes in order.
+  mutating func connect(
+    _ edge: LayoutEdge, text: String = "", sourceText: String = "", targetText: String = "", style own: EdgeStyleOverride = EdgeStyleOverride(),
+    isHidden: Bool = false
+  ) {
+    func size(_ text: String) -> LabelSize? {
+      guard !text.isEmpty else { return nil }
       let size = TextSize.of(text, fontSize: style.edgeFontSize)
-      edge.label = LabelSize(width: size.width, height: size.height)
-      edgeLabels[edge.id] = text
+      return LabelSize(width: size.width, height: size.height)
     }
+    var edge = edge
+    (edge.label, edge.sourceLabel, edge.targetLabel) = (size(text), size(sourceText), size(targetText))
+    if !text.isEmpty { edgeLabels[edge.id] = text }
+    if !sourceText.isEmpty { sourceLabels[edge.id] = sourceText }
+    if !targetText.isEmpty { targetLabels[edge.id] = targetText }
     edges.append(edge)
     if own != EdgeStyleOverride() { edgeStyles[edge.id] = own }
     if isHidden { hiddenEdges.insert(edge.id) }
+  }
+
+  /// The dotted line between a note and the box that it is about. The note comes before this box or behind it, in the
+  /// direction of the flow.
+  mutating func connectNote(_ number: Int, to box: String, isBefore: Bool) {
+    let id = Self.noteID(number)
+    connect(
+      LayoutEdge(id: id, source: isBefore ? id : box, target: isBefore ? box : id, sourceKind: "note", targetKind: "note"),
+      style: EdgeStyleOverride(arrowStyle: ArrowStyle.none, strokePattern: .dashed(lengths: [3, 3]))
+    )
   }
 
   // MARK: - The drawing
@@ -98,7 +134,10 @@ struct DrawingGraph {
     layout.edges.removeAll { hiddenEdges.contains($0.id) }
 
     drawing.nodeLabels = nodeLabels
+    drawing.nodeTables = nodeTables
     drawing.edgeLabels = edgeLabels
+    drawing.sourceLabels = sourceLabels
+    drawing.targetLabels = targetLabels
     drawing.style.nodeStyles.merge(nodeStyles) { app, own in own.replaced(by: app) }
     drawing.style.edgeStyles.merge(edgeStyles) { app, own in own.replaced(by: app) }
     if !title.isEmpty {

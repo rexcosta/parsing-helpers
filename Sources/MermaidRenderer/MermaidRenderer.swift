@@ -29,9 +29,11 @@ public struct MermaidRenderer: Sendable {
       return DrawingGraph(diagram, style: style).drawing(diagnostics: result.diagnostics)
     case .state(let diagram):
       return DrawingGraph(diagram, style: style).drawing(diagnostics: result.diagnostics)
+    case .classDiagram(let diagram):
+      return DrawingGraph(diagram, style: style).drawing(diagnostics: result.diagnostics)
     case nil:
       break
-    case .sequence, .classDiagram, .erDiagram, .gitgraph, .timeline, .gantt:
+    case .sequence, .erDiagram, .gitgraph, .timeline, .gantt:
       drawing.diagnostics.append(Self.notDrawn(result.tokens))
     }
     return drawing
@@ -40,7 +42,7 @@ public struct MermaidRenderer: Sendable {
   /// The message about a kind of diagram that can only be read, at its keyword.
   private static func notDrawn(_ tokens: [MermaidToken]) -> Diagnostic {
     let keywords: [MermaidTokenKind] = [
-      .kwSequenceDiagram, .kwClassDiagram, .kwClassDiagramV2, .kwErDiagram, .kwGitGraph, .kwTimeline, .kwGantt,
+      .kwSequenceDiagram, .kwErDiagram, .kwGitGraph, .kwTimeline, .kwGantt,
     ]
     let keyword = tokens.first { keywords.contains($0.kind) }
     return .warning(
