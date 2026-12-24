@@ -96,7 +96,7 @@
 | FP-28 | Edge labels using inline syntax `A -- label text --> B` are parsed: the label is the text between `--` and `-->`, without the blanks around it. The same goes for `== label text ==>` and `-. label text .->`, and with a marker at both ends (`<-- label text -->`). A second label in pipes behind it is reported as EH-11 says |
 | FP-29 | Both pipe and inline label syntax produce the same AST structure; the `MermaidLabel` field of the edge is populated identically |
 | FP-30 | Chaining: `A --> B --> C` is parsed as two edges: `A→B` and `B→C`; intermediate nodes are implicitly declared if not already known |
-| FP-31 | Ampersand operator: `A & B --> C & D` is parsed as four edges: `A→C`, `A→D`, `B→C`, `B→D` |
+| FP-31 | Ampersand operator: `A & B --> C & D` is parsed as four edges: `A→C`, `A→D`, `B→C`, `B→D`. An `&` without a node behind it produces a `syntaxError`, and the rest is read |
 | FP-32 | Chaining and ampersand can be combined: `A & B --> C --> D & E` produces edges: `A→C`, `B→C`, `C→D`, `C→E` |
 | FP-33 | Extended edge length: extra dashes in `A ---> B` produce `minLength: 2` (one more than default); `A ----> B` produces `minLength: 3`; same pattern for dotted (`-..->`) and thick (`===>`) |
 | FP-34 | Edge ID syntax: `A e1@--> B` attaches the edge ID `e1` to the edge AST node. If the arrow stands for several edges, only the one from the last source to the first target gets the ID |

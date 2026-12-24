@@ -79,6 +79,8 @@ private struct Scanner {
   var hasContent: Bool
   /// True once a search for `}%%` has failed, so that later `%%{` do not search to the end again.
   var noDirectiveCloseAhead: Bool
+  /// The same for the `"` at the end of a string over several lines.
+  var noStringCloseAhead = false
   /// True where a flowchart needs a node next. An `o` or `x` is its name there, not the head of an arrow.
   var expectsNode = true
 
@@ -227,7 +229,7 @@ private struct Scanner {
 
     // Quoted strings
     if ch == "\"" {
-      return scanStringLiteral()
+      return opensString ? scanStringLiteral() : scanText(upTo: scalars.index(after: index)) { .text($0) }
     }
 
     // Numbers (digits at start)
@@ -418,9 +420,10 @@ private struct Scanner {
     let startPos = currentPosition
     let startIdx = index
     let isMarkdown = peek(ahead: 1) == "`" && peek(ahead: 2) != "\"" // a text of one backtick is no Markdown
+    let opener = scalars[..<index].last { $0 != " " && $0 != "\t" }
     advance() // consume opening "
 
-    let end = endOfString(isMarkdown: isMarkdown)
+    let end = endOfString(isMarkdown: isMarkdown, behind: opener)
     while index < end {
       if scalars[index] == "\n" || scalars[index] == "\r" { advanceNewline() } else { advance() }
     }
@@ -431,16 +434,23 @@ private struct Scanner {
     return MermaidToken(kind: kind, lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
   }
 
+  /// Whether the `"` at the current position begins a string. In a flowchart it does not behind a word, as in `A[5"]`,
+  /// but only behind a blank or a sign that can stand in front of a label.
+  var opensString: Bool {
+    guard mode == .flowchart else { return true }
+    return " \t\r\n[({>/\\|-=.:,".unicodeScalars.contains(scalars[scalars.index(before: index)])
+  }
+
   /// The position after the string whose content starts here. A string without an end reaches to the end of its line.
   /// In a flowchart it goes on in the next lines, if the next `"` there closes it and does not open another string.
-  func endOfString(isMarkdown: Bool) -> String.Index {
+  mutating func endOfString(isMarkdown: Bool, behind opener: Unicode.Scalar?) -> String.Index {
     var lineEnd: String.Index?
     var next = index
     while next < scalars.endIndex {
       let after = scalars.index(after: next)
       switch scalars[next] {
       case "\n", "\r":
-        guard mode == .flowchart else { return next }
+        guard mode == .flowchart, !noStringCloseAhead else { return next }
         lineEnd = lineEnd ?? next
       case "\\" where !isMarkdown && after < scalars.endIndex && (scalars[after] == "\"" || scalars[after] == "\\"):
         next = scalars.index(after: after) // an escaped character
@@ -448,7 +458,7 @@ private struct Scanner {
       case "\"":
         let isClosing = isMarkdown
           ? scalars[scalars.index(before: next)] == "`"
-          : lineEnd == nil || closesLabel(at: after)
+          : lineEnd == nil || isCounterpart(of: opener, at: after)
         if isClosing { return after }
         if let lineEnd { return lineEnd }
       default:
@@ -456,13 +466,22 @@ private struct Scanner {
       }
       next = after
     }
+    noStringCloseAhead = true
     return lineEnd ?? scalars.endIndex
   }
 
-  /// Whether the text at `position` ends a label, an entry or a line. Then the `"` before it was a closing one.
-  func closesLabel(at position: String.Index) -> Bool {
-    let next = scalars[position...].first { $0 != " " && $0 != "\t" }
-    return next.map { "])}|/\\,\r\n".unicodeScalars.contains($0) } ?? true
+  /// Whether the text behind a string fits to the character before it, as the `]` of `["text"]`.
+  func isCounterpart(of opener: Unicode.Scalar?, at position: String.Index) -> Bool {
+    let rest = scalars[position...].drop { $0 == " " || $0 == "\t" }
+    switch opener {
+    case "[", ">": return rest.first == "]"
+    case "(": return rest.first == ")"
+    case "{": return rest.first == "}"
+    case "/", "\\": return ["/", "\\"].contains(rest.first) && rest.dropFirst().first == "]"
+    case "|", "-", "=", ".": return rest.first == opener
+    case ":": return [",", "}", "\r", "\n", nil].contains(rest.first)
+    default: return ["\r", "\n", nil].contains(rest.first)
+    }
   }
 
   // MARK: - Numbers

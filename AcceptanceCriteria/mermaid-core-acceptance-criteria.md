@@ -566,7 +566,7 @@ Text alias tokens for cardinality:
 | LX-36 | HTML line break tags `<br>` and `<br/>` within labels are preserved in the token lexeme; the parser interprets them as line breaks |
 | LX-37 | HTML entity codes (`#amp;`, `#lt;`, `#gt;`, `#quot;`, `#<number>;`) within labels are preserved in the token lexeme. In sequence, state and ER diagrams, where a `;` would end the label, `#name;` is one `text` token. In class diagrams, where `#` is also a sign, the parser takes the `;` as a part of the label or member |
 | LX-38 | Markdown string literals use the `` "`...`" `` syntax (double-quote, backtick, content, backtick, double-quote). In a flowchart they can go over several lines |
-| LX-39 | An unterminated string literal (no closing `"` before end of line) produces the string token up to end of line and emits an `unknownToken` diagnostic. In a flowchart it goes on in the next lines if the next `"` there closes it, that is, if a closing bracket, `\|`, `/`, `\`, `,` or the end of the line comes after it |
+| LX-39 | An unterminated string literal (no closing `"` before end of line) produces the string token up to end of line and emits an `unknownToken` diagnostic. In a flowchart it goes on in the next lines if the next `"` there closes it, that is, if the text behind it fits to the sign in front of the string: `["…"]`, `\|"…"\|`, `-- "…" --`, `label: "…",`. After a blank or a line break nothing but the end of the line fits. A `"` opens a string there only behind a blank, an opening bracket or another sign that can stand in front of a label. Behind a word it is plain text: `A[5"]` |
 | LX-40 | An empty string literal `""` is a valid `stringLiteral` token with empty content |
 | LX-41 | String literals may contain Mermaid keywords, arrow syntax, or any other characters without those being interpreted as Mermaid syntax |
 
@@ -756,7 +756,7 @@ These rules apply across **all** diagram types. The parser consumes the token st
 |----|----------|
 | GP-42 | `accTitle : <text>` statements are parsed into an `accessibilityTitle: String?` field on the root diagram AST node. The text extends from after the colon to end of line, with leading/trailing whitespace trimmed |
 | GP-43 | `accDescr : <text>` statements are parsed into an `accessibilityDescription: String?` field on the root diagram AST node. The text extends from after the colon to end of line, with leading/trailing whitespace trimmed |
-| GP-44 | Multi-line `accDescr { ... }` statements are parsed by collecting all lines between `{` and the closing `}` (on its own line) into a single `accessibilityDescription: String?` field, joined by newlines |
+| GP-44 | Multi-line `accDescr { ... }` statements are parsed by collecting all lines between `{` and the closing `}` (on its own line) into a single `accessibilityDescription: String?` field, joined by newlines. Without a `}` the lines reach to the end, and an `unclosedBlock` error is reported |
 | GP-45 | Accessibility statements are valid in all eight diagram types. They may appear anywhere a top-level statement is valid (after the diagram declaration) |
 | GP-46 | Duplicate `accTitle` or `accDescr` statements: the last value wins; a `deprecated` diagnostic is emitted for the earlier occurrence |
 

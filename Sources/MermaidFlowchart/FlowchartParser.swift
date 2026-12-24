@@ -256,7 +256,7 @@ private struct FlowchartParserState {
 
   /// `accTitle: …`, `accDescr: …` or `accDescr { … }`
   mutating func parseAccessibilityStatement() -> Bool {
-    guard let (text, end) = tokens[position...].accessibilityStatement else { return false }
+    guard let (text, end) = tokens[position...].accessibilityStatement(&diagnostics) else { return false }
     if current.kind == .kwAccTitle { accessibilityTitle = text } else { accessibilityDescription = text }
     position = end
     return true
@@ -358,17 +358,17 @@ private struct FlowchartParserState {
 
     while !isAtEnd {
       skipTrivia()
-      if case .ampersand = current.kind {
-        advance()
-        skipTrivia()
-        if let node = tryParseNode() {
-          nodes.append(node)
-        } else {
-          break
-        }
-      } else {
+      guard case .ampersand = current.kind else { break }
+      let ampersand = advance()
+      guard let node = tryParseNode() else {
+        diagnostics.append(.error(
+          "Expected a node after '&'",
+          at: ampersand.range,
+          code: MermaidDiagnosticCode.syntaxError.rawValue
+        ))
         break
       }
+      nodes.append(node)
     }
 
     return nodes

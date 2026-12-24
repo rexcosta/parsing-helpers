@@ -102,6 +102,20 @@ final class FlowchartArrowTests: XCTestCase {
         }
     }
 
+    func test_FP31_nothingBehindTheAmpersand() {
+        for (text, column, count) in [("A & --> B", 2, 1), ("A --> B &", 8, 1), ("A & B & ; A --> B", 6, 1)] {
+            let (diagram, diagnostics) = parseFlowchart(text)
+            XCTAssertEqual(diagram?.nodes.map(\.id), ["A", "B"], text)
+            XCTAssertEqual(diagram?.edges.count, count, text)
+            XCTAssertEqual(diagnostics.map(\.message), ["Expected a node after '&'"], text)
+            XCTAssertEqual(diagnostics.map(\.range.start.column), [column], text)
+        }
+    }
+
+    func test_FP28_textOverSeveralLines() {
+        XCTAssertEqual(arrows("A -- \"x\ny\" --> B"), ["A none solid arrow B: \"x\ny\""])
+    }
+
     /// Each arrow looks for its end, but no part of the line is searched again and again.
     func test_manyArrowsThatNeverEnd() {
         XCTAssertEqual(arrows("A" + String(repeating: " -- A", count: 50_000)).count, 50_000)

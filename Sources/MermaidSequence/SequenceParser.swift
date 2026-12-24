@@ -469,7 +469,7 @@ private struct SequenceParserState {
 
   /// `accTitle: …`, `accDescr: …` or `accDescr { … }`
   mutating func parseAccessibilityStatement() -> Bool {
-    guard let (text, end) = tokens[position...].accessibilityStatement else { return false }
+    guard let (text, end) = tokens[position...].accessibilityStatement(&diagnostics) else { return false }
     if current.kind == .kwAccTitle { accessibilityTitle = text } else { accessibilityDescription = text }
     position = end
     return true

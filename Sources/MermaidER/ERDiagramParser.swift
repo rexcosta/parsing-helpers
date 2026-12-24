@@ -207,7 +207,7 @@ private struct ERParserState {
   }
 
   mutating func parseAccessibilityStatement() {
-    guard let (text, end) = tokens[position...].accessibilityStatement else { return skipUnrecognized() }
+    guard let (text, end) = tokens[position...].accessibilityStatement(&diagnostics) else { return skipUnrecognized() }
     if current.kind == .kwAccTitle { accessibilityTitle = text } else { accessibilityDescription = text }
     position = end
   }

@@ -93,6 +93,18 @@ final class FlowchartNodeTests: XCTestCase {
         }
     }
 
+    /// A `"` for inches, or one too many, takes no other line with it.
+    func test_FP72_quoteWithoutAPartner() {
+        for label in ["5\"", "5'6\" tall", "\"5\"\"", "a \"b\" 5\""] {
+            let (diagram, diagnostics) = parseFlowchart("A[\(label)] --> B\nB -- 7\" --> C\nZ[6\"]\nD[\"/api\"]")
+            XCTAssertEqual(diagram?.nodes.map(\.id), ["A", "B", "C", "Z", "D"], label)
+            XCTAssertEqual(diagram?.nodes.map(\.label), [label, nil, nil, "6\"", "\"/api\""], label)
+            XCTAssertEqual(diagram?.edges.map(\.label), [nil, "7\""], label)
+            XCTAssertTrue(diagnostics.isEmpty, label)
+        }
+        XCTAssertEqual(parseFlowchart("A\"b\" --> C").diagnostics.map(\.message), ["Unrecognized text '\"b\" --> C' is left out of the diagram"])
+    }
+
     func test_FP72_labelOverSeveralLines() {
         let (diagram, diagnostics) = parseFlowchart("A[\"`One\n  **two**`\"] --> B(\"one\n  two\")\nB --> C")
         XCTAssertEqual(diagram?.nodes.map(\.label), ["\"`One\n  **two**`\"", "\"one\n  two\"", nil])
@@ -110,7 +122,9 @@ final class FlowchartNodeTests: XCTestCase {
             XCTAssertEqual(diagnostics.errors.map(\.message), ["The label of 'A' is not closed; expected '\(label.first == "[" ? "]" : "))")'"], label)
             XCTAssertEqual(diagnostics.errors.first?.range.start.line, 1, label)
         }
-        XCTAssertTrue(parseFlowchart("A[\"a]\nB").diagnostics.hasErrors)
+        let (diagram, diagnostics) = parseFlowchart("A[\"a]\nB --> C\nD[\"/api\"]")
+        XCTAssertEqual(diagram?.nodes.map(\.id), ["A", "B", "C", "D"])
+        XCTAssertEqual(diagnostics.count, 1)
     }
 
     // MARK: - Classes and edge ids

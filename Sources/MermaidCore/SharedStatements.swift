@@ -1,10 +1,11 @@
 import Foundation
+import ParserCore
 
 /// Statements that several diagrams have.
 package extension ArraySlice where Element == MermaidToken {
   /// The text of an `accTitle: …`, `accDescr: …` or `accDescr { … }` that starts here, and the position after it.
-  /// The lines between the braces are text, not statements. Without a `}` they reach to the end.
-  var accessibilityStatement: (text: String, end: Int)? {
+  /// The lines between the braces are text, not statements. Without a `}` they reach to the end, and that is an error.
+  func accessibilityStatement(_ diagnostics: inout DiagnosticCollection) -> (text: String, end: Int)? {
     guard let keyword = first?.kind, keyword == .kwAccTitle || keyword == .kwAccDescr,
       let mark = dropFirst().firstIndex(where: \.isContent)
     else { return nil }
@@ -13,7 +14,15 @@ package extension ArraySlice where Element == MermaidToken {
       let end = self[mark...].firstIndex { $0.kind == .newline } ?? endIndex
       return (self[(mark + 1)..<end].map(\.lexeme).joined().trimmingCharacters(in: .whitespaces), end)
     case .braceOpen where keyword == .kwAccDescr:
-      let end = self[mark...].firstIndex { $0.lexeme.contains("}") }.map { $0 + 1 } ?? endIndex
+      let closing = self[mark...].firstIndex { $0.lexeme.contains("}") }
+      if closing == nil {
+        diagnostics.append(.error(
+          "Unclosed 'accDescr {' started at line \(self[startIndex].range.start.line + 1); insert '}' to close it",
+          at: SourceRange(start: self[startIndex].range.start, end: self[mark].range.end),
+          code: MermaidDiagnosticCode.unclosedBlock.rawValue
+        ))
+      }
+      let end = closing.map { $0 + 1 } ?? endIndex
       let lines = self[(mark + 1)..<end].map(\.lexeme).joined().prefix { $0 != "}" }.split(whereSeparator: \.isNewline)
       return (lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n"), end)
     default:

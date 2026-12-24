@@ -331,10 +331,11 @@ struct MermaidLexerACTests {
     // All should complete without crashing
   }
 
-  @Test("LX-27: the lexer always ends, and its lexemes add up to the source", arguments: [
+  @Test("LX-27: the lexer always ends, and its lexemes add up to the source", .timeLimit(.minutes(1)), arguments: [
     "---", "---\r\n\r\n---\r\n", "---\u{301}\n---\n",
     "%%{", "%%{}%%", "%%{a}%%\u{301}x", "%%{\n%%{\n}%%", "  %%{ a\n b }%% c",
     String(repeating: "%%{ a\n", count: 100_000),
+    "flowchart LR\nA[\"a\n" + String(repeating: "\\\"b\n", count: 100_000),
     "flowchart\no--o x==x<-.->.-.-->~~~~ -.o=x (-a.-) <= <- .. -. o-", "flowchart\n" + String(repeating: "o--", count: 100_000),
   ])
   func lx27_lossless(source: String) {
@@ -780,7 +781,21 @@ struct MermaidLexerACTests {
     ("@{\n label: \"a\nb\" \n}", ["\"a\nb\""]),
     ("[\"a\\\nb\"]", ["\"a\\\nb\""]),
     ("[\"C:\\\\\"] --> B[\"b\"]", ["\"C:\\\\\"", "\"b\""]),
+    ("{\"a\nb\"}", ["\"a\nb\""]),
+    ("[\t\"a\nb\"\t]", ["\"a\nb\""]),
+    (">\"a\nb\"]", ["\"a\nb\""]),
+    ("[/\"a\nb\"\\]", ["\"a\nb\""]),
+    ("[\\\"a\nb\"/]", ["\"a\nb\""]),
+    (" -->|\"a\nb\"| B", ["\"a\nb\""]),
+    (" -- \"a\nb\" --> B", ["\"a\nb\""]),
+    (" == \"a\nb\" ==> B", ["\"a\nb\""]),
+    (" -. \"a\nb\" .-> B", ["\"a\nb\""]),
+    ("\nsubgraph \"a\nb\"\nend", ["\"a\nb\""]),
     // The next `"` opens another string, so the first one has no end.
+    ("[\"a]\nD[\"/api\"]", ["\"a]", "\"/api\""]),
+    ("[\"a]\nD[\") b\"]", ["\"a]", "\") b\""]),
+    ("[\"a]\nD[\"\nb\"]", ["\"a]", "\"\nb\""]),
+    ("@{ label: \"a }\nD[\"] b\"]", ["\"a }", "\"] b\""]),
     ("[\"a\nB[\"b\"]", ["\"a", "\"b\""]),
     ("[\"`a\nB[\"`b`\"]", ["\"`a", "\"`b`\""]),
     ("[\"`a\nB[\"b\"]", ["\"`a", "\"b\""]),
@@ -794,6 +809,18 @@ struct MermaidLexerACTests {
       offset: source.utf8.count - 1, line: source.unicodeScalars.count { $0 == "\n" }, column: 0
     ))
     #expect(tokens.map(\.lexeme).joined() == source)
+  }
+
+  @Test("LX-39: a `\"` behind a word or its end opens no string in a flowchart", arguments: [
+    ("[5\"]", []), ("[5'6\" tall, 7\" wide]", []), (" -- 5\" --> B", []), ("[é\"]", []), ("[(5)\"]", []), ("[why?\"]", []), ("[`a`\"]", []),
+    ("[x=\"a]\"]", ["\"a]\""]), ("[f(\"]\")]", ["\"]\""]), ("@{label:\"a}\"}", ["\"a}\""]),
+    ("[\"5\"\"]", ["\"5\""]), ("[\"a\"b\"c\"]", ["\"a\""]), ("[\"\"\"]", ["\"\""]), ("[say \"yes\"]", ["\"yes\""]),
+  ])
+  func lx39_quoteThatOpensNoString(text: String, strings: [String]) {
+    let tokens = tokenize("flowchart LR\nA\(text)\nZ[6\"]")
+    #expect(tokens.map(\.lexeme).filter { $0.hasPrefix("\"") && $0 != "\"" } == strings)
+    #expect(tokens.map(\.kind).contains(.text("\"")))
+    #expect(tokenize("classDiagram\nA\"1\" --> \"2\"B").map(\.lexeme).filter { $0.hasPrefix("\"") } == ["\"1\"", "\"2\""])
   }
 
   @Test("LX-39: outside of a flowchart a string ends with its line")
