@@ -548,6 +548,20 @@ struct MermaidLexerACTests {
     #expect(participantKw != nil, "participant should be a keyword in sequence mode")
   }
 
+  @Test("LX-59: the keyword of a diagram is a plain word inside of a diagram", arguments: [
+    "flowchart LR", "graph TD", "sequenceDiagram", "classDiagram", "stateDiagram-v2", "erDiagram", "gitGraph", "timeline", "gantt",
+  ])
+  func lx59_diagramKeywordInsideOfADiagram(declaration: String) {
+    for keyword in [
+      "flowchart", "graph", "sequenceDiagram", "classDiagram", "classDiagram-v2", "stateDiagram", "stateDiagram-v2", "erDiagram",
+      "gitGraph", "timeline", "gantt",
+    ] {
+      let other = kinds("\(declaration)\nword\nX --> Y : a")
+      let tokens = kinds("\(declaration)\n\(keyword)\nX --> Y : a")
+      #expect(tokens.map { $0 == .identifier(keyword) ? .identifier("word") : $0 } == other, "\(keyword)")
+    }
+  }
+
   @Test("LX-65: Mode switch occurs at newline after declaration")
   func lx65_modeSwitchAtNewline() {
     // Direction modifier on same line as declaration is in neutral mode
@@ -729,6 +743,35 @@ struct MermaidLexerACTests {
     for source in ["stateDiagram-v2\nthe end note", "stateDiagram-v2\nend note here", "stateDiagram-v2\nend notes", "sequenceDiagram\nend note"] {
       #expect(!kinds(source).contains(.kwEndNote), "\(source)")
     }
+  }
+
+  @Test("LX-38, LX-39: a string in a flowchart can go over several lines", arguments: [
+    ("[\"`a\n b`\"]", ["\"`a\n b`\""]),
+    ("[\"a\n b\"]", ["\"a\n b\""]),
+    ("(\"a \\\"\r\n\r\nb \\\"\" )", ["\"a \\\"\r\n\r\nb \\\"\""]),
+    ("@{ label: \"a\nb\", w: 1 }", ["\"a\nb\""]),
+    ("@{\n label: \"a\nb\" \n}", ["\"a\nb\""]),
+    ("[\"a\\\nb\"]", ["\"a\\\nb\""]),
+    ("[\"C:\\\\\"] --> B[\"b\"]", ["\"C:\\\\\"", "\"b\""]),
+    // The next `"` opens another string, so the first one has no end.
+    ("[\"a\nB[\"b\"]", ["\"a", "\"b\""]),
+    ("[\"`a\nB[\"`b`\"]", ["\"`a", "\"`b`\""]),
+    ("[\"`a\nB[\"b\"]", ["\"`a", "\"b\""]),
+    ("[\"a\nb", ["\"a"]),
+  ])
+  func lx38_stringOverSeveralLines(text: String, strings: [String]) {
+    let source = "flowchart LR\nA\(text)\nZ"
+    let tokens = tokenize(source)
+    #expect(tokens.map(\.lexeme).filter { $0.hasPrefix("\"") } == strings)
+    #expect(tokens.first { $0.lexeme == "Z" }?.range.start == SourcePosition(
+      offset: source.utf8.count - 1, line: source.unicodeScalars.count { $0 == "\n" }, column: 0
+    ))
+    #expect(tokens.map(\.lexeme).joined() == source)
+  }
+
+  @Test("LX-39: outside of a flowchart a string ends with its line")
+  func lx39_stringOutsideOfAFlowchart() {
+    #expect(tokenize("classDiagram\nclass A[\"a\nb\"]").map(\.lexeme).filter { $0.hasPrefix("\"") } == ["\"a", "\"]"])
   }
 
   @Test("LX-37: an entity code is one token where `;` separates statements", arguments: ["sequenceDiagram", "stateDiagram-v2"])

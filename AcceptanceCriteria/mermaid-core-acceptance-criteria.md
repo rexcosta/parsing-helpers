@@ -565,8 +565,8 @@ Text alias tokens for cardinality:
 | LX-35 | Within double-quoted strings, the following escape sequences are recognized: `\"` (literal quote), `\\` (literal backslash) |
 | LX-36 | HTML line break tags `<br>` and `<br/>` within labels are preserved in the token lexeme; the parser interprets them as line breaks |
 | LX-37 | HTML entity codes (`#amp;`, `#lt;`, `#gt;`, `#quot;`, `#<number>;`) within labels are preserved in the token lexeme. In sequence and state diagrams, where a `;` would end the label, `#name;` is one `text` token |
-| LX-38 | Markdown string literals use the `` "`...`" `` syntax (double-quote, backtick, content, backtick, double-quote) |
-| LX-39 | An unterminated string literal (no closing `"` before end of line) produces the string token up to end of line and emits an `unknownToken` diagnostic |
+| LX-38 | Markdown string literals use the `` "`...`" `` syntax (double-quote, backtick, content, backtick, double-quote). In a flowchart they can go over several lines |
+| LX-39 | An unterminated string literal (no closing `"` before end of line) produces the string token up to end of line and emits an `unknownToken` diagnostic. In a flowchart it goes on in the next lines if the next `"` there closes it, that is, if a closing bracket, `\|`, `/`, `\`, `,` or the end of the line comes after it |
 | LX-40 | An empty string literal `""` is a valid `stringLiteral` token with empty content |
 | LX-41 | String literals may contain Mermaid keywords, arrow syntax, or any other characters without those being interpreted as Mermaid syntax |
 
@@ -606,7 +606,7 @@ Text alias tokens for cardinality:
 | ID | Criteria |
 |----|----------|
 | LX-58 | The lexer begins in a `neutral` mode that recognizes frontmatter, directives, comments, and diagram declaration keywords |
-| LX-59 | After the diagram declaration keyword is recognized, the lexer switches to a diagram-specific mode: `flowchart`, `sequence`, `classDiagram`, `stateDiagram`, `erDiagram`, `gitgraph`, `timeline`, or `gantt` |
+| LX-59 | After the diagram declaration keyword is recognized, the lexer switches to a diagram-specific mode: `flowchart`, `sequence`, `classDiagram`, `stateDiagram`, `erDiagram`, `gitgraph`, `timeline`, or `gantt`. Inside of a diagram the declaration keywords are identifiers |
 | LX-60 | In `flowchart` mode: `\|` is `pipe`, `{` is `braceOpen`, `-->` is `arrowSolid`, `--` within body is part of edge syntax |
 | LX-61 | In `sequence` mode: `-->` is `seqArrowDotted`, `->>` is `seqArrowSolidFilled`, `+`/`-` after actor name are activation/deactivation shorthand |
 | LX-62 | In `classDiagram` mode: `-->` is `classArrowAssociation`, `<\|--` is `classArrowInherit`, `~` is generic delimiter, `..` is dashed link |

@@ -414,50 +414,53 @@ private struct Scanner {
   mutating func scanStringLiteral() -> MermaidToken {
     let startPos = currentPosition
     let startIdx = index
+    let isMarkdown = peek(ahead: 1) == "`"
     advance() // consume opening "
+    if isMarkdown { advance() } // consume `
 
-    // Check for markdown string: "`
-    let isMarkdown = peek() == "`"
-    if isMarkdown {
-      advance() // consume `
+    let end = endOfString(isMarkdown: isMarkdown)
+    while index < end {
+      if scalars[index] == "\n" || scalars[index] == "\r" { advanceNewline() } else { advance() }
     }
 
-    // Scan content
-    var closed = false
-    while let ch = peek() {
-      if ch == "\n" || ch == "\r" {
-        // Unterminated string at end of line
+    // Diagnostic for unterminated strings handled by parser
+    let lexeme = String(source[startIdx..<index])
+    let kind: MermaidTokenKind = isMarkdown ? .markdownStringLiteral(lexeme) : .stringLiteral(lexeme)
+    return MermaidToken(kind: kind, lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
+  }
+
+  /// The position after the string whose content starts here. A string without an end reaches to the end of its line.
+  /// In a flowchart it goes on in the next lines, if the next `"` there closes it and does not open another string.
+  func endOfString(isMarkdown: Bool) -> String.Index {
+    var lineEnd: String.Index?
+    var next = index
+    while next < scalars.endIndex {
+      let after = scalars.index(after: next)
+      switch scalars[next] {
+      case "\n", "\r":
+        guard mode == .flowchart else { return next }
+        lineEnd = lineEnd ?? next
+      case "\\" where !isMarkdown && after < scalars.endIndex && (scalars[after] == "\"" || scalars[after] == "\\"):
+        next = scalars.index(after: after) // an escaped character
+        continue
+      case "\"":
+        let isClosing = isMarkdown
+          ? next > index && scalars[scalars.index(before: next)] == "`"
+          : lineEnd == nil || closesLabel(at: after)
+        if isClosing { return after }
+        if let lineEnd { return lineEnd }
+      default:
         break
       }
-      if isMarkdown {
-        // Close on `"
-        if ch == "`" && peek(ahead: 1) == "\"" {
-          advance() // `
-          advance() // "
-          closed = true
-          break
-        }
-      } else {
-        if ch == "\\" {
-          advance() // consume backslash
-          advance() // consume escaped char
-          continue
-        }
-        if ch == "\"" {
-          advance() // consume closing "
-          closed = true
-          break
-        }
-      }
-      advance()
+      next = after
     }
+    return lineEnd ?? scalars.endIndex
+  }
 
-    let lexeme = String(source[startIdx..<index])
-    let kind: MermaidTokenKind = isMarkdown
-    ? .markdownStringLiteral(lexeme)
-    : .stringLiteral(lexeme)
-    _ = closed // Diagnostic for unterminated strings handled by parser
-    return MermaidToken(kind: kind, lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
+  /// Whether the text at `position` ends a label, an entry or a line. Then the `"` before it was a closing one.
+  func closesLabel(at position: String.Index) -> Bool {
+    let next = scalars[position...].first { $0 != " " && $0 != "\t" }
+    return next.map { "])}|/\\,\r\n".unicodeScalars.contains($0) } ?? true
   }
 
   // MARK: - Numbers
@@ -1176,8 +1179,8 @@ private struct Scanner {
   // MARK: - Keyword resolution
 
   mutating func resolveKeyword(_ lexeme: String) -> MermaidTokenKind {
-    // Diagram declarations (neutral mode)
-    if mode == .neutral || pendingModeSwitch == nil {
+    // Diagram declarations. Inside of a diagram they are plain words.
+    if mode == .neutral && pendingModeSwitch == nil {
       switch lexeme {
       case "flowchart":
         pendingModeSwitch = .flowchart
