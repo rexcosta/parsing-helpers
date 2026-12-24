@@ -33,7 +33,7 @@ enum EdgeDrawing {
     let last = edge.points.count - 1
     for (arrow, tip, before) in [(targetArrow, edge.points[last], edge.points[last - 1]), (sourceArrow, edge.points[0], edge.points[1])] {
       ArrowDrawing.draw(at: tip, angle: atan2(tip.y - before.y, tip.x - before.x), style: arrow,
-                        size: style.arrowSize, in: &context, color: strokeColor)
+                        size: style.arrowSize, lineWidth: strokeWidth, in: &context, color: strokeColor)
     }
   }
 
