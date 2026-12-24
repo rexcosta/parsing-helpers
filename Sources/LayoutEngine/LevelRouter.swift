@@ -10,7 +10,8 @@ struct LevelRouter {
   }
 
   /// How close lines may come to each other if one of them gets the place that it needs: the share of the usual distance.
-  private static let closeness = 0.7
+  /// Those that meet a box may have heads, which take more room.
+  private static let closeness = (lanes: 0.7, ends: 0.9)
 
   private let level: LayeredLevel
   private let spacing: SpacingOptions
@@ -101,7 +102,7 @@ struct LevelRouter {
   /// A straight line may pass boxes and other lines more closely than others do.
   private func leastDistance(_ left: Int, _ right: Int) -> Double {
     let (left, right) = (level.vertices[left], level.vertices[right])
-    let close = left.after + (left.isLane && right.isLane ? Self.closeness : 1.5) * spacing.edgeSpacing + right.before
+    let close = left.after + (left.isLane && right.isLane ? Self.closeness.lanes : 1.5) * spacing.edgeSpacing + right.before
     return min(NodePlacer.distance(from: left, to: right, spacing: spacing), close) - 1e-6
   }
 
@@ -131,7 +132,7 @@ struct LevelRouter {
     }
     for side in sides {
       rows.append((
-        Array(items.count..<items.count + side.count), side.dropLast().map { $0.textRoom + Self.closeness * spacing.edgeSpacing }
+        Array(items.count..<items.count + side.count), side.dropLast().map { $0.textRoom + Self.closeness.ends * spacing.edgeSpacing }
       ))
       for item in side {
         for part in item.parts {
@@ -234,8 +235,8 @@ struct LevelRouter {
       add(group, straightWithin: nearCorner, wanted: middle + (isLeft ? -1 : 1) * min(reach / 2, 2 * spacing.edgeSpacing), rank: 2)
     }
     let lines = groups(of: forward, side, cutAt: bundles.map(\.origin)), rooms = lines.map { textRoom(of: $0[0], side) }
-    // Lines with texts stand around the middle.
-    let distances = rooms.contains { $0 > 0 } ? rooms.map { $0 + spacing.edgeSpacing } : rooms
+    // Side by side, around the middle
+    let distances = rooms.map { $0 + spacing.edgeSpacing }
     var wanted = middle - distances.dropLast().reduce(0, +) / 2
     for (group, (room, distance)) in zip(lines, zip(rooms, distances)) {
       add(group, straightWithin: room > 0 ? nearCorner : almost, wanted: wanted, rank: 1)
@@ -252,7 +253,7 @@ struct LevelRouter {
     sides.append(items.sorted { $0.place < $1.place })
   }
 
-  /// The room that the text of a segment needs beside it, if the arrow ends here and has one.
+  /// The room that the text of an arrow needs beside it, at the box where this segment ends.
   private func textRoom(of part: Int, _ side: Side) -> Double {
     level.links[level.segments[part].link].textRoom(atStart: side == .upper)
   }
@@ -355,13 +356,13 @@ struct LevelRouter {
       )
     }
     for number in bundles.indices.sorted(by: { (bundles[$0].rank, $0) < (bundles[$1].rank, $1) }) {
-      let wanted = bundles[number].wanted - shifts[number], close = limits(number, Self.closeness * step)
+      let wanted = bundles[number].wanted - shifts[number], close = limits(number, Self.closeness.ends * step)
       var (least, most) = limits(number, step)
       if least > most || (close.least <= wanted && wanted <= close.most) { (least, most) = close }
       places[number] = max(least, min(most, wanted))
     }
     return bundles.indices.map { number in
-      let limits = outerLimits(number, Self.closeness * step), shift = shifts[number]
+      let limits = outerLimits(number, Self.closeness.ends * step), shift = shifts[number]
       return (bundles[number], places[number]! + shift, (limits.least + shift, limits.most + shift))
     }
   }

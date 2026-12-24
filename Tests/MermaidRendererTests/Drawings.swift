@@ -36,6 +36,12 @@ extension MermaidDrawing {
 
     /// The arrows as text, in the order of their ids: `A>B`.
     var arrows: [String] { edges.map { "\($0.source)>\($0.target)" } }
+
+    /// The distances between the places where arrows go down from a box.
+    func distancesOfArrows(below id: String) -> [Double] {
+        let places = Set(edges.filter { $0.source == id }.compactMap(\.points.first?.x)).sorted()
+        return zip(places.dropFirst(), places).map { $0 - $1 }
+    }
 }
 
 extension PositionedNode {

@@ -109,10 +109,18 @@ final class ClassDrawingTests: XCTestCase {
 
     /// All lines of an inheritance leave the parent together, and others beside them.
     func test_MR52_linesWithDifferentHeadsDoNotMeet() throws {
-        let drawing = draw("A <|-- B", "A <|-- C", "A *-- D", "A <|.. E")
-        let starts = try ["0", "1", "2", "3"].map { try XCTUnwrap(drawing.edge($0).points.first).x }
-        XCTAssertEqual(starts[0], starts[1])
-        XCTAssertEqual(Set(starts).count, 3)
+        for parts in [("", ""), ("namespace N {\n", "\n}")] {
+            let drawing = draw(parts.0 + "class Animal" + parts.1, "Animal <|-- B", "Animal <|-- C", "Animal *-- D", "Animal <|.. E")
+            XCTAssertEqual(try drawing.edge("0").points.first?.x, try drawing.edge("1").points.first?.x)
+            let distances = drawing.distancesOfArrows(below: "Animal")
+            XCTAssertEqual(distances.count, 2)
+            // A triangle is 12 points wide.
+            XCTAssertGreaterThan(try XCTUnwrap(distances.min()), 13, parts.0)
+        }
+        // Not even if a line can be straight that way
+        let distances = draw("Animal <|-- Duck", "Animal <|.. Fish", "Animal *-- Leg", "Animal o-- Owner").distancesOfArrows(below: "Animal")
+        XCTAssertEqual(distances.count, 3)
+        XCTAssertGreaterThan(try XCTUnwrap(distances.min()), 13)
     }
 
     func test_MR53_textsAtTheEnds() throws {

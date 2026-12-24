@@ -6,7 +6,9 @@ import ParserCore
 extension DrawingGraph {
 
   init(_ diagram: ClassDiagramAST, style: DiagramStyle) {
-    self.init(style: style, direction: LayoutFlowDirection(diagram.direction ?? .topToBottom), title: diagram.frontmatter?.title)
+    self.init(
+      style: style, direction: LayoutFlowDirection(diagram.direction ?? .topToBottom), title: diagram.frontmatter?.title, headWidth: 1.5
+    )
     let namespaces = Namespaces(diagram), notes = Dictionary(grouping: diagram.notes.enumerated(), by: \.element.forClass)
 
     // What is in each namespace, and last what is in none of them. A namespace has the place of its first class.

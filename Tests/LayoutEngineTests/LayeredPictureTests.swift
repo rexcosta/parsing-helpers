@@ -154,14 +154,50 @@ final class LayeredPictureTests: XCTestCase {
                 }
                 for (first, second) in [(nil, "cross"), ("circle", "cross")] as [(String?, String?)] {
                     var ends = picture([arrow("A>C", to: first), arrow("B>C", to: second)])
-                    XCTAssertGreaterThan(distance(ends.line("A>C").last!, ends.line("B>C").last!), 6.9, "\(direction) \(routing)")
+                    XCTAssertGreaterThan(distance(ends.line("A>C").last!, ends.line("B>C").last!), 8.9, "\(direction) \(routing)")
                     ends = picture([arrow("A>C", from: first), arrow("A>D", from: second)])
-                    XCTAssertGreaterThan(distance(ends.line("A>C").first!, ends.line("A>D").first!), 6.9, "\(direction) \(routing)")
+                    XCTAssertGreaterThan(distance(ends.line("A>C").first!, ends.line("A>D").first!), 8.9, "\(direction) \(routing)")
                 }
                 let same = picture([arrow("A>C", from: "x", to: "cross"), arrow("B>C", to: "cross")])
                 XCTAssertEqual(distance(same.line("A>C").last!, same.line("B>C").last!), 0, accuracy: 1e-6, "\(direction) \(routing)")
             }
         }
+    }
+
+    /// They may have heads. So they keep their distance even where a line could be straight if it came closer to the next one.
+    func test_arrowsOfDifferentKindsKeepTheirDistance() {
+        let arrows = [arrow("A>B", from: "w"), arrow("A>C", from: "x"), arrow("A>D", from: "y"), arrow("A>E", from: "z")]
+        for width in stride(from: 60.0, through: 120, by: 2) {
+            let picture = draw([box("A", width)] + ["B", "C", "D", "E"].map { box($0) }, arrows)
+            XCTAssertEqual(picture.problems, [], "\(width)")
+            let places = arrows.map { picture.line($0.id).first!.x }
+            XCTAssertGreaterThan(zip(places.dropFirst(), places).map { $0 - $1 }.min()!, 8.9, "\(width)")
+        }
+    }
+
+    /// Lines that do not meet a box together stand as far to the one side of the middle as to the other.
+    func test_linesSideBySideStandAroundTheMiddle() {
+        let text = LabelSize(width: 20, height: 15)
+        for direction in [LayoutFlowDirection.topToBottom, .bottomToTop, .leftToRight, .rightToLeft] {
+            /// Where the arrows meet A, from the middle of its side
+            func places(_ arrows: [LayoutEdge]) -> [Double] {
+                let picture = draw([box("A", 160, 160), box("B", 200, 200), box("C", 200, 200)], arrows, LayoutOptions(direction: direction))
+                XCTAssertEqual(picture.problems, [], "\(direction)")
+                return arrows.map { edge in
+                    let end = edge.source == "A" ? picture.line(edge.id).first! : picture.line(edge.id).last!, frame = picture.frame("A")
+                    return direction.isVertical ? end.x - frame.midX : end.y - frame.midY
+                }
+            }
+            XCTAssertEqual(places([arrow("A>B", from: "x"), arrow("A>C", from: "y")]), [-5, 5], "\(direction)")
+            // The text of the first line with 12 points around it, and the usual 10 points are between the two.
+            let distance = direction.isVertical ? 42.0 : 37
+            XCTAssertEqual(places([arrow("A>B", start: text), arrow("A>C", start: text)]), [-distance / 2, distance / 2], "\(direction)")
+            XCTAssertEqual(places([arrow("B>A", end: text), arrow("C>A", end: text)]), [-distance / 2, distance / 2], "\(direction)")
+        }
+        // The first line is straight and stands farther outside. The second one keeps its place.
+        let picture = draw([box("A"), box("B", 160), box("C")], [arrow("A>B", end: text), arrow("C>B")])
+        XCTAssertEqual(picture.line("A>B").count, 2)
+        XCTAssertEqual(picture.line("C>B").last!.x, picture.frame("B").midX + 21)
     }
 
     func test_arrowsOfAnotherKindComeInBetween() {
@@ -177,7 +213,7 @@ final class LayeredPictureTests: XCTestCase {
         let arrows = [arrow("A>B"), arrow("B>C"), arrow("B>D"), arrow("C>A", to: "x"), arrow("D>A", to: "y")]
         let picture = draw(["A", "B", "C", "D"].map { box($0) }, arrows)
         XCTAssertEqual(picture.problems, [])
-        XCTAssertGreaterThan(distance(picture.line("C>A").last!, picture.line("D>A").last!), 6.9)
+        XCTAssertGreaterThan(distance(picture.line("C>A").last!, picture.line("D>A").last!), 8.9)
     }
 
     func test_arrowsLeaveOnBothSidesOfAnArrowBetweenThem() {

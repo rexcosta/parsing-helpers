@@ -12,6 +12,7 @@ struct DrawingGraph {
   var title: String
   var nodes: [LayoutNode] = []
 
+  private var spacing = SpacingOptions.default
   private var edges: [LayoutEdge] = []
   private var hiddenEdges: Set<String> = []
   private var nodeIDs: Set<String> = []
@@ -23,10 +24,13 @@ struct DrawingGraph {
   private var nodeStyles: [String: NodeStyleOverride] = [:]
   private var edgeStyles: [String: EdgeStyleOverride] = [:]
 
-  init(style: DiagramStyle, direction: LayoutFlowDirection, title: String?) {
+  /// - Parameter headWidth: the width of the widest head in such diagrams, as a multiple of `DiagramStyle.arrowSize`.
+  init(style: DiagramStyle, direction: LayoutFlowDirection, title: String?, headWidth: Double = 1) {
     self.style = style
     self.direction = direction
     self.title = LabelText.plain(title ?? "")
+    // Heads beside each other do not touch.
+    spacing.edgeSpacing = max(spacing.edgeSpacing, 1.25 * headWidth * style.arrowSize)
   }
 
   // MARK: - Parts
@@ -72,7 +76,7 @@ struct DrawingGraph {
     let size = keep(title, strokePattern.map { NodeStyleOverride(strokePattern: $0) }, of: id)
     return LayoutNode(
       id: id, width: 0, height: 0, shape: .rectangle, label: LabelSize(width: size.width, height: size.height), children: children,
-      options: NodeOptions(direction: direction, spacing: .default)
+      options: NodeOptions(direction: direction, spacing: spacing)
     )
   }
 
@@ -123,7 +127,7 @@ struct DrawingGraph {
     // The whole picture is a group of its own. So the layout makes room at the edge and for the title.
     let margin = 8.0, titleSize = TextSize.of(title, fontSize: style.nodeFontSize)
     let titleHeight = title.isEmpty ? 0 : titleSize.height + margin
-    var spacing = SpacingOptions.default
+    var spacing = spacing
     spacing.groupPadding = margin
     let picture = LayoutNode(
       id: unusedID("picture"), width: 0, height: 0, shape: .rectangle, label: LabelSize(width: titleSize.width, height: titleHeight),
