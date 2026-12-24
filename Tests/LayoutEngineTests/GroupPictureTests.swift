@@ -201,6 +201,25 @@ final class GroupPictureTests: XCTestCase {
 
     // MARK: Random graphs
 
+    func test_deepGroupsOnASmallStack() {
+        let depth = 1_000
+        var node = box("x")
+        for level in 0..<depth { node = group("\(level)", [node]) }
+        let graph = LayoutGraph(nodes: [node, box("y")], edges: [arrow("x>y")], options: .default)
+        // The picture outlives the thread, because a nested value needs some stack too when it goes away.
+        nonisolated(unsafe) var result: LayoutResult?
+        let done = expectation(description: "layout")
+        let thread = Thread {
+            result = LayoutEngine().layout(graph)
+            done.fulfill()
+        }
+        thread.stackSize = 512 * 1024
+        thread.start()
+        wait(for: [done], timeout: 60)
+        XCTAssertEqual(result?.nodes.first?.height, Double(40 * depth + 40))
+        XCTAssertEqual(result?.edges.first?.points.count, 2)
+    }
+
     func test_randomGraphsWithGroupsHaveNoProblems() {
         for seed in 1...300 {
             var dice = Dice(state: UInt64(seed) << 20)

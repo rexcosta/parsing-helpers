@@ -13,18 +13,27 @@ public struct LayoutGraph: Sendable, Equatable, Hashable, Codable {
   /// The graph without nodes whose id is taken already. The first one with an id counts, with its content.
   func withUniqueIDs() -> LayoutGraph {
     var taken: Set<String> = []
-    func unique(_ nodes: [LayoutNode]) -> [LayoutNode] {
-      nodes.compactMap { node in
-        guard taken.insert(node.id).inserted else { return nil }
-        guard !node.children.isEmpty else { return node }
-        var node = node
-        node.children = unique(node.children)
-        return node
+    /// The groups around the current place, from the outside in. The first one is the graph.
+    var open: [(group: LayoutNode?, rest: ArraySlice<LayoutNode>, kept: [LayoutNode])] = [(nil, nodes[...], [])]
+    while true {
+      let last = open.count - 1
+      if let node = open[last].rest.popFirst() {
+        guard taken.insert(node.id).inserted else { continue }
+        if node.children.isEmpty {
+          open[last].kept.append(node)
+        } else {
+          open.append((node, node.children[...], []))
+        }
+      } else if var group = open[last].group {
+        group.children = open[last].kept
+        open.removeLast()
+        open[last - 1].kept.append(group)
+      } else {
+        var graph = self
+        graph.nodes = open[last].kept
+        return graph
       }
     }
-    var graph = self
-    graph.nodes = unique(nodes)
-    return graph
   }
 }
 

@@ -11,19 +11,16 @@ enum EdgeTrimmer {
 
   static func trim(_ result: LayoutResult, customGeometries: [String: any ShapeGeometry]) -> LayoutResult {
     var places: [String: Place] = [:]
-
-    func addPlaces(of nodes: [PositionedNode], groups: [String]) {
-      for node in nodes {
-        places[node.id] = Place(
-          center: Point(x: node.x + node.width / 2, y: node.y + node.height / 2),
-          size: Size(width: node.width, height: node.height),
-          geometry: customGeometries[node.id] ?? node.shape.geometry,
-          groups: groups
-        )
-        addPlaces(of: node.children, groups: groups + [node.id])
-      }
+    var open = result.nodes.map { (node: $0, groups: [String]()) }
+    while let (node, groups) = open.popLast() {
+      places[node.id] = Place(
+        center: Point(x: node.x + node.width / 2, y: node.y + node.height / 2),
+        size: Size(width: node.width, height: node.height),
+        geometry: customGeometries[node.id] ?? node.shape.geometry,
+        groups: groups
+      )
+      for child in node.children { open.append((child, groups + [node.id])) }
     }
-    addPlaces(of: result.nodes, groups: [])
 
     var trimmed = result
     for (number, edge) in result.edges.enumerated() {
