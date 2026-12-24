@@ -19,6 +19,10 @@ let package = Package(
         .library(name: "DbmlParser", targets: ["DbmlParser"]),
         .library(name: "RtfParser", targets: ["RtfParser"]),
         .library(name: "MermaidCore", targets: ["MermaidCore"]),
+        .library(name: "MermaidFlowchart", targets: ["MermaidFlowchart"]),
+        .library(name: "MermaidClass", targets: ["MermaidClass"]),
+        .library(name: "MermaidState", targets: ["MermaidState"]),
+        .library(name: "MermaidER", targets: ["MermaidER"]),
     ],
     targets: [
         // MARK: - Library Targets
@@ -32,6 +36,10 @@ let package = Package(
         .target(name: "DbmlParser", dependencies: ["ParserCore"]),
         .target(name: "RtfParser", dependencies: ["ParserCore"]),
         .target(name: "MermaidCore", dependencies: ["ParserCore"]),
+        .target(name: "MermaidFlowchart", dependencies: ["MermaidCore"]),
+        .target(name: "MermaidClass", dependencies: ["MermaidCore"]),
+        .target(name: "MermaidState", dependencies: ["MermaidCore"]),
+        .target(name: "MermaidER", dependencies: ["MermaidCore"]),
 
         // MARK: - Test Utility Target
         .target(name: "ParserTestUtilities", dependencies: ["ParserCore"], path: "Tests/ParserTestUtilities"),
@@ -47,6 +55,10 @@ let package = Package(
         .testTarget(name: "DbmlParserTests", dependencies: ["DbmlParser", "ParserCore", "ParserTestUtilities"], exclude: ["Fixtures"]),
         .testTarget(name: "RtfParserTests", dependencies: ["RtfParser", "ParserCore", "ParserTestUtilities"]),
         .testTarget(name: "MermaidCoreTests", dependencies: ["MermaidCore", "ParserCore", "ParserTestUtilities"]),
+        .testTarget(name: "MermaidFlowchartTests", dependencies: ["MermaidFlowchart", "MermaidCore", "ParserCore", "ParserTestUtilities"]),
+        .testTarget(name: "MermaidClassTests", dependencies: ["MermaidClass", "MermaidCore", "ParserCore", "ParserTestUtilities"]),
+        .testTarget(name: "MermaidStateTests", dependencies: ["MermaidState", "MermaidCore", "ParserCore", "ParserTestUtilities"]),
+        .testTarget(name: "MermaidERTests", dependencies: ["MermaidER", "MermaidCore", "ParserCore", "ParserTestUtilities"]),
     ],
     swiftLanguageModes: [.v6]
 )
