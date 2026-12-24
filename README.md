@@ -1,6 +1,6 @@
 # Parsing Helpers
 
-A Swift package of parsers for common text formats and Mermaid diagrams, plus a graph layout engine and a SwiftUI renderer for diagrams. It has no external dependencies. No parser throws on malformed input: every parser except Markdown reports problems as diagnostics with source positions, and Markdown falls back to plain text.
+A Swift package of parsers for common text formats and Mermaid diagrams, plus a graph layout engine and SwiftUI views that draw the diagrams. It has no external dependencies. No parser throws on malformed input: every parser except Markdown reports problems as diagnostics with source positions, and Markdown falls back to plain text.
 
 ## Requirements
 
@@ -34,6 +34,7 @@ Each module is its own library product, so you only link what you use.
 | `MermaidParser` | The Mermaid entry point: detects the diagram type and calls the right parser |
 | `LayoutEngine` | Graph layout: layered, stress, force and tree algorithms. The layered one also lays out nested groups |
 | `DiagramRenderer` | Draws a laid-out graph in a SwiftUI `Canvas` |
+| `MermaidRenderer` | Shows a Mermaid text as a picture: reads it, lays it out and draws it. Flowcharts and state diagrams so far |
 
 ## Usage
 
@@ -82,6 +83,23 @@ if case .flowchart(let chart) = mermaid.diagram {
 }
 ```
 
+`MermaidRenderer` shows a Mermaid text as a picture:
+
+```swift
+import MermaidRenderer
+
+MermaidView("""
+    flowchart LR
+      text[/Mermaid text/] --> read{Can it be read?}
+      read -->|yes| draw([Draw it])
+      read -.->|no| report>Say what is wrong]
+    """)
+```
+
+<img src="images/flowchart.png" width="584" alt="A flowchart: an arrow leads from Mermaid text to the question Can it be read? From there, yes leads to Draw it, and a dotted arrow with no leads to Say what is wrong.">
+
+`MermaidRenderer().render(text)` returns the same picture without a view: the places, the texts, the style and the diagnostics. A diagram type that cannot be drawn yet gives no picture and a warning.
+
 Every format parser, and `MermaidParser`, also has `parseFile(at:)`, which throws `SourceFileError` when the file cannot be read.
 
 ## Build and test
@@ -99,6 +117,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 |---|---|
 | `Sources/` | One folder per module |
 | `Tests/` | One test target per module, with fixtures under `Fixtures/`, and the shared `ParserTestUtilities` |
-| `AcceptanceCriteria/` | The specifications, one document per parser module |
+| `AcceptanceCriteria/` | The specifications, one document per parser module, and one for `MermaidRenderer` |
+| `images/` | The pictures in this file |
 
 The structural rules every module follows are in `CLAUDE.md`.

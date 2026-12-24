@@ -9,8 +9,9 @@ Multi-format parser package with diagram layout and rendering. Zero external dep
 3. **Mermaid** — MermaidCore (shared lexer, tokens, result, all diagram models), eight diagram modules (Flowchart, Sequence, Class, State, ER, Gitgraph, Timeline, Gantt), and MermaidParser, which detects the diagram type and dispatches.
 4. **LayoutEngine** — graph layout (layered, stress, force, MRTree). No parser dependency.
 5. **DiagramRenderer** — draws a `LayoutResult` to a SwiftUI `Canvas`. Depends on LayoutEngine.
+6. **MermaidRenderer** — a Mermaid text as a picture. Turns the model of `MermaidParser` into a `LayoutGraph`, and hands the result to DiagramRenderer. The only module that knows both the parsers and the drawing.
 
-Library products, one per module: `ParserCore`, `JsonParser`, `CsvParser`, `XmlParser`, `YamlParser`, `SqlParser`, `MarkdownParser`, `DbmlParser`, `RtfParser`, `MermaidCore`, `MermaidFlowchart`, `MermaidSequence`, `MermaidClass`, `MermaidState`, `MermaidER`, `MermaidGitgraph`, `MermaidTimeline`, `MermaidGantt`, `MermaidParser`, `LayoutEngine`, `DiagramRenderer`.
+Library products, one per module: `ParserCore`, `JsonParser`, `CsvParser`, `XmlParser`, `YamlParser`, `SqlParser`, `MarkdownParser`, `DbmlParser`, `RtfParser`, `MermaidCore`, `MermaidFlowchart`, `MermaidSequence`, `MermaidClass`, `MermaidState`, `MermaidER`, `MermaidGitgraph`, `MermaidTimeline`, `MermaidGantt`, `MermaidParser`, `LayoutEngine`, `DiagramRenderer`, `MermaidRenderer`.
 
 ## Parser Families
 
@@ -24,8 +25,8 @@ Library products, one per module: `ParserCore`, `JsonParser`, `CsvParser`, `XmlP
 
 **Types**
 - Model types (values, tokens, AST nodes, results, diagnostic codes, options) are structs or enums and are `Sendable`, `Equatable` and `Codable`.
-- Service types (parsers, lexers, the layout engine, SQL dialect configurations, the file reader) are structs or enums and need only `Sendable`.
-- DiagramRenderer's style types (`DiagramStyle`, `NodeStyleOverride`, `EdgeStyleOverride`, `ArrowStyle`, `EdgeCurveMode`, `GroupStrokePattern`) are `Sendable` and `Equatable`; they are exempt from `Codable` because they hold SwiftUI `Color`. `DiagramRenderer` is a namespace of drawing functions and `DiagramView` is a SwiftUI `View`.
+- Service types (parsers, lexers, the layout engine, `MermaidRenderer`, SQL dialect configurations, the file reader) are structs or enums and need only `Sendable`.
+- DiagramRenderer's style types (`DiagramStyle`, `NodeStyleOverride`, `EdgeStyleOverride`, `ArrowStyle`, `EdgeCurveMode`, `GroupStrokePattern`) are `Sendable` and `Equatable`; they are exempt from `Codable` because they hold SwiftUI `Color`. The same goes for `MermaidDrawing`, which holds a style. `DiagramRenderer` is a namespace of drawing functions. `DiagramView` and `MermaidView` are SwiftUI views.
 - No classes.
 
 **Names**
@@ -68,7 +69,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 ```
 
-Specifications live in `AcceptanceCriteria/`, one document per parser module. LayoutEngine, DiagramRenderer and MermaidParser have no document of their own. Test fixtures live in `Tests/<Module>Tests/Fixtures/` and are loaded by path with `FixtureLoader`.
+Specifications live in `AcceptanceCriteria/`, one document per parser module, and one for MermaidRenderer. LayoutEngine, DiagramRenderer and MermaidParser have no document of their own. Test fixtures live in `Tests/<Module>Tests/Fixtures/` and are loaded by path with `FixtureLoader`.
 
 ## Docs
 
