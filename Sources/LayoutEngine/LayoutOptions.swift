@@ -51,6 +51,8 @@ public enum LayoutFlowDirection: String, Sendable, Equatable, Hashable, Codable 
   case bottomToTop
   case leftToRight
   case rightToLeft
+
+  var isVertical: Bool { self == .topToBottom || self == .bottomToTop }
 }
 
 public enum EdgeRouting: String, Sendable, Equatable, Hashable, Codable {

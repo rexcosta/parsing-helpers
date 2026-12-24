@@ -9,6 +9,23 @@ public struct LayoutGraph: Sendable, Equatable, Hashable, Codable {
     self.edges = edges
     self.options = options
   }
+
+  /// The graph without nodes whose id is taken already. The first one with an id counts, with its content.
+  func withUniqueIDs() -> LayoutGraph {
+    var taken: Set<String> = []
+    func unique(_ nodes: [LayoutNode]) -> [LayoutNode] {
+      nodes.compactMap { node in
+        guard taken.insert(node.id).inserted else { return nil }
+        guard !node.children.isEmpty else { return node }
+        var node = node
+        node.children = unique(node.children)
+        return node
+      }
+    }
+    var graph = self
+    graph.nodes = unique(nodes)
+    return graph
+  }
 }
 
 /// A node with caller-provided size. Nodes with non-empty `children` are groups (subgraphs).

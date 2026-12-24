@@ -16,33 +16,31 @@ enum CycleBreaker {
   }
 
   private static func breakCyclesDFS(nodes: [String], edges: inout [InternalEdge]) -> Set<String> {
-    var adj: [String: [(index: Int, target: String)]] = [:]
-    for (i, edge) in edges.enumerated() {
-      adj[edge.source, default: []].append((i, edge.target))
-    }
-
-    var visited: Set<String> = []
-    var inStack: Set<String> = []
+    let outgoing = Dictionary(grouping: edges.indices) { edges[$0].source }
+    /// Whether the walk is still below a node. `nil` if it has not been there.
+    var isOpen: [String: Bool] = [:]
     var reversed: Set<String> = []
 
-    func dfs(_ node: String) {
-      if visited.contains(node) { return }
-      visited.insert(node)
-      inStack.insert(node)
-
-      for (edgeIndex, target) in adj[node] ?? [] {
-        if inStack.contains(target) {
-          edges[edgeIndex].reverse()
-          reversed.insert(edges[edgeIndex].id)
-        } else if !visited.contains(target) {
-          dfs(target)
+    for start in nodes where isOpen[start] == nil {
+      isOpen[start] = true
+      var path = [(node: start, next: 0)]
+      while let (node, next) = path.last {
+        guard let own = outgoing[node], next < own.count else {
+          isOpen[node] = false
+          path.removeLast()
+          continue
+        }
+        path[path.count - 1].next += 1
+        let target = edges[own[next]].target
+        if isOpen[target] == nil {
+          isOpen[target] = true
+          path.append((target, 0))
+        } else if isOpen[target] == true {
+          edges[own[next]].reverse()
+          reversed.insert(edges[own[next]].id)
         }
       }
-
-      inStack.remove(node)
     }
-
-    for node in nodes { dfs(node) }
     return reversed
   }
 

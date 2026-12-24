@@ -74,63 +74,50 @@ final class LayerAssignerTests: XCTestCase {
 final class CrossingMinimizerTests: XCTestCase {
 
     func test_CM01_noCrossings() {
-        var layers: [[String]] = [["A", "B"], ["C", "D"]]
-        let edges = [
-            InternalEdge(id: "e1", source: "A", target: "C"),
-            InternalEdge(id: "e2", source: "B", target: "D")
-        ]
-        CrossingMinimizer.minimize(layers: &layers, edges: edges, strategy: .barycenter)
-        XCTAssertEqual(layers[0], ["A", "B"])
-        XCTAssertEqual(layers[1], ["C", "D"])
+        var layers = [[0, 1], [2, 3]]
+        CrossingMinimizer.minimize(
+            layers: &layers, connections: [.init(upper: 0, lower: 2), .init(upper: 1, lower: 3)], strategy: .barycenter
+        )
+        XCTAssertEqual(layers[0], [0, 1])
+        XCTAssertEqual(layers[1], [2, 3])
     }
 
     func test_CM02_crossingResolved() {
-        var layers: [[String]] = [["A", "B"], ["C", "D"]]
-        let edges = [
-            InternalEdge(id: "e1", source: "A", target: "D"),
-            InternalEdge(id: "e2", source: "B", target: "C")
-        ]
-        CrossingMinimizer.minimize(layers: &layers, edges: edges, strategy: .barycenter)
-        XCTAssertEqual(layers[1], ["D", "C"])
+        var layers = [[0, 1], [2, 3]]
+        CrossingMinimizer.minimize(
+            layers: &layers, connections: [.init(upper: 0, lower: 3), .init(upper: 1, lower: 2)], strategy: .barycenter
+        )
+        XCTAssertEqual(layers[1], [3, 2])
     }
 }
 
 final class NodePlacerTests: XCTestCase {
 
+    private func places(ofBoxesInLayers layers: [Int], spacing: SpacingOptions = .default) -> [LayeredLevel.Spot] {
+        let boxes = layers.map { LayeredLevel.Box(extent: .init(breadth: 80, depth: 40), layer: $0, reach: 35) }
+        let options = LayoutOptions(spacing: spacing, layeredOptions: LayeredOptions(nodePlacement: .simple))
+        return LayeredLevel.layout(boxes: boxes, links: [], options: options).boxes
+    }
+
     func test_NP01_simplePlacement() {
-        let layers: [[String]] = [["A"], ["B"]]
-        let sizes: [String: Size] = ["A": Size(width: 80, height: 40), "B": Size(width: 80, height: 40)]
-        let positions = NodePlacer.place(
-            layers: layers, sizes: sizes, edges: [],
-            direction: .topToBottom, spacing: .default, strategy: .simple
-        )
-        XCTAssertNotNil(positions["A"])
-        XCTAssertNotNil(positions["B"])
-        XCTAssertEqual(positions["A"]!.x, positions["B"]!.x, accuracy: 1e-6)
-        XCTAssertLessThan(positions["A"]!.y, positions["B"]!.y)
+        let places = places(ofBoxesInLayers: [0, 1])
+        XCTAssertEqual(places[0].across, places[1].across, accuracy: 1e-6)
+        XCTAssertLessThan(places[0].along, places[1].along)
     }
 
     func test_NP02_horizontalSpacing() {
-        let layers: [[String]] = [["A", "B"]]
-        let sizes: [String: Size] = ["A": Size(width: 80, height: 40), "B": Size(width: 80, height: 40)]
-        let positions = NodePlacer.place(
-            layers: layers, sizes: sizes, edges: [],
-            direction: .topToBottom,
-            spacing: SpacingOptions(nodeSpacing: 50, rankSpacing: 50, edgeSpacing: 10, groupPadding: 20),
-            strategy: .simple
+        let places = places(
+            ofBoxesInLayers: [0, 0],
+            spacing: SpacingOptions(nodeSpacing: 50, rankSpacing: 50, edgeSpacing: 10, groupPadding: 20)
         )
-        let gap = positions["B"]!.x - (positions["A"]!.x + 80)
+        let gap = places[1].across - (places[0].across + 80)
         XCTAssertEqual(gap, 50, accuracy: 1e-6)
     }
 
     func test_NP03_leftToRight() {
-        let layers: [[String]] = [["A"], ["B"]]
-        let sizes: [String: Size] = ["A": Size(width: 80, height: 40), "B": Size(width: 80, height: 40)]
-        let positions = NodePlacer.place(
-            layers: layers, sizes: sizes, edges: [],
-            direction: .leftToRight, spacing: .default, strategy: .simple
-        )
-        XCTAssertLessThan(positions["A"]!.x, positions["B"]!.x)
+        let options = LayoutOptions(direction: .leftToRight, layeredOptions: LayeredOptions(nodePlacement: .simple))
+        let picture = draw([box("A"), box("B")], [arrow("A>B")], options)
+        XCTAssertLessThan(picture.frame("A").minX, picture.frame("B").minX)
     }
 }
 
@@ -154,10 +141,7 @@ final class EdgeRouterTests: XCTestCase {
     }
 
     func test_ER03_selfLoop() {
-        let points = EdgeRouter.routeSelfLoop(
-            nodeCenter: Point(x: 100, y: 100), nodeSize: Size(width: 80, height: 40),
-            edgeSpacing: 10, loopIndex: 0
-        )
+        let points = draw([box("A")], [arrow("A>A")]).line("A>A")
         XCTAssertGreaterThanOrEqual(points.count, 4)
     }
 
@@ -277,7 +261,7 @@ final class HierarchyTests: XCTestCase {
             edges: [LayoutEdge(id: "e1", source: "A", target: "B")],
             options: .default
         )
-        let result = HierarchyHandler.layout(graph, algorithm: LayeredAlgorithm.layoutFlat)
+        let result = LayeredAlgorithm.layout(graph)
         XCTAssertEqual(result.nodes.count, 2)
     }
 
@@ -295,7 +279,7 @@ final class HierarchyTests: XCTestCase {
             edges: [LayoutEdge(id: "e_outer", source: "G1", target: "C")],
             options: .default
         )
-        let result = HierarchyHandler.layout(graph, algorithm: LayeredAlgorithm.layoutFlat)
+        let result = LayeredAlgorithm.layout(graph)
         let g1 = result.nodes.first { $0.id == "G1" }!
         XCTAssertEqual(g1.children.count, 2)
         XCTAssertGreaterThan(g1.width, 0)
@@ -312,7 +296,7 @@ final class HierarchyTests: XCTestCase {
             edges: [],
             options: .default
         )
-        let result = HierarchyHandler.layout(graph, algorithm: LayeredAlgorithm.layoutFlat)
+        let result = LayeredAlgorithm.layout(graph)
         let g1 = result.nodes.first { $0.id == "G1" }!
         let a = g1.children.first { $0.id == "A" }!
         XCTAssertGreaterThanOrEqual(a.x, g1.x)

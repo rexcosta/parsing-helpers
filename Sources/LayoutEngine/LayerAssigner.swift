@@ -1,45 +1,33 @@
 /// Phase 2 of the layered algorithm: assign each node to a layer (rank).
 enum LayerAssigner {
 
+  /// Puts every node below all nodes that point to it. A node that nothing points to stands directly above its nearest
+  /// target. The edges must not form a cycle.
   static func assign(nodes: [String], edges: [InternalEdge]) -> [String: Int] {
-    var successors: [String: [String]] = [:]
-    var predecessors: [String: [String]] = [:]
-    for node in nodes { successors[node] = []; predecessors[node] = [] }
+    var targets: [String: [String]] = [:]
+    var open: [String: Int] = [:]
     for edge in edges {
-      successors[edge.source, default: []].append(edge.target)
-      predecessors[edge.target, default: []].append(edge.source)
+      targets[edge.source, default: []].append(edge.target)
+      open[edge.target, default: 0] += 1
     }
-
-    let roots = nodes.filter { (predecessors[$0] ?? []).isEmpty }
 
     var layers: [String: Int] = [:]
     for node in nodes { layers[node] = 0 }
-
-    var inDegree: [String: Int] = [:]
-    for node in nodes { inDegree[node] = (predecessors[node] ?? []).count }
-
-    var visited: Set<String> = []
-    var topoQueue = roots
-    while !topoQueue.isEmpty {
-      let node = topoQueue.removeFirst()
-      visited.insert(node)
-
-      for next in successors[node] ?? [] {
-        let newLayer = (layers[node] ?? 0) + 1
-        if newLayer > (layers[next] ?? 0) {
-          layers[next] = newLayer
-        }
-        inDegree[next, default: 0] -= 1
-        if inDegree[next] == 0 {
-          topoQueue.append(next)
-        }
+    let roots = nodes.filter { open[$0] == nil }
+    var queue = roots
+    var done = 0
+    while done < queue.count {
+      let node = queue[done]
+      done += 1
+      for target in targets[node] ?? [] {
+        layers[target] = max(layers[target]!, layers[node]! + 1)
+        open[target]! -= 1
+        if open[target] == 0 { queue.append(target) }
       }
     }
-
-    for node in nodes {
-      if !visited.contains(node) { layers[node] = 0 }
+    for root in roots {
+      if let nearest = targets[root]?.map({ layers[$0]! }).min() { layers[root] = nearest - 1 }
     }
-
     return layers
   }
 }
