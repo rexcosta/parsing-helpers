@@ -1,0 +1,21 @@
+Table public.users {
+  id integer [pk]
+  name varchar
+}
+
+Table auth.sessions {
+  id integer [pk]
+  user_id integer
+}
+
+Ref: auth.sessions.user_id > public.users.id
+
+Enum public.status {
+  active
+  inactive
+}
+
+TableGroup cross_schema {
+  public.users
+  auth.sessions
+}

@@ -1,0 +1,51 @@
+Project my_project {
+  database_type: 'PostgreSQL'
+  Note: 'Full schema test'
+}
+
+TablePartial timestamps {
+  created_at timestamp [default: `now()`]
+  updated_at timestamp
+}
+
+Table users {
+  id integer [pk, increment]
+  name varchar(100) [not null, note: 'Full name']
+  email varchar [unique]
+  status varchar [default: 'active']
+  ~timestamps
+  Note: 'User accounts table'
+  indexes {
+    email [unique, name: 'idx_email']
+    (name, email) [type: btree]
+  }
+  `id > 0` [name: 'positive_id']
+  Records {
+    1, 'Alice', 'alice@example.com', 'active'
+    2, 'Bob', 'bob@example.com', 'inactive'
+  }
+}
+
+Table posts {
+  id integer [pk, increment]
+  user_id integer [ref: > users.id]
+  title varchar [not null]
+  body text [default: null]
+  ~timestamps
+}
+
+Enum status {
+  active [note: 'Currently active']
+  inactive
+  archived
+}
+
+Ref post_author: posts.user_id > users.id [delete: cascade, update: restrict]
+
+TableGroup content [color: #3498db] {
+  users
+  posts
+  Note: 'Content tables'
+}
+
+Note: 'Schema-level documentation note'

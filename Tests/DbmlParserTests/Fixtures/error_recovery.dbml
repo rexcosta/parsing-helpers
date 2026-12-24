@@ -1,0 +1,16 @@
+Table valid_table {
+  id integer [pk]
+  name varchar
+}
+
+InvalidKeyword broken { }
+
+Table another_valid {
+  id integer
+  description text [unknown_setting]
+}
+
+Ref: valid_table.id < another_valid.id
+
+Enum broken_enum {
+  value1
