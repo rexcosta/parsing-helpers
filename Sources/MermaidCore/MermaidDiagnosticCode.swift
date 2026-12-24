@@ -38,4 +38,6 @@ public enum MermaidDiagnosticCode: String, Sendable, Equatable, Codable {
   case syntaxError
   /// Semantic error (valid syntax but invalid meaning).
   case semanticError
+  /// A kind of diagram that can be read but not drawn.
+  case unsupportedDiagram
 }

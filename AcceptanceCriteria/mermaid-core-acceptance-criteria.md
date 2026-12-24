@@ -131,7 +131,7 @@ The following concerns are explicitly **not** covered by this package:
 |----|----------|
 | API-20 | `Diagnostic` is a public struct with fields: `severity: Severity`, `message: String`, `range: SourceRange`, `code: String?` (machine-readable, from `MermaidDiagnosticCode` enum), `sourceLineContent: String` (convenience), `fixSuggestion: String?` (convenience) |
 | API-21 | `Severity` uses ParserCore's 3-case enum: `.error`, `.warning`, `.info`; former `fatal` cases are now `.error` with AST set to `nil` |
-| API-22 | `MermaidDiagnosticCode` is a parser-local enum with cases: `fatalError`, `syntaxError`, `semanticError`, `deprecated`, `unknownToken`, `depthLimitExceeded` — converted to `String` for the `code` field |
+| API-22 | `MermaidDiagnosticCode` is a parser-local enum with cases: `fatalError`, `syntaxError`, `semanticError`, `deprecated`, `unknownToken`, `depthLimitExceeded`, `unsupportedDiagram` (from MermaidRenderer) — converted to `String` for the `code` field |
 | API-23 | `Diagnostic` conforms to `Sendable`, `Equatable`, and `Codable` |
 
 ### 3.6 Source Position Types
@@ -794,6 +794,7 @@ The parser is error-tolerant by design. It collects all diagnostics and produces
 | `deprecated` | `info` | Using deprecated or redefined syntax |
 | `unknownToken` | `warning` | Unrecognized character or keyword |
 | `depthLimitExceeded` | `error` | Blocks nested too deeply to parse; the innermost ones are skipped |
+| `unsupportedDiagram` | `warning` | `MermaidRenderer` cannot draw this type of diagram yet. The parser itself never reports it |
 
 ### 14.2 Lexer Error Recovery
 
