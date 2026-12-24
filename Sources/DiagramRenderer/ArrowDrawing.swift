@@ -16,8 +16,19 @@ enum ArrowDrawing {
     case .none: break
     case .arrow, .diamond, .circle:
       context.fill(p, with: .color(color))
-    case .openArrow:
-      context.stroke(p, with: .color(color), lineWidth: 1.5)
+    case .openArrow, .cross:
+      context.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+    }
+  }
+
+  /// How long before its end a line of this width stops. The head covers the rest, and the line does not stick out
+  /// beside the tip.
+  static func cover(of style: ArrowStyle, size: Double, lineWidth: Double) -> Double {
+    switch style {
+    case .none, .cross: 0
+    case .openArrow: min(lineWidth, size)
+    case .arrow, .circle: max(size - 1, 0)
+    case .diamond: max(size * 1.5 - 1, 0)
     }
   }
 
@@ -27,7 +38,8 @@ enum ArrowDrawing {
     case .arrow: return arrowPath(at: point, angle: angle, size: size)
     case .openArrow: return openArrowPath(at: point, angle: angle, size: size)
     case .diamond: return diamondPath(at: point, angle: angle, size: size)
-    case .circle: return circlePath(at: point, size: size)
+    case .circle: return circlePath(at: point, angle: angle, size: size)
+    case .cross: return crossPath(at: point, angle: angle, size: size)
     }
   }
 
@@ -86,8 +98,23 @@ enum ArrowDrawing {
     return path
   }
 
-  static func circlePath(at point: CGPoint, size: Double) -> Path {
+  /// A circle that touches the point from outside.
+  static func circlePath(at point: CGPoint, angle: Double, size: Double) -> Path {
     let r = size / 2
-    return Path(ellipseIn: CGRect(x: point.x - r, y: point.y - r, width: size, height: size))
+    let center = CGPoint(x: point.x - cos(angle) * r, y: point.y - sin(angle) * r)
+    return Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: size, height: size))
+  }
+
+  /// Two bars across the line, a little in front of the point.
+  static func crossPath(at point: CGPoint, angle: Double, size: Double) -> Path {
+    let arm = size * 0.5
+    let center = CGPoint(x: point.x - cos(angle) * size * 0.75, y: point.y - sin(angle) * size * 0.75)
+    var path = Path()
+    for side in [-1.0, 1.0] {
+      let bar = CGPoint(x: (cos(angle) - side * sin(angle)) * arm, y: (sin(angle) + side * cos(angle)) * arm)
+      path.move(to: CGPoint(x: center.x - bar.x, y: center.y - bar.y))
+      path.addLine(to: CGPoint(x: center.x + bar.x, y: center.y + bar.y))
+    }
+    return path
   }
 }

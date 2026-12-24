@@ -7,4 +7,5 @@ public enum ArrowStyle: Sendable, Equatable {
   case openArrow
   case diamond
   case circle
+  case cross
 }

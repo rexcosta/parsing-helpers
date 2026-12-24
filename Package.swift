@@ -89,7 +89,7 @@ let package = Package(
         .testTarget(name: "MermaidGanttTests", dependencies: ["MermaidGantt", "MermaidCore", "ParserCore", "ParserTestUtilities"]),
         .testTarget(name: "MermaidParserTests", dependencies: ["MermaidParser", "MermaidCore", "ParserCore", "ParserTestUtilities"], exclude: ["Fixtures"]),
         .testTarget(name: "LayoutEngineTests", dependencies: ["LayoutEngine"]),
-        .testTarget(name: "DiagramRendererTests", dependencies: ["DiagramRenderer", "LayoutEngine"]),
+        .testTarget(name: "DiagramRendererTests", dependencies: ["DiagramRenderer", "LayoutEngine", "ParserTestUtilities"]),
     ],
     swiftLanguageModes: [.v6]
 )

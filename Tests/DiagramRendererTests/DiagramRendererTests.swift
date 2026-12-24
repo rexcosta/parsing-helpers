@@ -2,6 +2,7 @@ import XCTest
 import SwiftUI
 @testable import DiagramRenderer
 import LayoutEngine
+import ParserTestUtilities
 
 final class DiagramRendererTests: XCTestCase {
 
@@ -117,7 +118,7 @@ final class DiagramRendererTests: XCTestCase {
 
     @MainActor
     func test_DR08_allArrowStyles() throws {
-        for arrow in [ArrowStyle.none, .arrow, .openArrow, .diamond, .circle] {
+        for arrow in [ArrowStyle.none, .arrow, .openArrow, .diamond, .circle, .cross] {
             let result = LayoutResult(
                 nodes: [
                     PositionedNode(id: "A", x: 0, y: 0, width: 60, height: 40, shape: .rectangle, children: []),
@@ -146,38 +147,15 @@ final class DiagramRendererTests: XCTestCase {
             edges: [PositionedEdge(id: "e1", source: "A", target: "B", points: [Point(x: 70, y: 50), Point(x: 70, y: 130)], label: nil)],
             size: Size(width: 140, height: 200)
         )
-        var style = DiagramStyle(nodeFillColor: .white, edgeStrokeColor: Color(red: 0, green: 0, blue: 1), edgeStrokeWidth: 6)
-        style.nodeStyles["outer"] = NodeStyleOverride(fillColor: Color(red: 1, green: 0, blue: 0))
-        style.nodeStyles["inner"] = NodeStyleOverride(fillColor: Color(red: 0, green: 1, blue: 0))
+        var style = DiagramStyle(nodeFillColor: .white, edgeStrokeColor: Pixels.blue, edgeStrokeWidth: 6)
+        style.nodeStyles["outer"] = NodeStyleOverride(fillColor: Pixels.red)
+        style.nodeStyles["inner"] = NodeStyleOverride(fillColor: Pixels.green)
 
-        let color = try pixels(of: DiagramView(result: result, style: style), width: 140, height: 200)
-        XCTAssertEqual(color(10, 100), "red", "outer group")
-        XCTAssertEqual(color(30, 100), "green", "inner group")
-        XCTAssertEqual(color(70, 100), "blue", "arrow inside the groups")
-        XCTAssertEqual(color(70, 60), "white", "box above its arrow")
-    }
-
-    /// Draws a view and names the colour at a point.
-    @MainActor
-    private func pixels(of view: some View, width: Int, height: Int) throws -> (Int, Int) -> String {
-        let image = try XCTUnwrap(ImageRenderer(content: view).cgImage)
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
-        let context = try XCTUnwrap(CGContext(
-            data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let copy = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
-        let colors = (0..<width * height).map { pixel in (0..<3).map { copy[pixel * 4 + $0] > 127 } }
-        return { x, y in
-            switch colors[y * width + x] {
-            case [true, false, false]: "red"
-            case [false, true, false]: "green"
-            case [false, false, true]: "blue"
-            case [true, true, true]: "white"
-            default: "other"
-            }
-        }
+        let pixels = try Pixels(DiagramView(result: result, style: style), width: 140, height: 200)
+        XCTAssertEqual(pixels[10, 100], "red", "outer group")
+        XCTAssertEqual(pixels[30, 100], "green", "inner group")
+        XCTAssertEqual(pixels[70, 100], "blue", "arrow inside the groups")
+        XCTAssertEqual(pixels[70, 60], "white", "box above its arrow")
     }
 
     // MARK: - Names
