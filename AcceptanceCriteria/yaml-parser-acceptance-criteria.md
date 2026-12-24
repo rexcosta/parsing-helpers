@@ -1,0 +1,155 @@
+# Acceptance Criteria — YamlParser (Swift)
+
+**Platform:** macOS 26+ / iOS 26+, Swift 6.2+, Swift Package Manager
+**Subset:** YAML 1.2 (core schema), block and flow styles, multi-document, anchors/aliases
+
+---
+
+## 1. Lexer — Structural Tokens
+
+| ID | Criteria |
+|----|----------|
+| L-01 | Document start `---` at column 0 followed by whitespace or newline produces a `.documentStart` token |
+| L-02 | Document end `...` at column 0 followed by whitespace or newline produces a `.documentEnd` token |
+| L-03 | `---` not at column 0 (e.g., inside a value) is treated as a plain scalar, not a document marker |
+| L-04 | Mapping value indicator `:` followed by whitespace or end-of-input produces a `.mappingValue` token |
+| L-05 | `:` not followed by whitespace (e.g., `http://`) is part of a plain scalar, not a mapping indicator |
+| L-06 | Sequence entry indicator `-` followed by whitespace produces a `.sequenceEntry` token (block context only) |
+| L-07 | `-` inside a flow collection is part of a plain scalar, not a sequence entry |
+| L-08 | Flow indicators `{`, `}`, `[`, `]` each produce their corresponding token kind |
+| L-09 | `,` inside a flow collection produces a `.comma` token |
+| L-10 | `,` outside a flow collection is part of a plain scalar |
+| L-11 | An EOF token is always appended as the last token |
+| L-12 | Whitespace (spaces, tabs) between tokens produces `.whitespace` tokens |
+| L-13 | Newlines (`\n`, `\r\n`) produce `.newline` tokens |
+
+## 2. Lexer — Scalars
+
+| ID | Criteria |
+|----|----------|
+| L-20 | A plain scalar `hello world` produces a `.plainScalar` token with `stringValue` equal to the trimmed text |
+| L-21 | A plain scalar stops at `:` followed by whitespace (mapping value context) |
+| L-22 | A plain scalar stops at `#` preceded by whitespace (comment context) |
+| L-23 | A plain scalar in flow context stops at `,`, `}`, `]` |
+| L-24 | A single-quoted string `'hello'` produces a `.singleQuotedScalar` token with `stringValue` equal to the unquoted content |
+| L-25 | Escaped single quote `''` inside a single-quoted string decodes to a literal `'` in `stringValue` |
+| L-26 | A double-quoted string `"hello"` produces a `.doubleQuotedScalar` token with `stringValue` equal to the unquoted content |
+| L-27 | Escape sequences `\n`, `\t`, `\\`, `\"`, `\r`, `\0`, `\/` in double-quoted strings decode to their literal equivalents in `stringValue` |
+| L-28 | An unrecognized escape sequence (e.g., `\x`) preserves the backslash and character literally in `stringValue` |
+
+## 3. Lexer — Block Scalars
+
+| ID | Criteria |
+|----|----------|
+| L-30 | Literal block scalar `|` followed by newline and indented content produces a `.literalBlockScalar` token |
+| L-31 | The `stringValue` of a literal block scalar preserves newlines as-is |
+| L-32 | Folded block scalar `>` followed by newline and indented content produces a `.foldedBlockScalar` token |
+| L-33 | Block scalar with chomping indicator `|+` or `|-` is recognized and included in the literal |
+| L-34 | Block scalar content ends when a line with less indentation than the block is encountered |
+| L-35 | Empty lines within a block scalar are preserved |
+
+## 4. Lexer — Anchors, Aliases, Comments
+
+| ID | Criteria |
+|----|----------|
+| L-40 | Anchor `&name` produces an `.anchor` token with `stringValue` equal to `name` (without the `&` prefix) |
+| L-41 | Alias `*name` produces an `.alias` token with `stringValue` equal to `name` (without the `*` prefix) |
+| L-42 | Anchor/alias names stop at whitespace, `,`, `}`, `]`, `:`, `#` |
+| L-43 | Comment `# text` produces a `.comment` token containing the full comment text including `#` |
+| L-44 | Comments extend to end of line but do not consume the newline |
+
+## 5. Lexer — Error Handling
+
+| ID | Criteria |
+|----|----------|
+| LR-01 | An unterminated single-quoted string produces the partial token and an error diagnostic with code `unterminatedString` |
+| LR-02 | An unterminated double-quoted string produces the partial token and an error diagnostic with code `unterminatedString` |
+
+## 6. Parser — Scalar Values
+
+| ID | Criteria |
+|----|----------|
+| P-01 | A plain scalar `hello` parses to `.scalar("hello", .plain)` in a single document |
+| P-02 | A single-quoted scalar `'hello'` parses to `.scalar("hello", .singleQuoted)` |
+| P-03 | A double-quoted scalar `"hello\nworld"` parses to `.scalar("hello\nworld", .doubleQuoted)` with decoded escape |
+| P-04 | Null values `~`, `null`, `Null`, `NULL`, and empty value after `:` all parse to `.null` |
+| P-05 | Plain scalars `true`, `false`, `yes`, `no` (and case variants) parse as `.scalar` with `.plain` style (type interpretation is deferred to consumers) |
+| P-06 | Numeric plain scalars `42`, `3.14`, `-1` parse as `.scalar` with `.plain` style |
+| P-07 | Literal block scalar `|` parses to `.scalar(content, .literal)` with preserved newlines |
+| P-08 | Folded block scalar `>` parses to `.scalar(content, .folded)` |
+
+## 7. Parser — Block Collections
+
+| ID | Criteria |
+|----|----------|
+| P-10 | A simple block mapping `key: value` parses to `.mapping([("key", .scalar("value", .plain))])` |
+| P-11 | A block mapping with multiple keys at the same indentation parses all key-value pairs in order |
+| P-12 | Nested block mappings (value on next line at greater indentation) are parsed into nested `.mapping` values |
+| P-13 | A block sequence `- a\n- b\n- c` parses to `.sequence([.scalar("a", .plain), .scalar("b", .plain), .scalar("c", .plain)])` |
+| P-14 | A block mapping containing a block sequence as a value parses the sequence as the value |
+| P-15 | A block sequence containing block mappings parses each mapping as a sequence item |
+| P-16 | Indentation determines nesting — items at the same column are siblings, items at greater indentation are children |
+
+## 8. Parser — Flow Collections
+
+| ID | Criteria |
+|----|----------|
+| P-20 | A flow mapping `{a: 1, b: 2}` parses to `.mapping([("a", .scalar("1", .plain)), ("b", .scalar("2", .plain))])` |
+| P-21 | A flow sequence `[1, 2, 3]` parses to `.sequence` with three scalar items |
+| P-22 | Nested flow collections `{a: [1, 2], b: {c: 3}}` parse to the correct nested structure |
+| P-23 | Empty flow mapping `{}` parses to `.mapping([])` |
+| P-24 | Empty flow sequence `[]` parses to `.sequence([])` |
+| P-25 | Trailing comma in flow collection `[1, 2,]` does not produce an error |
+
+## 9. Parser — Multi-Document
+
+| ID | Criteria |
+|----|----------|
+| P-30 | A single document without explicit `---` marker produces one `YamlDocument` in the result |
+| P-31 | Multiple documents separated by `---` produce multiple `YamlDocument` entries |
+| P-32 | Document end marker `...` terminates the current document |
+| P-33 | Anchors are scoped per document — an anchor defined in document 1 is not available in document 2 |
+
+## 10. Parser — Anchors and Aliases
+
+| ID | Criteria |
+|----|----------|
+| P-40 | An anchored value `&name value` stores the value under the anchor name and returns the value normally |
+| P-41 | An alias `*name` resolves to the value stored by the corresponding anchor |
+| P-42 | An undefined alias produces an error diagnostic with code `undefinedAlias` and resolves to `.null` |
+| P-43 | Anchors can be attached to any value type (scalars, mappings, sequences) |
+
+## 11. Parser — Error Handling
+
+| ID | Criteria |
+|----|----------|
+| PR-01 | Empty or whitespace-only input returns an empty document list with an info diagnostic with code `emptyInput` |
+| PR-02 | Nesting depth exceeding 64 levels produces an error diagnostic with code `depthLimitExceeded` and returns `.null` for the over-deep value |
+| PR-03 | A token that cannot start a value inside a flow sequence produces one error diagnostic with code `unexpectedToken` and is skipped; the items around it are kept |
+| PR-04 | An alias whose value would make the document more than 512 levels deep produces an error diagnostic with code `depthLimitExceeded` and resolves to `.null` |
+
+## 12. API and Protocol Conformance
+
+| ID | Criteria |
+|----|----------|
+| API-01 | `YamlParser` conforms to `ParserProtocol` with `Result = YamlParseResult` |
+| API-02 | `parse(_:)` returns `YamlParseResult` with `value: [YamlDocument]?`, `ast: YamlASTNode?`, `tokens: [YamlToken]`, `diagnostics: DiagnosticCollection` |
+| API-03 | `tokenize(_:)` returns `[YamlToken]` without parsing |
+| API-04 | `YamlToken` conforms to `TokenProtocol` with `kind`, `literal`, `range`, `isEOF` |
+| API-05 | `YamlParseResult` conforms to `ParseResultProtocol` |
+| API-06 | `YamlASTNode` conforms to `ASTNodeProtocol` with `kind`, `range`, `children` |
+| API-07 | All public types (`YamlToken`, `YamlTokenKind`, `YamlValue`, `YamlDocument`, `YamlASTNode`, `YamlParseResult`, `YamlDiagnosticCode`) conform to `Sendable`, `Equatable`, `Codable` |
+| API-08 | `parseFile(at:)` reads through `SourceFileReader` (BOM detection for UTF-8, UTF-16 and UTF-32) and throws `SourceFileError` for a missing file, an unreadable file or invalid encoding |
+
+## 13. Scope Exclusions (v1)
+
+The following YAML 1.2 features are not supported in v1:
+
+- Tags (`!type`, `!!str`, custom tags)
+- Merge keys (`<<`)
+- Complex mapping keys (keys that are mappings or sequences)
+- Directives (`%YAML`, `%TAG`)
+- Ordered mappings (`!!omap`)
+- Sets (`!!set`)
+
+These features, if encountered, are treated as plain scalars or ignored.
