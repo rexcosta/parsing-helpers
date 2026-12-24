@@ -216,9 +216,9 @@ struct LevelRouter {
     var rank: Int
   }
 
-  /// Lines with the flow meet the middle of the side together, except if another line comes in between them. Lines against
-  /// the flow meet it beside them, and lines between the same two boxes side by side. A single line that can be straight,
-  /// or almost is, gets the place for it.
+  /// Lines with the flow meet the middle of the side together, except if another line comes in between them, or if they look
+  /// different there. Lines against the flow meet it beside them, and lines between the same two boxes side by side. A
+  /// single line that can be straight, or almost is, gets the place for it.
   private mutating func placeEnds(of parts: [Int], _ side: Side, at box: Int) {
     guard !parts.isEmpty else { return }
     let middle = places[box], otherSide = side == .upper ? Side.lower : .upper
@@ -246,21 +246,34 @@ struct LevelRouter {
         forward.append(part)
       }
     }
-    if !backward.isEmpty {
-      if fixed.isEmpty, bundles.isEmpty, forward.isEmpty {
-        add(backward, straightWithin: almost, wanted: middle, rank: 1)
+    let isAlone = fixed.isEmpty && bundles.isEmpty && forward.isEmpty
+    for group in groups(of: backward, side) {
+      if isAlone {
+        add(group, straightWithin: almost, wanted: middle, rank: 1)
       } else {
-        let isLeft = backward.reduce(0) { $0 + end(of: $1, otherSide) - middle } < 0
-        add(backward, straightWithin: nearCorner, wanted: middle + (isLeft ? -1 : 1) * min(reach / 2, 2 * spacing.edgeSpacing), rank: 2)
+        let isLeft = group.reduce(0) { $0 + end(of: $1, otherSide) - middle } < 0
+        add(group, straightWithin: nearCorner, wanted: middle + (isLeft ? -1 : 1) * min(reach / 2, 2 * spacing.edgeSpacing), rank: 2)
       }
     }
-    let between = bundles.map(\.origin)
-    let groups = Dictionary(grouping: forward) { part in between.count { $0 < end(of: part, otherSide) } }
-    for (_, group) in groups.sorted(by: { $0.key < $1.key }) { add(group, straightWithin: almost, wanted: middle, rank: 1) }
+    for group in groups(of: forward, side, cutAt: bundles.map(\.origin)) { add(group, straightWithin: almost, wanted: middle, rank: 1) }
     for (bundle, place) in arrange(bundles, around: fixed, in: (middle - nearCorner)...(middle + nearCorner)) {
       let range = bundle.parts.count == 1 ? (middle - bundle.tolerance)...(middle + bundle.tolerance) : place...place
       for part in bundle.parts { setEnd(of: part, side, to: place, range: range) }
     }
+  }
+
+  /// The lines that can meet a side of a box together: they look the same there, and no other line comes in between them.
+  private func groups(of parts: [Int], _ side: Side, cutAt origins: [Double] = []) -> [[Int]] {
+    func origin(_ part: Int) -> Double { end(of: part, side == .upper ? .lower : .upper) }
+    var groups: [[Int]] = []
+    var last: (cuts: Int, kind: String?)?
+    for part in parts.sorted(by: { (origin($0), $0) < (origin($1), $1) }) {
+      let link = level.links[level.segments[part].link]
+      let next = (cuts: origins.count { $0 < origin(part) }, kind: (side == .upper) == link.isReversed ? link.targetKind : link.sourceKind)
+      if let last, last == next { groups[groups.count - 1].append(part) } else { groups.append([part]) }
+      last = next
+    }
+    return groups
   }
 
   /// The room on a side of a box between two fixed places, or between a fixed place and the corner.

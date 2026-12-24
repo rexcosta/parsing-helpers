@@ -140,6 +140,46 @@ final class LayeredPictureTests: XCTestCase {
         XCTAssertEqual(Set(arrows.indices.map { picture.line("\($0)")[1].y }).count, 1)
     }
 
+    // MARK: Arrows of different kinds
+
+    private func distance(_ a: Point, _ b: Point) -> Double { a.distance(to: b) }
+
+    func test_arrowsOfDifferentKindsMeetABoxSideBySide() {
+        for routing in [EdgeRouting.orthogonal, .polyline] {
+            for direction in [LayoutFlowDirection.topToBottom, .leftToRight, .bottomToTop, .rightToLeft] {
+                func picture(_ arrows: [LayoutEdge]) -> Picture {
+                    let picture = draw(["A", "B", "C", "D"].map { box($0, 60, 60) }, arrows, LayoutOptions(direction: direction, edgeRouting: routing))
+                    XCTAssertEqual(picture.problems, [], "\(direction) \(routing)")
+                    return picture
+                }
+                for (first, second) in [(nil, "cross"), ("circle", "cross")] as [(String?, String?)] {
+                    var ends = picture([arrow("A>C", to: first), arrow("B>C", to: second)])
+                    XCTAssertGreaterThan(distance(ends.line("A>C").last!, ends.line("B>C").last!), 6.9, "\(direction) \(routing)")
+                    ends = picture([arrow("A>C", from: first), arrow("A>D", from: second)])
+                    XCTAssertGreaterThan(distance(ends.line("A>C").first!, ends.line("A>D").first!), 6.9, "\(direction) \(routing)")
+                }
+                let same = picture([arrow("A>C", from: "x", to: "cross"), arrow("B>C", to: "cross")])
+                XCTAssertEqual(distance(same.line("A>C").last!, same.line("B>C").last!), 0, accuracy: 1e-6, "\(direction) \(routing)")
+            }
+        }
+    }
+
+    func test_arrowsOfAnotherKindComeInBetween() {
+        let arrows = [arrow("A>D", to: "x"), arrow("B>D", to: "y"), arrow("C>D", to: "x")]
+        let picture = draw(["A", "B", "C", "D"].map { box($0) }, arrows)
+        XCTAssertEqual(picture.problems, [])
+        XCTAssertEqual(picture.crossings(among: arrows.map(\.id)), 0)
+        XCTAssertEqual(Set(arrows.map { picture.line($0.id).last!.x }).count, 3)
+    }
+
+    func test_arrowsBackOfDifferentKinds() {
+        // Both arrows to A point against the flow.
+        let arrows = [arrow("A>B"), arrow("B>C"), arrow("B>D"), arrow("C>A", to: "x"), arrow("D>A", to: "y")]
+        let picture = draw(["A", "B", "C", "D"].map { box($0) }, arrows)
+        XCTAssertEqual(picture.problems, [])
+        XCTAssertGreaterThan(distance(picture.line("C>A").last!, picture.line("D>A").last!), 6.9)
+    }
+
     func test_arrowsLeaveOnBothSidesOfAnArrowBetweenThem() {
         // Two arrows lead to C, and C is in the middle.
         let picture = draw(

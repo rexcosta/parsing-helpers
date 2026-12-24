@@ -174,7 +174,8 @@ struct HierarchyHandler {
       links.append(LayeredLevel.Link(
         edge: number, source: arrow.source!, target: arrow.target!,
         from: arrow.isReversed ? to : from, to: arrow.isReversed ? from : to,
-        text: place == arrow.main ? text : nil, isReversed: arrow.isReversed
+        text: place == arrow.main ? text : nil, isReversed: arrow.isReversed,
+        sourceKind: arrow.edge.sourceKind, targetKind: arrow.edge.targetKind
       ))
     }
 

@@ -15,9 +15,9 @@ func group(
 }
 
 /// An arrow from a text such as "A>B". The text is also its id.
-func arrow(_ text: String, id: String? = nil, label: LabelSize? = nil) -> LayoutEdge {
+func arrow(_ text: String, id: String? = nil, label: LabelSize? = nil, from: String? = nil, to: String? = nil) -> LayoutEdge {
     let ends = text.split(separator: ">").map(String.init)
-    return LayoutEdge(id: id ?? text, source: ends[0], target: ends[1], label: label)
+    return LayoutEdge(id: id ?? text, source: ends[0], target: ends[1], label: label, sourceKind: from, targetKind: to)
 }
 
 func draw(_ nodes: [LayoutNode], _ arrows: [LayoutEdge], _ options: LayoutOptions = .default) -> Picture {
@@ -45,9 +45,17 @@ struct Picture {
     private(set) var groups: [String: [String]] = [:]
     /// All ids in the order of the picture.
     private(set) var ids: [String] = []
+    /// The arrows of the graph by id.
+    private var arrows: [String: LayoutEdge] = [:]
 
     init(_ graph: LayoutGraph) {
         self.init(LayoutEngine().layout(graph))
+        var all = graph.edges, open = graph.nodes
+        while let node = open.popLast() {
+            all += node.edges
+            open += node.children
+        }
+        arrows = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     init(_ result: LayoutResult) {
@@ -141,11 +149,13 @@ struct Picture {
         return found
     }
 
-    /// Two arrows on one line that neither leave the same box nor enter the same box.
+    /// Two arrows on one line that neither leave the same box nor enter the same box, or do not look the same there.
     private var sharedLines: [String] {
         var found: [String] = []
         for (n, a) in result.edges.enumerated() {
-            for b in result.edges[(n + 1)...] where a.source != b.source && a.target != b.target {
+            for b in result.edges[(n + 1)...] {
+                if a.source == b.source, arrows[a.id]?.sourceKind == arrows[b.id]?.sourceKind { continue }
+                if a.target == b.target, arrows[a.id]?.targetKind == arrows[b.id]?.targetKind { continue }
                 if a.segments.contains(where: { s in b.segments.contains { s.shares($0) } }) { found.append("\(a.id) and \(b.id) share a line") }
             }
         }
@@ -267,12 +277,16 @@ struct Dice: RandomNumberGenerator {
     }
 
     mutating func arrows(_ count: Int, between ids: [String], loops: Int = 5) -> [LayoutEdge] {
-        (0..<count).map { n in
+        let kinds: [String?] = chance(50) ? [nil] : [nil, "a", "b"]
+        return (0..<count).map { n in
             let source = ids.randomElement(using: &self)!
             var target = ids.randomElement(using: &self)!
             while target == source && !chance(loops) && ids.count > 1 { target = ids.randomElement(using: &self)! }
             let label = chance(40) ? LabelSize(width: .random(in: 10...180, using: &self).rounded(), height: 16) : nil
-            return LayoutEdge(id: "\(n):\(source)>\(target)", source: source, target: target, label: label)
+            return LayoutEdge(
+                id: "\(n):\(source)>\(target)", source: source, target: target, label: label,
+                sourceKind: kinds.randomElement(using: &self)!, targetKind: kinds.randomElement(using: &self)!
+            )
         }
     }
 }
