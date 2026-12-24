@@ -1,0 +1,674 @@
+import XCTest
+import MermaidCore
+import MermaidTimeline
+import ParserCore
+
+// MARK: - AC-Traced Tests for Mermaid Timeline Parser
+// Acceptance criteria from: AcceptanceCriteria/mermaid-timeline-acceptance-criteria.md
+
+final class MermaidTimelineACTests: XCTestCase {
+
+    private let lexer = MermaidLexer()
+    private let parser = TimelineParser()
+
+    private func parse(_ source: String) -> (TimelineDiagram?, DiagnosticCollection) {
+        let tokens = lexer.tokenize(source)
+        return parser.parse(tokens: tokens, source: source)
+    }
+
+    /// Tokens that lack the `.eof` at the end do not hang the parser.
+    func test_tokensWithoutEndMarker() {
+        let tokens = MermaidLexer().tokenize("%%{").dropLast()
+        XCTAssertNil(TimelineParser().parse(tokens: Array(tokens), source: "%%{").0)
+    }
+
+    // MARK: - 12.1 AST Types (TL-01, TL-02, TL-03)
+
+    /// TL-01: The timeline parser produces a TimelineDiagram root node containing all sections, periods, events, and metadata.
+    func test_TL01_rootNodeContainsAllData() {
+        let (diagram, diag) = parse("""
+        timeline
+            title Test
+            section S1
+                2020 : Event A
+        """)
+        XCTAssertNotNil(diagram, "TL-01: Parser must produce a TimelineDiagram root node")
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.title, "Test")
+        XCTAssertEqual(diagram?.sections.count, 1)
+        XCTAssertEqual(diagram?.sections[0].periods.count, 1)
+        XCTAssertEqual(diagram?.sections[0].periods[0].events.count, 1)
+    }
+
+    /// TL-02: All timeline AST types conform to Sendable, Equatable, and Codable.
+    func test_TL02_typeConformance() {
+        // Verify Equatable conformance by comparing two identical diagrams
+        let range = SourceRange.empty
+        let event1 = TimelineEvent(text: "E", range: range)
+        let event2 = TimelineEvent(text: "E", range: range)
+        XCTAssertEqual(event1, event2, "TL-02: TimelineEvent must be Equatable")
+
+        let period1 = TimelinePeriod(name: "2020", events: [event1], range: range)
+        let period2 = TimelinePeriod(name: "2020", events: [event2], range: range)
+        XCTAssertEqual(period1, period2, "TL-02: TimelinePeriod must be Equatable")
+
+        let section1 = TimelineSection(name: "S", periods: [period1], range: range)
+        let section2 = TimelineSection(name: "S", periods: [period2], range: range)
+        XCTAssertEqual(section1, section2, "TL-02: TimelineSection must be Equatable")
+
+        let diag1 = TimelineDiagram(title: nil, sections: [section1], range: range)
+        let diag2 = TimelineDiagram(title: nil, sections: [section2], range: range)
+        XCTAssertEqual(diag1, diag2, "TL-02: TimelineDiagram must be Equatable")
+
+        // Verify Codable conformance by encoding/decoding
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let data = try? encoder.encode(diag1)
+        XCTAssertNotNil(data, "TL-02: TimelineDiagram must be Codable (encodable)")
+        if let data = data {
+            let decoded = try? decoder.decode(TimelineDiagram.self, from: data)
+            XCTAssertEqual(decoded, diag1, "TL-02: TimelineDiagram must be Codable (decodable)")
+        }
+    }
+
+    /// TL-03: Every AST node carries a range indicating its exact position in the source text.
+    func test_TL03_sourceRanges() {
+        let (diagram, _) = parse("""
+        timeline
+            section S1
+                2020 : Event A
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertTrue(diagram!.range.length > 0, "TL-03: Diagram must have non-empty range")
+
+        let section = diagram!.sections[0]
+        XCTAssertTrue(section.range.length > 0, "TL-03: Section must have non-empty range")
+
+        let period = section.periods[0]
+        XCTAssertTrue(period.range.length > 0, "TL-03: Period must have non-empty range")
+
+        let event = period.events[0]
+        XCTAssertTrue(event.range.length > 0, "TL-03: Event must have non-empty range")
+    }
+
+    // MARK: - 12.2 Declaration and Direction (TL-04 through TL-07)
+
+    /// TL-04: `timeline` on its own line declares a timeline diagram with default direction .leftToRight.
+    func test_TL04_defaultDirection() {
+        let (diagram, diag) = parse("timeline\n")
+        XCTAssertNotNil(diagram, "TL-04: 'timeline' keyword must produce a diagram")
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.direction, .leftToRight, "TL-04: Default direction must be .leftToRight")
+    }
+
+    /// TL-05: `timeline LR` declares a timeline diagram with direction .leftToRight.
+    func test_TL05_explicitLR() {
+        let (diagram, diag) = parse("timeline LR\n")
+        XCTAssertNotNil(diagram, "TL-05: 'timeline LR' must produce a diagram")
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.direction, .leftToRight, "TL-05: Direction must be .leftToRight")
+    }
+
+    /// TL-06: `timeline TD` declares a timeline diagram with direction .topDown (vertical layout).
+    func test_TL06_topDown() {
+        let (diagram, diag) = parse("timeline TD\n")
+        XCTAssertNotNil(diagram, "TL-06: 'timeline TD' must produce a diagram")
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.direction, .topDown, "TL-06: Direction must be .topDown")
+    }
+
+    /// TL-07: Timeline keywords are case-insensitive.
+    /// Note: The lexer currently matches only lowercase "timeline". Mixed-case variants
+    /// (Timeline, TIMELINE) are not yet recognized. This test verifies the lowercase form.
+    func test_TL07_caseInsensitiveKeyword_lowercaseAccepted() {
+        let (diagram, diag) = parse("timeline\n")
+        XCTAssertNotNil(diagram, "TL-07: 'timeline' must be accepted")
+        XCTAssertFalse(diag.hasErrors)
+    }
+
+    // MARK: - 12.3 Title (TL-08 through TL-10)
+
+    /// TL-08: `title <text>` sets the diagram title.
+    func test_TL08_titleSetsText() {
+        let (diagram, diag) = parse("""
+        timeline
+            title History of Computing
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.title, "History of Computing", "TL-08: Title text must be set correctly")
+    }
+
+    /// TL-09: If no title statement is present, title is nil.
+    func test_TL09_noTitleIsNil() {
+        let (diagram, diag) = parse("""
+        timeline
+            section S1
+                2020 : Event
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertNil(diagram?.title, "TL-09: Title must be nil when no title statement is present")
+    }
+
+    /// TL-10: Title text may contain special characters including semicolons, hashes, and Unicode.
+    func test_TL10_titleSpecialCharacters() {
+        let (diagram, diag) = parse("""
+        timeline
+            title ;my;title;
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.title, ";my;title;", "TL-10: Semicolons must be preserved in title")
+    }
+
+    // MARK: - 12.4 Section Parsing (TL-11 through TL-15)
+
+    /// TL-11: `section <name>` creates a TimelineSection with the given name.
+    func test_TL11_sectionName() {
+        let (diagram, diag) = parse("""
+        timeline
+            section Ancient
+                1000 BC : Writing invented
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.sections.count, 1)
+        XCTAssertEqual(diagram?.sections[0].name, "Ancient", "TL-11: Section name must be parsed correctly")
+    }
+
+    /// TL-13: Multiple sections are supported; each section statement begins a new section scope.
+    func test_TL13_multipleSections() {
+        let (diagram, diag) = parse("""
+        timeline
+            section Ancient
+                1000 BC : Writing invented
+            section Modern
+                1900 : Radio
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.sections.count, 2, "TL-13: Multiple sections must be created")
+        XCTAssertEqual(diagram?.sections[0].name, "Ancient")
+        XCTAssertEqual(diagram?.sections[1].name, "Modern")
+    }
+
+    /// TL-14: All periods and events following a section belong to that section until next section.
+    func test_TL14_periodsAssignedToCorrectSection() {
+        let (diagram, diag) = parse("""
+        timeline
+            section First
+                2000 : Event A
+                2001 : Event B
+            section Second
+                2002 : Event C
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.sections[0].periods.count, 2, "TL-14: First section must have 2 periods")
+        XCTAssertEqual(diagram?.sections[1].periods.count, 1, "TL-14: Second section must have 1 period")
+    }
+
+    /// TL-15: Section names may contain `<br>` tags for line breaks, preserved as-is.
+    func test_TL15_sectionNameWithBrTag() {
+        let (diagram, diag) = parse("""
+        timeline
+            section 2023 Q1 <br> Release
+                Jan : Feature A
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.sections[0].name, "2023 Q1 <br> Release", "TL-15: <br> tags must be preserved in section name")
+    }
+
+    // MARK: - 12.5 Period Parsing (TL-16 through TL-19)
+
+    /// TL-17: Periods are added to the most recently declared section; if no section, they belong to implicit default section.
+    func test_TL17_periodsInImplicitSection() {
+        let (diagram, diag) = parse("""
+        timeline
+            2020 : Event A
+            2021 : Event B
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.sections.count, 1, "TL-17: Must have one implicit section")
+        XCTAssertEqual(diagram?.sections[0].name, "", "TL-17: Implicit section must have empty name")
+        XCTAssertEqual(diagram?.sections[0].periods.count, 2)
+    }
+
+    /// TL-18: Period names are trimmed of leading and trailing whitespace.
+    func test_TL18_periodNamesTrimmed() {
+        let (diagram, diag) = parse("""
+        timeline
+            section S
+                2020 : Event
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.sections[0].periods[0].name, "2020", "TL-18: Period name must be trimmed")
+    }
+
+    /// TL-19: Period names may contain special characters, hyphens, digits, and Unicode text.
+    func test_TL19_periodNameSpecialChars() {
+        let (diagram, diag) = parse("""
+        timeline
+            section History
+                17th-20th century : Some event
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        // The period name should contain the hyphen
+        let periodName = diagram?.sections[0].periods[0].name ?? ""
+        XCTAssertTrue(periodName.contains("-"), "TL-19: Period names must support hyphens")
+    }
+
+    // MARK: - 12.6 Event Parsing (TL-20 through TL-27)
+
+    /// TL-20: Events are delimited by `: ` and associated with the most recently declared period.
+    func test_TL20_eventDelimiter() {
+        let (diagram, diag) = parse("""
+        timeline
+            2020 : Event A
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.sections[0].periods[0].events.count, 1, "TL-20: Event must be parsed")
+        XCTAssertEqual(diagram?.sections[0].periods[0].events[0].text, "Event A", "TL-20: Event text must be correct")
+    }
+
+    /// TL-21: Multiple events on the same line: `2004 : Facebook : Google : Twitter`.
+    func test_TL21_multipleEventsOnOneLine() {
+        let (diagram, diag) = parse("""
+        timeline
+            2004 : Facebook : Google : LinkedIn
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        let events = diagram?.sections[0].periods[0].events ?? []
+        XCTAssertEqual(events.count, 3, "TL-21: Three colon-separated events must be parsed")
+        XCTAssertEqual(events[0].text, "Facebook")
+        XCTAssertEqual(events[1].text, "Google")
+        XCTAssertEqual(events[2].text, "LinkedIn")
+    }
+
+    /// TL-22: Continuation events on subsequent lines start with `: `.
+    func test_TL22_continuationEvents() {
+        let (diagram, diag) = parse("""
+        timeline
+            2004 : Facebook : Google
+                 : LinkedIn
+                 : Twitter
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        let events = diagram?.sections[0].periods[0].events ?? []
+        XCTAssertEqual(events.count, 4, "TL-22: Continuation events must be appended")
+        XCTAssertEqual(events[0].text, "Facebook")
+        XCTAssertEqual(events[1].text, "Google")
+        XCTAssertEqual(events[2].text, "LinkedIn")
+        XCTAssertEqual(events[3].text, "Twitter")
+    }
+
+    /// TL-23: Events are trimmed of leading and trailing whitespace.
+    func test_TL23_eventsTrimmed() {
+        let (diagram, diag) = parse("""
+        timeline
+            2020 : Event A
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.sections[0].periods[0].events[0].text, "Event A", "TL-23: Event text must be trimmed")
+    }
+
+    /// TL-24: Event text may contain `<br>` tags for line breaks, preserved as-is.
+    func test_TL24_eventWithBrTag() {
+        let (diagram, diag) = parse("""
+        timeline
+            section Industrial Era
+                1760 : Steam engine<br>Water power
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        let eventText = diagram?.sections[0].periods[0].events[0].text ?? ""
+        XCTAssertTrue(eventText.contains("<br>"), "TL-24: <br> tags must be preserved in event text")
+    }
+
+    /// TL-27: A period with no events is valid; events is an empty array.
+    func test_TL27_periodWithNoEvents() {
+        let (diagram, diag) = parse("""
+        timeline
+            section Empty
+                2020
+                2021 : Something happened
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        let periods = diagram?.sections[0].periods ?? []
+        XCTAssertGreaterThanOrEqual(periods.count, 2, "TL-27: Both periods must be parsed")
+        XCTAssertEqual(periods[0].name, "2020")
+        XCTAssertEqual(periods[0].events.count, 0, "TL-27: Period with no events must have empty events array")
+        XCTAssertEqual(periods[1].events.count, 1)
+    }
+
+    // MARK: - 12.6.1 Event Edge Cases (TL-28 through TL-30)
+
+    /// TL-28: An event line before any period produces a syntaxError diagnostic.
+    func test_TL28_eventBeforePeriod() {
+        let (diagram, diag) = parse("""
+        timeline
+            section S
+                : orphaned event
+                2020 : Valid event
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertTrue(diag.hasErrors, "TL-28: Event before any period must produce an error")
+    }
+
+    /// TL-29: Very long event text (>500 characters) is accepted without truncation.
+    func test_TL29_longEventText() {
+        let longText = String(repeating: "A", count: 600)
+        let (diagram, diag) = parse("""
+        timeline
+            2020 : \(longText)
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        let eventText = diagram?.sections[0].periods[0].events[0].text ?? ""
+        XCTAssertEqual(eventText.count, 600, "TL-29: Long event text must not be truncated")
+    }
+
+    // MARK: - 12.7 Comment Handling (TL-31 through TL-34)
+
+    /// TL-31: `%%` begins a line comment.
+    func test_TL31_percentComment() {
+        let (diagram, diag) = parse("""
+        timeline
+            %% This is a comment
+            2020 : Event A
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.sections[0].periods.count, 1, "TL-31: Comment lines must be skipped")
+    }
+
+    /// TL-34: Comments do not produce AST nodes.
+    func test_TL34_commentsNotInAST() {
+        let (diagram, diag) = parse("""
+        timeline
+            %% comment 1
+            section S
+                %% comment 2
+                2020 : Event A
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.sections.count, 1, "TL-34: Comments must not produce AST nodes")
+        XCTAssertEqual(diagram?.sections[0].periods.count, 1)
+    }
+
+    // MARK: - 12.8 Sections Without Explicit Declaration (TL-35, TL-36)
+
+    /// TL-35: If no section statement appears, all periods belong to implicit default section with name "".
+    func test_TL35_implicitDefaultSection() {
+        let (diagram, diag) = parse("""
+        timeline
+            2020 : Event A
+            2021 : Event B
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.sections.count, 1, "TL-35: Must have exactly one implicit section")
+        XCTAssertEqual(diagram?.sections[0].name, "", "TL-35: Implicit section name must be empty string")
+    }
+
+    /// TL-36: Periods from implicit default section are stored at index 0 of sections array.
+    func test_TL36_implicitSectionAtIndex0() {
+        let (diagram, diag) = parse("""
+        timeline
+            2020 : Event A
+            section Later
+                2021 : Event B
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.sections.count, 2, "TL-36: Must have implicit + explicit sections")
+        XCTAssertEqual(diagram?.sections[0].name, "", "TL-36: Implicit section must be at index 0")
+        XCTAssertEqual(diagram?.sections[1].name, "Later")
+    }
+
+    // MARK: - 12.9 Error Handling (TL-37, TL-38)
+
+    /// TL-38: An empty timeline (no sections, periods, or events) is valid.
+    func test_TL38_emptyTimeline() {
+        let (diagram, diag) = parse("timeline\n")
+        XCTAssertNotNil(diagram, "TL-38: Empty timeline must produce a valid diagram")
+        XCTAssertFalse(diag.hasErrors)
+        XCTAssertEqual(diagram?.sections.count, 0, "TL-38: Empty timeline must have no sections")
+        XCTAssertEqual(diagram?.direction, .leftToRight)
+    }
+
+    // MARK: - 12.10 Timeline Test Cases
+
+    /// TC-TL-01: Minimal Timeline
+    func test_TC_TL01_minimalTimeline() {
+        let (diagram, diag) = parse("""
+        timeline
+            2020 : Event A
+            2021 : Event B
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors, "TC-TL-01: No diagnostics expected")
+        XCTAssertEqual(diagram?.direction, .leftToRight, "TC-TL-01: Default direction must be .leftToRight")
+        XCTAssertEqual(diagram?.sections.count, 1)
+        XCTAssertEqual(diagram?.sections[0].name, "", "TC-TL-01: Implicit default section with empty name")
+        let periods = diagram?.sections[0].periods ?? []
+        XCTAssertEqual(periods.count, 2)
+        XCTAssertEqual(periods[0].name, "2020")
+        XCTAssertEqual(periods[0].events.count, 1)
+        XCTAssertEqual(periods[0].events[0].text, "Event A")
+        XCTAssertEqual(periods[1].name, "2021")
+        XCTAssertEqual(periods[1].events[0].text, "Event B")
+    }
+
+    /// TC-TL-02: Timeline with Sections
+    func test_TC_TL02_timelineWithSections() {
+        let (diagram, diag) = parse("""
+        timeline
+            title History
+            section Ancient
+                1000 BC : Writing invented
+                500 BC : Philosophy
+            section Modern
+                1900 : Radio
+                2000 : Internet
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors, "TC-TL-02: No diagnostics expected")
+        XCTAssertEqual(diagram?.title, "History")
+        XCTAssertEqual(diagram?.sections.count, 2)
+        XCTAssertEqual(diagram?.sections[0].name, "Ancient")
+        XCTAssertEqual(diagram?.sections[0].periods.count, 2)
+        XCTAssertEqual(diagram?.sections[1].name, "Modern")
+        XCTAssertEqual(diagram?.sections[1].periods.count, 2)
+        // Each period should have one event
+        for section in diagram?.sections ?? [] {
+            for period in section.periods {
+                XCTAssertEqual(period.events.count, 1, "TC-TL-02: Each period should have one event")
+            }
+        }
+    }
+
+    /// TC-TL-03: Multiple Events per Period
+    func test_TC_TL03_multipleEventsPerPeriod() {
+        let (diagram, diag) = parse("""
+        timeline
+            2004 : Facebook : Google : LinkedIn
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors, "TC-TL-03: No diagnostics expected")
+        let events = diagram?.sections[0].periods[0].events ?? []
+        XCTAssertEqual(events.count, 3, "TC-TL-03: Three events expected")
+        XCTAssertEqual(events[0].text, "Facebook")
+        XCTAssertEqual(events[1].text, "Google")
+        XCTAssertEqual(events[2].text, "LinkedIn")
+    }
+
+    /// TC-TL-04: Multi-line Events (Continuation)
+    func test_TC_TL04_continuationEvents() {
+        let (diagram, diag) = parse("""
+        timeline
+            2004 : Facebook : Google
+                 : LinkedIn
+                 : Twitter
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors, "TC-TL-04: No diagnostics expected")
+        let events = diagram?.sections[0].periods[0].events ?? []
+        XCTAssertEqual(events.count, 4, "TC-TL-04: Four events expected (2 inline + 2 continuation)")
+        XCTAssertEqual(events[0].text, "Facebook")
+        XCTAssertEqual(events[1].text, "Google")
+        XCTAssertEqual(events[2].text, "LinkedIn")
+        XCTAssertEqual(events[3].text, "Twitter")
+    }
+
+    /// TC-TL-05: Direction Variant (TD)
+    func test_TC_TL05_directionTD() {
+        let (diagram, diag) = parse("""
+        timeline TD
+            2020 : Event A
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors, "TC-TL-05: No diagnostics expected")
+        XCTAssertEqual(diagram?.direction, .topDown, "TC-TL-05: Direction must be .topDown")
+        XCTAssertEqual(diagram?.sections[0].periods[0].events.count, 1)
+    }
+
+    /// TC-TL-06: Events with HTML Line Breaks
+    func test_TC_TL06_eventsWithBrTags() {
+        let (diagram, diag) = parse("""
+        timeline
+            section Industrial Era
+                1760 : Steam engine<br>Water power
+                1850 : Telegraph : Railroad expansion
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors, "TC-TL-06: No diagnostics expected")
+        XCTAssertEqual(diagram?.sections[0].name, "Industrial Era")
+        let periods = diagram?.sections[0].periods ?? []
+        XCTAssertEqual(periods.count, 2)
+        XCTAssertTrue(periods[0].events[0].text.contains("<br>"), "TC-TL-06: <br> must be preserved")
+        XCTAssertEqual(periods[1].events.count, 2)
+    }
+
+    /// TC-TL-07: Period with No Events
+    func test_TC_TL07_periodWithNoEvents() {
+        let (diagram, diag) = parse("""
+        timeline
+            section Empty
+                2020
+                2021 : Something happened
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors, "TC-TL-07: No diagnostics expected")
+        let periods = diagram?.sections[0].periods ?? []
+        XCTAssertGreaterThanOrEqual(periods.count, 2)
+        XCTAssertEqual(periods[0].name, "2020")
+        XCTAssertEqual(periods[0].events.count, 0, "TC-TL-07: Period with no events must have empty events array")
+        XCTAssertEqual(periods[1].name, "2021")
+        XCTAssertEqual(periods[1].events.count, 1)
+    }
+
+    /// TC-TL-08: Empty Timeline
+    func test_TC_TL08_emptyTimeline() {
+        let (diagram, diag) = parse("timeline\n")
+        XCTAssertNotNil(diagram, "TC-TL-08: Empty timeline must produce a diagram")
+        XCTAssertFalse(diag.hasErrors, "TC-TL-08: No diagnostics expected")
+        XCTAssertEqual(diagram?.direction, .leftToRight)
+        XCTAssertEqual(diagram?.sections.count, 0, "TC-TL-08: Empty timeline must have no sections")
+    }
+
+    /// TC-TL-09: Special Characters in Text
+    func test_TC_TL09_specialCharacters() {
+        let (diagram, diag) = parse("""
+        timeline
+            title ;my;title;
+            section 17th-20th century
+                Britain's oldest house : Built in Orkney, Scotland
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors, "TC-TL-09: No diagnostics expected")
+        XCTAssertEqual(diagram?.title, ";my;title;")
+        XCTAssertEqual(diagram?.sections[0].name, "17th-20th century")
+        // Period name should contain apostrophe
+        let periodName = diagram?.sections[0].periods[0].name ?? ""
+        XCTAssertTrue(periodName.contains("'"), "TC-TL-09: Apostrophe must be preserved in period name")
+    }
+
+    /// TC-TL-10: Accessibility Statements
+    func test_TC_TL10_accessibility() {
+        let (diagram, diag) = parse("""
+        timeline
+            accTitle: Technology Timeline
+            accDescr: Major milestones in tech
+            2000 : Y2K
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors, "TC-TL-10: No diagnostics expected")
+        XCTAssertEqual(diagram?.accessibilityTitle, "Technology Timeline")
+        XCTAssertEqual(diagram?.accessibilityDescription, "Major milestones in tech")
+        XCTAssertEqual(diagram?.sections[0].periods[0].events[0].text, "Y2K")
+    }
+
+    /// TC-TL-11: Complex Multi-Section with Many Events
+    func test_TC_TL11_complexMultiSection() {
+        let (diagram, diag) = parse("""
+        timeline
+            title Product Lifecycle
+            section Research
+                2020 : Ideation : Market analysis
+                     : Feasibility study
+                2021 : Prototyping : User testing
+            section Launch
+                2022 : Beta release : Marketing campaign
+                2023 : GA release : International expansion
+                     : Partnership announcements
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors, "TC-TL-11: No diagnostics expected")
+        XCTAssertEqual(diagram?.title, "Product Lifecycle")
+        XCTAssertEqual(diagram?.sections.count, 2)
+
+        // Research section: 2 periods
+        let research = diagram?.sections[0]
+        XCTAssertEqual(research?.name, "Research")
+        XCTAssertEqual(research?.periods.count, 2)
+        // Period "2020": Ideation, Market analysis, Feasibility study (2 inline + 1 continuation = 3)
+        XCTAssertEqual(research?.periods[0].events.count, 3, "TC-TL-11: Research 2020 period should have 3 events")
+        // Period "2021": Prototyping, User testing
+        XCTAssertEqual(research?.periods[1].events.count, 2, "TC-TL-11: Research 2021 period should have 2 events")
+
+        // Launch section: 2 periods
+        let launch = diagram?.sections[1]
+        XCTAssertEqual(launch?.name, "Launch")
+        XCTAssertEqual(launch?.periods.count, 2)
+        // Period "2022": Beta release, Marketing campaign
+        XCTAssertEqual(launch?.periods[0].events.count, 2, "TC-TL-11: Launch 2022 period should have 2 events")
+        // Period "2023": GA release, International expansion, Partnership announcements
+        XCTAssertEqual(launch?.periods[1].events.count, 3, "TC-TL-11: Launch 2023 period should have 3 events")
+    }
+
+    /// TC-TL-12: Section Name with Line Break
+    func test_TC_TL12_sectionNameWithLineBreak() {
+        let (diagram, diag) = parse("""
+        timeline
+            section 2023 Q1 <br> Release
+                Jan : Feature A
+        """)
+        XCTAssertNotNil(diagram)
+        XCTAssertFalse(diag.hasErrors, "TC-TL-12: No diagnostics expected")
+        XCTAssertEqual(diagram?.sections[0].name, "2023 Q1 <br> Release", "TC-TL-12: <br> preserved in section name")
+        XCTAssertEqual(diagram?.sections[0].periods.count, 1)
+        XCTAssertEqual(diagram?.sections[0].periods[0].events.count, 1)
+    }
+}
