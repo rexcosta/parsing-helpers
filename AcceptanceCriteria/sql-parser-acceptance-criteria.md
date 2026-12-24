@@ -1,0 +1,728 @@
+# Acceptance Criteria — SQL Parser (Swift)
+
+**Platform:** macOS 26+ / iOS 26+, Swift 6.2+, Swift Package Manager
+
+## 1. Context
+
+We are building a multi-dialect SQL parser in Swift that produces both lexer tokens and CST nodes. The primary consumers are IDE/editor tooling (syntax highlighting, autocomplete, linting). The parser must be resilient — recovering from errors to produce partial results. Supported dialects: ANSI SQL, MySQL, PostgreSQL, SQLite, SQL Server, Oracle.
+
+> **Terminology note:** This parser produces a **Concrete Syntax Tree (CST)** with trivia-attached tokens, following the swift-syntax model. All references to "AST" in this document should be read as "CST." The tree preserves all tokens including whitespace and comments via the trivia model (AC 1.7). The round-trip guarantee (AC 8.1) depends on this being a full CST.
+
+---
+
+## 2. Lexer / Tokenization
+
+### AC 1.1 — Token Types
+The lexer MUST produce tokens of the following categories:
+- **Keywords**: All reserved words per dialect (e.g., `SELECT`, `FROM`, `WHERE`, `JOIN`, `CREATE`, `GRANT`, `BEGIN`, `COMMIT`)
+- **Identifiers**: Unquoted names (`users`), quoted identifiers (`"column"`, `` `column` ``, `[column]`)
+- **Literals**: String (`'hello'`), numeric (`42`, `3.14`, `1.5e10`, `0xFF`), boolean (`TRUE`, `FALSE`), null (`NULL`), binary/blob (`X'FF'`, `0xDEAD`)
+- **Operators**: Arithmetic (`+`, `-`, `*`, `/`, `%`), comparison (`=`, `!=`, `<>`, `<`, `>`, `<=`, `>=`), logical (`AND`, `OR`, `NOT`, `IS`, `LIKE`, `IN`, `BETWEEN`, `EXISTS`), bitwise (`&`, `|`, `^`, `~`), string concatenation (`||`, `+` in SQL Server)
+- **Dialect-specific operators** (added from review):
+  - `<=>` — MySQL NULL-safe equality operator
+  - `~` — PostgreSQL regex match (case-sensitive)
+  - `~*` — PostgreSQL regex match (case-insensitive)
+  - `!~` — PostgreSQL regex non-match (case-sensitive)
+  - `!~*` — PostgreSQL regex non-match (case-insensitive)
+  - `@>` — PostgreSQL contains operator (arrays, ranges, JSON)
+  - `<@` — PostgreSQL contained-by operator
+  - `?` — PostgreSQL JSON existence operator
+  - `?|` — PostgreSQL JSON any-existence operator
+  - `?&` — PostgreSQL JSON all-existence operator
+- **Punctuation**: `(`, `)`, `,`, `;`, `.`, `::` (PG cast), `=>` (named parameter)
+- **Comments**: Single-line (`-- ...`), block (`/* ... */`), nested block comments (PostgreSQL)
+- **Whitespace**: Spaces, tabs, newlines — preserved as tokens (required for IDE tooling to reconstruct source)
+- **Placeholders/Parameters**: Positional (`?`, `$1`), named (`:name`, `@name`)
+- **Unknown/Error**: Any character sequence that cannot be classified
+
+### AC 1.2 — Source Position Tracking
+- Every token MUST carry a `SourceRange` containing: start offset, end offset, start line, start column, end line, end column
+- All positions use **0-based lines and 0-based columns** counting UTF-8 byte offsets, following the Language Server Protocol (LSP) convention for IDE integration. Ranges are half-open `[start, end)`.
+- Positions MUST be accurate to the byte/character for the original input string
+- Given a token's `SourceRange`, extracting the substring from the original input MUST produce the token's original text verbatim
+
+### AC 1.3 — Dialect-Aware Keyword Recognition
+- The lexer MUST accept a `SqlDialect` parameter (enum: `.ansi`, `.mysql`, `.postgresql`, `.sqlite`, `.sqlServer`, `.oracle`)
+- Keywords that are reserved in one dialect but not another MUST be tokenized accordingly (e.g., `LIMIT` is a keyword in MySQL/PG/SQLite but not ANSI)
+- Dialect-specific operators MUST be recognized only when that dialect is active (e.g., `::` cast in PostgreSQL, `!<` `!>` in SQL Server)
+
+### AC 1.4 — String and Identifier Quoting
+| Dialect    | String Literal | Quoted Identifier | Escape Style          |
+|------------|---------------|-------------------|-----------------------|
+| ANSI       | `'...'`       | `"..."`           | `''` (double single)  |
+| MySQL      | `'...'` `"..."` (when `ansiQuotes = false`) | `` `...` `` (or `"..."` when `ansiQuotes = true`) | `\'` or `''`, `\\`    |
+| PostgreSQL | `'...'`       | `"..."`           | `''`, `E'...'` escape strings, `$$...$$` dollar quoting |
+| SQLite     | `'...'`       | `"..."` `` `...` `` `[...]` | `''`       |
+| SQL Server | `'...'`       | `"..."` `[...]`   | `''`                  |
+| Oracle     | `'...'`       | `"..."`           | `''`, `Q'[...]'` alternative quoting |
+
+- The lexer MUST correctly handle each dialect's quoting rules
+- Unterminated strings MUST produce an error token with the partial content and position
+- **MySQL `ANSI_QUOTES` mode:** MySQL `"..."` behavior depends on the `ANSI_QUOTES` SQL mode. A sub-flag `MySQLDialectOptions.ansiQuotes: Bool = false` controls this. When `false` (default), `"..."` is a string literal. When `true`, `"..."` is an identifier quote. The tokenizer must check this flag.
+
+### AC 1.5 — Numeric Literals
+- Integers: `42`, `0`, `99999`
+- Decimals: `3.14`, `.5`, `5.`
+- Scientific notation: `1.5e10`, `2E-3`
+- Hex: `0xFF` (MySQL, SQL Server), `X'FF'` (ANSI, PG, SQLite, Oracle)
+- The token MUST preserve the original textual representation
+- **Note:** Negative numbers like `-7` are parsed as a unary minus operator followed by a positive integer literal. The lexer does NOT produce a single negative integer token. See AC-EDG-004 and AC-LEX-NEW-01.
+
+### AC 1.6 — Comment Handling
+- Single-line comments (`--`) MUST consume everything until end-of-line
+- Block comments (`/* */`) MUST handle nesting in PostgreSQL dialect, non-nesting in others
+- Comments MUST be preserved as tokens (IDE tooling needs them)
+- Unterminated block comments MUST produce an error token
+
+### AC 1.7 — Whitespace Preservation
+- Whitespace tokens MUST be emitted between meaningful tokens
+- A "trivia" model is acceptable: whitespace and comments attached to adjacent tokens as leading/trailing trivia, as long as the full source can be reconstructed
+
+### AC 1.8 — Streaming / Incremental
+- The lexer MUST be usable as a lazy sequence/iterator (no need to tokenize the entire input before the consumer can start reading tokens)
+- **Nice to have**: incremental re-lexing — given an edit range, re-lex only the affected portion
+
+### AC-LEX-NEW-01 — Negative Number Tokenization
+- `-7` produces TWO tokens: `.minus` at offset 0 and `.integerLiteral("7")` at offset 1. NOT a single literal token.
+
+---
+
+## 3. CST / Parser
+
+### AC 2.1 — Statement Coverage
+
+#### DML (Data Manipulation Language)
+- `SELECT` — including `DISTINCT`, `ALL`, `TOP` (SQL Server), column aliases, `*`, qualified `table.*`
+- `FROM` — tables, subqueries, table-valued functions, `LATERAL` (PG), `CROSS APPLY`/`OUTER APPLY` (SQL Server)
+- `JOIN` — `INNER`, `LEFT`/`RIGHT`/`FULL OUTER`, `CROSS`, `NATURAL`, `SELF`, with `ON` or `USING`
+- `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` (with `ASC`/`DESC`/`NULLS FIRST`/`NULLS LAST`)
+- `LIMIT`/`OFFSET` (MySQL, PG, SQLite), `FETCH FIRST ... ROWS ONLY` (ANSI, Oracle, SQL Server)
+- `UNION`, `INTERSECT`, `EXCEPT` (with `ALL`/`DISTINCT`)
+- `INSERT INTO ... VALUES`, `INSERT INTO ... SELECT`, `INSERT INTO ... DEFAULT VALUES`
+- `INSERT ... RETURNING` (PostgreSQL, Oracle 12c+, MariaDB) — produces `ReturningClauseNode` child on the `InsertNode`
+- `UPDATE ... SET ... WHERE`, `UPDATE ... JOIN` (MySQL), `UPDATE ... FROM` (PG, SQL Server), `UPDATE ... RETURNING` (PostgreSQL, Oracle 12c+, MariaDB) — produces `ReturningClauseNode` child on the `UpdateNode`
+- `DELETE FROM ... WHERE`, multi-table delete (MySQL)
+- `DELETE ... RETURNING` (PostgreSQL, Oracle 12c+, MariaDB) — produces `ReturningClauseNode` child on the `DeleteNode`
+- `MERGE` / `UPSERT` / `ON CONFLICT` (dialect-specific)
+- `WITH` (Common Table Expressions) — including recursive CTEs
+- `TRUNCATE TABLE` — All dialects. Resets table data without logging individual row deletions. Produces `TruncateTableNode`.
+- `CALL procedure(args)` — All dialects (MySQL, PostgreSQL, Oracle, SQL Server as `EXEC`/`EXECUTE`). Produces `CallNode`.
+
+#### DDL (Data Definition Language)
+- `CREATE TABLE` — columns, data types, constraints (`PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL`, `CHECK`, `DEFAULT`), `IF NOT EXISTS`
+- `ALTER TABLE` — `ADD COLUMN`, `DROP COLUMN`, `RENAME`, `MODIFY`/`ALTER COLUMN`
+- `DROP TABLE` — `IF EXISTS`, `CASCADE`/`RESTRICT`
+- `CREATE`/`ALTER`/`DROP VIEW`
+- `CREATE`/`DROP INDEX` — including expression indexes (PG)
+- `CREATE`/`DROP SCHEMA`/`DATABASE`
+- `CREATE`/`ALTER`/`DROP TRIGGER`, `FUNCTION`, `PROCEDURE` (body may be opaque/unparsed in v1)
+
+#### DCL (Data Control Language)
+- `GRANT ... ON ... TO ...`
+- `REVOKE ... ON ... FROM ...`
+- `DENY` (SQL Server)
+
+#### TCL (Transaction Control Language)
+- `BEGIN` / `START TRANSACTION`
+- `COMMIT`
+- `ROLLBACK`
+- `SAVEPOINT` / `RELEASE SAVEPOINT`
+- `SET TRANSACTION ISOLATION LEVEL`
+
+#### Utility
+- `EXPLAIN` / `EXPLAIN ANALYZE`
+- `USE` (MySQL, SQL Server)
+- `SET` (session variables)
+- `SHOW` (MySQL)
+- `DESCRIBE` / `DESC`
+- `VACUUM` (SQLite, PG)
+- `PRAGMA` (SQLite)
+- `EXECUTE IMMEDIATE` — Parsed as a distinct statement node at top level. Produces `ExecuteImmediateNode` with fields `dynamicSql: Expression`, `intoVariables: [Expression]?`, `usingArguments: [Expression]?`. Inside `BEGIN...END` blocks, `EXECUTE IMMEDIATE` is handled as raw tokens per the `RawBodyNode` rules.
+
+> **Locking clauses (`FOR UPDATE` / `FOR SHARE` / `FOR NO KEY UPDATE` / `FOR KEY SHARE`)** are deferred to P2. The parser emits `ErrorNode` if encountered in P1.
+
+### AC 2.2 — Expression Parsing
+- Binary expressions: arithmetic, comparison, logical, string concat, with correct precedence and associativity
+- Unary expressions: `-`, `+`, `NOT`, `~`
+- Parenthesized expressions
+- Function calls: `func(arg1, arg2)`, `func(DISTINCT x)`, `func(*)`
+- Aggregate functions: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `GROUP_CONCAT`/`STRING_AGG`/`LISTAGG`
+- Window functions: `func() OVER (PARTITION BY ... ORDER BY ... frame_clause)`
+- `CASE WHEN ... THEN ... ELSE ... END`
+- `CAST(expr AS type)`, `expr::type` (PG)
+- `IN (list)`, `IN (subquery)`
+- `BETWEEN ... AND ...`
+- `LIKE` / `ILIKE` (PG) with `ESCAPE`
+- `IS NULL`, `IS NOT NULL`, `IS DISTINCT FROM` (PG)
+- `EXISTS (subquery)`
+- Scalar subqueries `(SELECT ...)`
+- Array subscript `arr[1]` (PG)
+- JSON operators: `->`, `->>`, `#>`, `#>>` (PG), `->`, `->>` (MySQL 5.7+)
+- Type constructors: `ARRAY[...]`, `ROW(...)`, `INTERVAL '1 day'`
+
+**Expression Precedence:** Operator precedence is resolved DURING parsing (not deferred). The parser uses a Pratt parsing / precedence climbing algorithm for expressions. The resulting CST encodes precedence via tree structure — higher-precedence operations are deeper in the tree. The Pratt parser uses an explicit precedence table, NOT recursive descent per precedence level, avoiding deep call stacks.
+
+### AC 2.3 — Data Types
+- The parser MUST recognize common SQL data types and produce typed CST nodes:
+  - Numeric: `INT`, `INTEGER`, `BIGINT`, `SMALLINT`, `TINYINT`, `DECIMAL(p,s)`, `NUMERIC(p,s)`, `FLOAT`, `DOUBLE`, `REAL`
+  - String: `CHAR(n)`, `VARCHAR(n)`, `TEXT`, `NCHAR`, `NVARCHAR`, `CLOB`
+  - Date/Time: `DATE`, `TIME`, `TIMESTAMP`, `DATETIME`, `INTERVAL`
+  - Binary: `BLOB`, `BINARY`, `VARBINARY`, `BYTEA` (PG)
+  - Boolean: `BOOLEAN`, `BOOL`
+  - JSON: `JSON`, `JSONB` (PG)
+  - Dialect-specific: `SERIAL`/`BIGSERIAL` (PG), `AUTO_INCREMENT` (MySQL), `IDENTITY` (SQL Server), `UUID`, `ENUM`, `ARRAY`, `ROWID` (Oracle)
+
+```swift
+/// For SQLite's permissive type affinity system and other unrecognized types
+public enum DataType: Sendable, Equatable {
+    // ... standard types (INT, VARCHAR, etc.) ...
+    case unknown(name: String) // Fallback for unrecognized type names (e.g., SQLite "BLOB SUB_TYPE TEXT")
+}
+```
+
+### AC 2.4 — CST Node Requirements
+- Every CST node MUST carry a `SourceRange` mapping back to the original source
+- Every CST node MUST be representable as a Swift `enum` or `struct` with associated values
+- The CST MUST be a concrete syntax tree — preserving all tokens including whitespace and comments — so the original source can be perfectly reconstructed from the tree
+- The CST MUST support the Visitor pattern for traversal
+- The CST MUST be equatable (for testing) and printable (for debugging)
+
+### AC 2.5 — Multi-Statement Parsing
+- The parser MUST handle multiple SQL statements separated by `;`
+- Each statement produces its own CST node within a top-level `StatementListNode` CST root node (not a plain Swift array). `ParseResult.statements` returns the children of this node as `[Statement]` for convenience, but the CST root is `StatementListNode` with its own `SourceRange`.
+- Empty statements (bare `;`) MUST be handled gracefully (producing `EmptyStatementNode`)
+
+---
+
+## 4. Error Recovery
+
+### AC 3.1 — Resilient Parsing
+- Given invalid SQL input, the parser MUST NOT crash or throw an unrecoverable error
+- The parser MUST produce a partial CST containing all successfully parsed nodes
+- Unparseable regions MUST be represented as `ErrorNode` CST nodes containing the raw tokens
+- The parser MUST continue parsing after encountering an error (statement-level recovery at minimum — skip to next `;` or keyword boundary)
+
+**Statement Boundary Keywords for Error Recovery (panic-mode recovery sync points):**
+The following tokens serve as statement boundaries: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `GRANT`, `REVOKE`, `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `WITH`, `MERGE`, `EXPLAIN`, `USE`, `SET`, `SHOW`, `DESCRIBE`, `CALL`, `EXECUTE`, `EXEC`, `;`, `GO` (SQL Server batch separator), and EOF.
+
+**ErrorNode Granularity:**
+
+```swift
+/// An ErrorNode spans the MINIMUM region needed to contain the error:
+/// - For a bad token: covers that single token
+/// - For a missing required element (e.g., missing semicolon): zero-width at the expected position
+/// - For an unparseable clause: covers from the unexpected token to the next sync point
+/// - For an unparseable statement: covers from the unexpected token to the next statement boundary
+/// ErrorNode NEVER spans multiple statements. Statement boundaries are always recovery points.
+public struct ErrorNode: Sendable, Equatable {
+    public let rawTokens: [Token]       // The tokens consumed by this error
+    public let range: SourceRange
+    public let expectedKinds: [String]  // What the parser expected (for IDE completion)
+    public let diagnostic: Diagnostic
+}
+```
+
+### AC 3.2 — Diagnostic Messages
+- Each error MUST produce a `Diagnostic` containing:
+  - Severity: `error`, `warning`, `info`
+  - `SourceRange` pointing to the problematic token(s)
+  - Human-readable message (e.g., "Expected `)` to close function arguments")
+  - Error code: a non-nil `code` field set to the `rawValue` of a `SqlDiagnosticCode` case. Note: `Diagnostic.code` is `String?` (from ParserCore); the SQL parser guarantees it is always non-nil and matches a `SqlDiagnosticCode` raw value for programmatic handling.
+- The parser MUST be able to return multiple diagnostics per input (not just the first error)
+- Every diagnostic produced by the SQL parser has a non-nil `code` field set to one of the `SqlDiagnosticCode` string raw values.
+
+#### SqlDiagnosticCode
+
+| Code | Severity | Triggered By | Description |
+|------|----------|-------------|-------------|
+| `unexpectedToken` | error | AC 3.1 | Token not expected in current context |
+| `expectedToken` | error | AC 3.1 | Expected token not found (e.g., missing closing paren) |
+| `unterminatedStringLiteral` | error | AC 1.4 | String literal not closed |
+| `unterminatedBlockComment` | error | AC 1.6 | Block comment `/* */` not closed |
+| `unterminatedQuotedIdentifier` | error | AC 1.4 | Quoted identifier not closed |
+| `invalidEscapeSequence` | error | AC 1.4 | Invalid escape in string literal |
+| `invalidNumericLiteral` | error | AC 1.5 | Malformed number |
+| `dialectMismatch` | warning | AC 4.1 | Syntax valid in another dialect but not the active one |
+| `deprecatedSyntax` | warning | RQ-8 | Deprecated syntax (e.g., Oracle `(+)` outer join syntax, SQL Server `!<`/`!>` operators). Each warning includes the deprecated token's `SourceRange` and a suggested replacement in the message text. Consumers can suppress specific warning codes programmatically. |
+| `nullComparisonWarning` | warning | AC-EDG-010 | `= NULL` instead of `IS NULL` |
+| `implicitCrossJoin` | info | AC 3.2 | Comma-separated FROM tables |
+| `incompleteInput` | info | AC 3.3 | Input appears truncated / expecting more |
+| `duplicateColumn` | warning | - | Duplicate column in SELECT list |
+| `ambiguousColumnReference` | warning | - | Column name exists in multiple tables |
+| `unknownDialectFeature` | info | AC 4.1 | Unrecognized dialect-specific syntax |
+| `depthLimitExceeded` | error | AC 6.2, AC-EDG-007 | Nesting too deep to parse |
+
+### AC 3.3 — Incomplete Input
+- For IDE use: partial statements (e.g., `SELECT * FROM |` where `|` is cursor) MUST produce a partial CST, not just an error
+- The parser SHOULD indicate "expecting more input" vs "definitely invalid"
+
+---
+
+## 5. Dialect Handling
+
+### AC 4.1 — Dialect Configuration
+- The parser MUST accept a `SqlDialect` enum at initialization
+- Dialect choice affects: keyword set, quoting rules, operator recognition, syntax variants, data type names
+- Dialect change is allowed ONLY before the first call to `parse()` or `tokenize()`. Once tokenization has begun, the dialect is locked. "Without re-instantiation" means the parser object's `.dialect` property can be mutated between parse calls, not mid-parse.
+
+### AC 4.2 — Dialect-Specific Syntax Examples
+- **MySQL**: `` `backtick` `` identifiers, `LIMIT ... OFFSET`, `INSERT ... ON DUPLICATE KEY UPDATE`, `GROUP_CONCAT`, `SHOW TABLES`, `USE database`
+- **PostgreSQL**: `::` casting, `$$` dollar quoting, `RETURNING`, `ON CONFLICT DO`, `ILIKE`, `SIMILAR TO`, array syntax `'{1,2,3}'`, `ARRAY[1,2,3]`, nested block comments, `E'escape\nstring'`
+- **SQLite**: `PRAGMA`, loose typing, `INSERT OR REPLACE`, `VACUUM`, `ATTACH`/`DETACH`, `[bracket]` identifiers
+- **SQL Server**: `[bracket]` identifiers, `TOP n`, `CROSS APPLY`/`OUTER APPLY`, `MERGE`, `DENY`, `@@variables`, `+` for string concat, `IDENTITY`, `GO` batch separator. `OFFSET N ROWS FETCH NEXT M ROWS ONLY` — `FETCH` cannot appear without a preceding `OFFSET`; the parser enforces this in SQL Server dialect mode and emits an error if `FETCH` appears without `OFFSET`.
+- **Oracle**: `ROWNUM`, `CONNECT BY`/`START WITH`, `Q'[...]'` quoting, `DUAL`, `MINUS` (instead of `EXCEPT`), `NVL`, sequences with `NEXTVAL`/`CURRVAL`. The `(+)` outer join syntax is deprecated — the parser accepts it but emits a `SqlDiagnosticCode.deprecatedSyntax` warning with `.warning` severity suggesting ANSI `LEFT OUTER JOIN`.
+
+---
+
+## 6. Swift API Design
+
+### AC 5.1 — Public Types
+- `Token` — struct with: `kind` (enum), `text` (String), `range` (SourceRange), optional `trivia` (leading/trailing whitespace and comments)
+- `TokenKind` — enum covering all token categories from AC 1.1
+- `Statement` — enum with cases for each statement type
+- `Expression` — enum with cases for each expression type
+- `SourceRange` — struct with start/end positions
+- `Diagnostic` — struct per AC 3.2
+- `SqlDialect` — enum per AC 4.1
+
+### AC 5.2 — Entry Points
+```swift
+// Lexer-only usage
+let lexer = SqlLexer(source: String, dialect: SqlDialect)
+for token in lexer { ... }  // Sequence conformance
+
+// Full parse
+let parser = SqlParser(source: String, dialect: SqlDialect)
+let result: ParseResult = parser.parse()
+// result.statements: [Statement]
+// result.diagnostics: [Diagnostic]
+
+// Single expression parse (for autocomplete/eval)
+let exprResult: ExpressionResult = parser.parseExpression("1 + 2 * 3")
+// exprResult.expression: Expression?
+// exprResult.diagnostics: [Diagnostic]
+```
+
+```swift
+/// parseExpression signature — returns ExpressionResult including diagnostics
+public func parseExpression(_ source: String) -> ExpressionResult
+
+public struct ExpressionResult: Sendable {
+    public let expression: Expression?
+    public let diagnostics: [Diagnostic]
+}
+```
+
+### AC 5.3 — Protocol Conformances
+- All CST nodes MUST conform to `Equatable`
+- All CST nodes MUST conform to `CustomStringConvertible` (debug printing)
+- Token and CST types SHOULD conform to `Sendable` (Swift concurrency safety)
+- `SqlLexer` MUST conform to `Sequence` and `IteratorProtocol`
+
+---
+
+## 7. Performance
+
+### AC 6.1 — Benchmarks
+- **Hardware baseline:** Apple Silicon (M1 or later) or equivalent x86-64
+- **Build configuration:** Swift compiler `-O` (optimized) release build
+- **Methodology:** Minimum of 3 runs, report median
+- **Input:** 10,000-line SQL file with mixed statement types
+- Lexing a 10,000-line SQL file MUST complete in under 100ms
+- Full CST parsing of the same file MUST complete in under 500ms
+- Memory usage MUST be proportional to input size (no unbounded caching)
+- CST size must not exceed 20x input byte size
+
+### AC 6.2 — No Recursion Limit Crashes
+- Deeply nested expressions (e.g., 1000 levels of parentheses) MUST NOT cause a stack overflow
+- The parser should use iterative approaches or explicit stack management for deep nesting
+- Parentheses and set operations nest up to 1,000 levels. Any other nesting may use 384 KB of stack, less 256 bytes for each parenthesis and set operation around it; past that, the parser reports `depthLimitExceeded` once and goes on after the over-deep group
+
+---
+
+## 8. Testability and Quality
+
+### AC 7.1 — Test Coverage
+- Every token type from AC 1.1 MUST have at least one unit test
+- Every statement type from AC 2.1 MUST have at least one parse test verifying the CST structure
+- Every dialect-specific feature from AC 4.2 MUST have a test under that dialect
+- Error recovery scenarios from AC 3 MUST have tests verifying partial CST output and diagnostics
+- Round-trip tests: `parse(source).reconstructedSource == source` for valid inputs
+
+### AC 7.2 — Test Input Corpus
+- A corpus of real-world SQL files covering each dialect SHOULD be maintained
+- Fuzz testing with arbitrary byte sequences (including non-UTF-8 binary data) MUST NOT crash the parser
+
+---
+
+## 9. Source Reconstruction (CST Fidelity)
+
+### AC 8.1 — Lossless Round-Trip
+- For any valid SQL input, reconstructing the source text from the CST MUST produce the exact original input (byte-for-byte), including whitespace, comments, and casing
+- This is critical for IDE tooling: formatting, refactoring, and code actions depend on it
+
+---
+
+## 10. Summary of Priorities (for phased delivery)
+
+| Phase | Scope |
+|-------|-------|
+| **P0** | Lexer with all token types, source positions, ANSI dialect, whitespace preservation |
+| **P1** | CST parser for SELECT, INSERT, UPDATE, DELETE with expressions, ANSI dialect, error recovery |
+| **P2** | DDL (CREATE/ALTER/DROP TABLE/VIEW/INDEX), CTEs, window functions (inline `OVER`, named `WINDOW` clause, `frame_clause` ROWS/RANGE/GROUPS BETWEEN), locking clauses (`FOR UPDATE`/`FOR SHARE`) |
+| **P3** | Multi-dialect support (MySQL, PostgreSQL, SQLite, SQL Server, Oracle) |
+| **P4** | DCL, TCL, utility statements, incremental parsing |
+
+---
+
+## 11. Edge Cases
+
+| ID | Expected Behavior |
+|----|-------------------|
+| AC-EDG-001 | Empty string input produces `StatementListNode` with zero statements and zero diagnostics |
+| AC-EDG-002 | Whitespace-and-comments-only input produces zero statements with all trivia preserved |
+| AC-EDG-003 | Bare semicolons produce one `EmptyStatementNode` each |
+| AC-EDG-004 | `-7` tokenizes as two tokens: `.minus` + `.integerLiteral("7")` (NOT a single negative literal token) |
+| AC-EDG-005 | `SELECT , FROM t` — `ErrorNode` covers only the comma; `FROM` clause parses normally |
+| AC-EDG-006 | SQLite: `CREATE TABLE t (col BLOB SUB_TYPE TEXT)` — type parsed as `DataType.unknown(name: "BLOB SUB_TYPE TEXT")` |
+| AC-EDG-007 | 500 nested parentheses parse completely. 500 nested subqueries do not overflow the stack: the parser reports `depthLimitExceeded` once and parses the next statement |
+| AC-EDG-008 | Mixed line endings (`\r\n`, `\n`, `\r`) in one statement produce accurate per-token positions |
+| AC-EDG-009 | Keyword as unquoted alias (`SELECT 1 AS index`) — accepted in non-reserved dialects, diagnostic in strict-reserved dialects |
+| AC-EDG-010 | `WHERE a = NULL` produces `.warning` (`SqlDiagnosticCode.nullComparisonWarning`): "`= NULL` is always false; use `IS NULL`" |
+
+## 12. Identified Gaps / Out of Scope
+
+| ID | Description | Impact |
+|----|-------------|--------|
+| AC-GAP-001 | **No `CREATE TYPE` (P1/P2)** — PG, Oracle, SQL Server UDTs produce `ErrorNode` | Structural type definitions deferred |
+| AC-GAP-002 | **No `CREATE SEQUENCE` / `ALTER SEQUENCE` (P1/P2)** — Tokens emitted but no typed node | Sequence-dependent schemas incomplete |
+| AC-GAP-003 | **No `CREATE MATERIALIZED VIEW` (P1/P2)** — Produces `ErrorNode` | Materialized view refactoring deferred |
+| AC-GAP-004 | **No `PIVOT`/`UNPIVOT` (unscheduled)** — Placeholder `.pivot(PivotNode)` and `.unpivot(UnpivotNode)` cases exist in `FromClauseItem` enum; produce `ErrorNode` | Cross-tabulation queries unstructured |
+| AC-GAP-005 | **No `FOR UPDATE` / locking (P1)** — Deferred to P2; `ErrorNode` if encountered | Transaction analysis deferred |
+| AC-GAP-006 | **No `GROUPING SETS`/`ROLLUP`/`CUBE` (P1)** — Deferred to P2; `groupingKind: GroupingKind` enum field reserved in GROUP BY node | Analytical GROUP BY deferred |
+| AC-GAP-007 | **No `WINDOW` clause (P1)** — Deferred to P2 alongside window functions | Window autocomplete unavailable in P1 |
+| AC-GAP-008 | **No procedural body parsing** — `BEGIN...END` stored as opaque `RawBodyNode` (a distinct node kind indicating intentionally unparsed content, NOT an `ErrorNode`). Top-level `BEGIN...END` anonymous blocks (Oracle PL/SQL, SQL Server T-SQL) are stored the same way. | Stored procedure refactoring requires separate parser |
+
+**Future Scope DDL (Tracked, Not P1):**
+
+| Statement | Dialects |
+|-----------|----------|
+| `CREATE TYPE` | PostgreSQL (composite, enum), Oracle (object), SQL Server (UDT) |
+| `CREATE SEQUENCE` / `ALTER SEQUENCE` | PostgreSQL, Oracle, SQL Server 2012+ |
+| `CREATE MATERIALIZED VIEW` / `REFRESH MATERIALIZED VIEW` | PostgreSQL, Oracle |
+| `CREATE EXTENSION` | PostgreSQL |
+
+## 13. File Reader
+
+| ID | Expected Behavior |
+|----|-------------------|
+| AC-FR-001 | Valid UTF-8 SQL file read and parsed successfully |
+| AC-FR-002 | Non-existent path throws `fileNotFound` before lexing |
+| AC-FR-003 | Permission-denied file throws `permissionDenied` |
+| AC-FR-004 | UTF-8 BOM stripped; first token starts at byte offset 3 |
+| AC-FR-005 | Invalid UTF-8 throws `invalidEncoding`; no partial result |
+| AC-FR-006 | Empty file produces `ParseResult` with empty `StatementListNode` and no diagnostics |
+| AC-FR-007 | Large file (10,000+ lines) supports streaming read without loading entire content first |
+| AC-FR-008 | `parseFile(at:dialect:)` produces identical `ParseResult` to `parse(source:dialect:)` for same content |
+| AC-FR-009 | CRLF files produce accurate source positions after normalization |
+
+## 14. Integration
+
+| ID | Expected Behavior |
+|----|-------------------|
+| AC-IN-001 | Fixture `ansi_select.sql` (joins, subquery, CTE, window function) — correct `StatementListNode`, no diagnostics |
+| AC-IN-002 | Fixture `mysql_dialect.sql` (backticks, LIMIT, ON DUPLICATE KEY) — correct under `.mysql` |
+| AC-IN-003 | Fixture `postgresql_dialect.sql` (`::` casts, `$$` quoting, RETURNING, nested comments) — correct under `.postgresql` |
+| AC-IN-004 | Fixture `sqlite_dialect.sql` (PRAGMA, INSERT OR REPLACE, ATTACH) — correct under `.sqlite` |
+| AC-IN-005 | Fixture `sqlserver_dialect.sql` (brackets, TOP, GO batches, @@variables) — multiple `StatementListNode` batches under `.sqlServer` |
+| AC-IN-006 | Fixture `oracle_dialect.sql` (ROWNUM, CONNECT BY, Q'[...]', MINUS) — correct under `.oracle` |
+| AC-IN-007 | Fixture `ddl_create_table.sql` — `CreateTableNode` with all columns and constraints |
+| AC-IN-008 | Fixture `error_recovery.sql` (alternating valid/invalid) — valid statements parsed, invalid wrapped in `ErrorNode` |
+| AC-IN-009 | `tokenize(_:dialect:)` returns correct token kinds and count |
+| AC-IN-010 | `parse(_:dialect:)` returns `hasErrors == false` for valid input |
+| AC-IN-011 | `parse(_:dialect:)` returns `hasErrors == true` for input with syntax errors |
+| AC-IN-012 | `parseFile(at:dialect:)` with non-existent path throws `fileNotFound` |
+
+## 15. Data Model Reference
+
+> This section consolidates all public type definitions.
+
+| Type | Key Fields |
+|------|------------|
+| `Token` | `kind: TokenKind`, `text: String`, `range: SourceRange`, `leadingTrivia: [Trivia]`, `trailingTrivia: [Trivia]` |
+| `TokenKind` | Cases: keyword, identifier, stringLiteral, integerLiteral, decimalLiteral, hexLiteral, operator, punctuation, comment, whitespace, placeholder, batchSeparator, unknown |
+| `SourceRange` | `startOffset`, `endOffset`, `startLine`, `startColumn`, `endLine`, `endColumn` (all 0-based, half-open `[start, end)`) |
+| `Diagnostic` | `severity: Severity`, `message: String`, `range: SourceRange`, `code: String?` (from ParserCore; SQL parser guarantees non-nil, always a `SqlDiagnosticCode` raw value) |
+| `SqlDiagnosticCode` | Enum: `unexpectedToken`, `expectedToken`, `unterminatedStringLiteral`, `unterminatedBlockComment`, `unterminatedQuotedIdentifier`, `invalidEscapeSequence`, `invalidNumericLiteral`, `dialectMismatch`, `deprecatedSyntax`, `nullComparisonWarning`, `implicitCrossJoin`, `incompleteInput`, `duplicateColumn`, `ambiguousColumnReference`, `unknownDialectFeature`, `depthLimitExceeded` |
+| `Severity` | `.error`, `.warning`, `.info` (from ParserCore) |
+| `SqlDialect` | `.ansi`, `.mysql`, `.postgresql`, `.sqlite`, `.sqlServer`, `.oracle` + `MySQLDialectOptions.ansiQuotes: Bool` |
+| `Statement` | Enum: selectStatement, insertStatement, updateStatement, deleteStatement, mergeStatement, createTableStatement, truncateStatement, callStatement, executeImmediateStatement, grantStatement, ... |
+| `Expression` | Enum: binaryExpr, unaryExpr, functionCall, aggregateCall, windowExpr, caseExpr, castExpr, inExpr, betweenExpr, likeExpr, isNullExpr, existsExpr, subquery, ... |
+| `ErrorNode` | `rawTokens: [Token]`, `range: SourceRange`, `expectedKinds: [String]`, `diagnostic: Diagnostic` |
+| `ParseResult` | `statements: [Statement]`, `diagnostics: [Diagnostic]`, `tokens: [Token]`, `batches: [StatementListNode]?`, `hasErrors: Bool` |
+| `ExpressionResult` | `expression: Expression?`, `diagnostics: [Diagnostic]` |
+| `InsertOrAction` | Enum: `.replace`, `.ignore`, `.abort`, `.fail`, `.rollback` (SQLite conflict-algorithm keywords), `.mysqlIgnore` (MySQL `INSERT IGNORE`). Used as `InsertNode.orAction: InsertOrAction?`. |
+| `StatementListNode` | CST root node. `children: [Statement]`, `range: SourceRange`. `ParseResult.statements` returns children of this node for convenience. |
+| `EmptyStatementNode` | Represents a bare `;` with no statement. `range: SourceRange`. |
+| `TruncateTableNode` | `tableName: String`, `range: SourceRange`. Produced by `TRUNCATE TABLE`. |
+| `CallNode` | `procedureName: String`, `arguments: [Expression]`, `range: SourceRange`. Produced by `CALL` (or `EXEC`/`EXECUTE` in SQL Server). |
+| `ReturningClauseNode` | `columns: [Expression]`, `range: SourceRange`. Child of `InsertNode`, `UpdateNode`, or `DeleteNode` for `RETURNING` clause (PostgreSQL, Oracle 12c+, MariaDB). |
+| `ExecuteImmediateNode` | `dynamicSql: Expression`, `intoVariables: [Expression]?`, `usingArguments: [Expression]?`, `range: SourceRange`. Top-level only; inside `BEGIN...END` blocks, handled as raw tokens per `RawBodyNode`. |
+| `RawBodyNode` | `tokens: [Token]`, `range: SourceRange`. Stores opaque procedural body content (`BEGIN...END`, `AS...`). NOT an `ErrorNode` — indicates intentionally unparsed content. Referenced by AC-GAP-008. |
+| `SetOperationNode` | `kind: SetOperationKind`, `all: Bool`, `left: Statement`, `right: Statement`. |
+| `SetOperationKind` | Enum: `.union`, `.intersect`, `.except`, `.minus` (Oracle; maps to same semantics as `.except`). |
+| `WithClauseNode` | `isRecursive: Bool`, `ctes: [CommonTableExpression]`, `range: SourceRange`. Distinguishes `WITH RECURSIVE` from plain `WITH`. |
+| `JoinCondition` | Enum: `.on(Expression)`, `.using([String])`, `.natural`. The parser rejects `NATURAL JOIN ... USING(...)` with an error diagnostic. |
+| `DataType` | Enum with standard SQL types plus `case unknown(name: String)` fallback for unrecognized types (e.g., SQLite "BLOB SUB_TYPE TEXT"). |
+
+**GO Batch Separator (SQL Server):**
+
+`GO` is NOT a SQL statement. It is a client-tool batch boundary directive. The lexer emits a `.batchSeparator` token kind. The parser treats it as a statement boundary that terminates the current `StatementListNode` and starts a new one. `ParseResult` for SQL Server scripts returns a `[StatementListNode]` array (one per batch) via the `batches` field rather than a single `StatementListNode`.
+
+---
+
+## Review Findings & Amendments
+
+> **Note:** All corrections and new criteria below have been integrated into their respective sections above. This section is retained for historical reference and traceability.
+
+### 1. Corrections
+
+- **AC 1.5 (Negative literal):** CORRECTED — `-7` is NOT a single integer literal token. The lexer produces TWO tokens: a `.minus` operator token followed by an `.integerLiteral(7)` token. In SQL, `-` is a unary operator, not part of the literal. This prevents ambiguity in expressions like `5 -7` (subtraction vs negative literal). *(Integrated into AC 1.5 and AC-EDG-004.)*
+- **AC 4.1 (Dialect switching):** NARROWED — Dialect change is allowed ONLY before the first call to `parse()` or `tokenize()`. Once tokenization has begun, the dialect is locked. "Without re-instantiation" means the parser object's `.dialect` property can be mutated between parse calls, not mid-parse. This avoids the re-lexing inconsistency. *(Integrated into AC 4.1.)*
+- **AC 1.4 (MySQL string quoting):** AMENDED — MySQL `"..."` behavior depends on the `ANSI_QUOTES` SQL mode. Add a sub-flag: `MySQLDialectOptions.ansiQuotes: Bool = false`. When `false` (default), `"..."` is a string literal. When `true`, `"..."` is an identifier quote. The tokenizer must check this flag. *(Integrated into AC 1.4.)*
+- **P-06 duplicate term mismatch:** The document uses both "AST" and "CST" interchangeably. RESOLVED — This parser produces a **Concrete Syntax Tree (CST)** with trivia-attached tokens, following the swift-syntax model. All references to "AST" in the document should be read as "CST." The tree preserves all tokens including whitespace and comments via the trivia model (AC 1.7). The round-trip guarantee (AC 8.1) depends on this being a full CST. *(Integrated throughout; terminology updated in all sections.)*
+- **AC 1.2 (Source position convention):** RESOLVED — All positions use **0-based lines and 0-based columns** counting UTF-8 byte offsets. This aligns with the Language Server Protocol (LSP) convention for IDE integration. Half-open ranges `[start, end)`. *(Integrated into AC 1.2.)*
+- **AC 2.5 vs AC 5.2:** RESOLVED — The top-level container is a `StatementListNode` CST node (not a plain Swift array). `ParseResult.statements` returns the children of this node as `[Statement]` for convenience, but the CST root is `StatementListNode` with its own `SourceRange`. *(Integrated into AC 2.5 and Section 15.)*
+
+### 2. Missing Definitions
+
+**New Statement Types (Added to AC 2.1):**
+
+```
+TRUNCATE TABLE — All dialects. Resets table data without logging individual row deletions.
+CALL procedure(args) — All dialects (MySQL, PostgreSQL, Oracle, SQL Server as EXEC/EXECUTE).
+RETURNING clause — PostgreSQL, Oracle 12c+, MariaDB. Applies to INSERT, UPDATE, DELETE.
+  Produces a ReturningClauseNode child on the parent DML statement.
+```
+
+*(Integrated into AC 2.1 DML section.)*
+
+**Missing Operators (Added to AC 1.1):**
+
+```
+<=>    — MySQL NULL-safe equality operator
+~      — PostgreSQL regex match (case-sensitive)
+~*     — PostgreSQL regex match (case-insensitive)
+!~     — PostgreSQL regex non-match (case-sensitive)
+!~*    — PostgreSQL regex non-match (case-insensitive)
+@>     — PostgreSQL contains operator (arrays, ranges, JSON)
+<@     — PostgreSQL contained-by operator
+?      — PostgreSQL JSON existence operator
+?|     — PostgreSQL JSON any-existence operator
+?&     — PostgreSQL JSON all-existence operator
+```
+
+*(Integrated into AC 1.1 as "Dialect-specific operators".)*
+
+**ErrorNode Granularity:**
+
+```swift
+/// Error node granularity specification
+/// An ErrorNode spans the MINIMUM region needed to contain the error:
+/// - For a bad token: covers that single token
+/// - For a missing required element (e.g., missing semicolon): zero-width at the expected position
+/// - For an unparseable clause: covers from the unexpected token to the next sync point
+/// - For an unparseable statement: covers from the unexpected token to the next statement boundary
+/// ErrorNode NEVER spans multiple statements. Statement boundaries are always recovery points.
+public struct ErrorNode: Sendable, Equatable {
+    public let rawTokens: [Token]       // The tokens consumed by this error
+    public let range: SourceRange
+    public let expectedKinds: [String]  // What the parser expected (for IDE completion)
+    public let diagnostic: Diagnostic
+}
+```
+
+*(Integrated into AC 3.1.)*
+
+**Statement Boundary Keywords for Error Recovery:**
+
+The following tokens serve as statement boundaries for panic-mode recovery: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `GRANT`, `REVOKE`, `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `WITH`, `MERGE`, `EXPLAIN`, `USE`, `SET`, `SHOW`, `DESCRIBE`, `CALL`, `EXECUTE`, `EXEC`, `;`, `GO` (SQL Server batch separator), and EOF.
+
+*(Integrated into AC 3.1.)*
+
+**parseExpression Return Type:**
+
+```swift
+/// Updated to include diagnostics
+public func parseExpression(_ source: String) -> ExpressionResult
+
+public struct ExpressionResult: Sendable {
+    public let expression: Expression?
+    public let diagnostics: [Diagnostic]
+}
+```
+
+*(Integrated into AC 5.2.)*
+
+**SQLite Unknown Type Fallback:**
+
+```swift
+/// For SQLite's permissive type affinity system
+public enum DataType: Sendable, Equatable {
+    // ... existing standard types ...
+    case unknown(name: String) // Fallback for unrecognized type names (e.g., SQLite "BLOB SUB_TYPE TEXT")
+}
+```
+
+*(Integrated into AC 2.3.)*
+
+**Future Scope DDL (Tracked, Not P1):**
+
+```
+CREATE TYPE         — PostgreSQL (composite, enum), Oracle (object), SQL Server (UDT)
+CREATE SEQUENCE     — PostgreSQL, Oracle, SQL Server 2012+
+ALTER SEQUENCE      — All supporting dialects
+CREATE MATERIALIZED VIEW — PostgreSQL, Oracle
+REFRESH MATERIALIZED VIEW — PostgreSQL
+CREATE EXTENSION    — PostgreSQL
+```
+
+*(Integrated into Section 12.)*
+
+**GO Batch Separator (SQL Server):**
+
+`GO` is NOT a SQL statement. It is a client-tool batch boundary directive. The lexer emits a `.batchSeparator` token kind. The parser treats it as a statement boundary that terminates the current `StatementListNode` and starts a new one. `ParseResult` for SQL Server scripts returns a `[StatementListNode]` array (one per batch) rather than a single `StatementListNode`.
+
+*(Integrated into Section 15.)*
+
+### 3. Clarifications
+
+**CST with Trivia Model:**
+This parser builds a **Concrete Syntax Tree (CST)** using the trivia model (similar to swift-syntax and Roslyn). Every `Token` carries `leadingTrivia` and `trailingTrivia` arrays containing whitespace and comment fragments. The CST is fully lossless: `cst.reconstructedSource == originalSource`. The term "AST" appearing elsewhere in this document should be read as "CST."
+
+*(Integrated as terminology note in Section 1 and throughout.)*
+
+**Dialect-Specific CST Nodes:**
+Dialect-specific constructs use a SINGLE polymorphic node type with optional dialect-specific fields. Example: `SetOperationNode` has a `kind: SetOperationKind` enum with cases `.union`, `.intersect`, `.except`, `.minus` (Oracle). The `.minus` case maps to the same semantics as `.except`. There is NOT a separate CST type per dialect.
+
+*(Integrated into Section 15 data model: `SetOperationNode`, `SetOperationKind`.)*
+
+**Expression Precedence:**
+Operator precedence is resolved DURING parsing (not deferred). The parser uses a Pratt parsing / precedence climbing algorithm for expressions. The resulting CST encodes precedence via tree structure — higher-precedence operations are deeper in the tree. The Pratt parser uses an explicit precedence table, NOT recursive descent per precedence level, avoiding deep call stacks.
+
+*(Integrated into AC 2.2.)*
+
+**Procedural Body Handling:**
+`CREATE FUNCTION/PROCEDURE/TRIGGER` bodies are stored as a `RawBodyNode` containing the sequence of tokens between `BEGIN`...`END` (or `AS`...end-of-statement for SQL Server). These tokens are NOT parsed into a statement tree. The `RawBodyNode` is NOT an `ErrorNode` — it is a distinct node kind indicating intentionally unparsed content. Top-level `BEGIN...END` anonymous blocks (Oracle PL/SQL, SQL Server T-SQL) are stored the same way.
+
+*(Integrated into AC-GAP-008 and Section 15 `RawBodyNode` entry.)*
+
+**Recursive CTE Flag:**
+`WithClauseNode` carries a `isRecursive: Bool` flag to distinguish `WITH RECURSIVE` from plain `WITH`.
+
+*(Integrated into Section 15 `WithClauseNode` entry.)*
+
+**NATURAL JOIN + USING Mutual Exclusivity:**
+`JoinClauseNode` has `condition: JoinCondition?` where `JoinCondition` is an enum: `.on(Expression)`, `.using([String])`, `.natural`. The parser rejects `NATURAL JOIN ... USING(...)` with an error diagnostic.
+
+*(Integrated into Section 15 `JoinCondition` entry.)*
+
+**Performance Benchmark Methodology:**
+- Hardware: Apple Silicon (M1 or later) or equivalent x86-64
+- Swift compiler: `-O` (optimized) release build
+- Measurement: minimum of 3 runs, report median
+- Input: 10,000-line SQL file with mixed statement types
+- Lexing target: <100ms
+- Full CST parse target: <500ms
+- Memory: CST size must not exceed 20x input byte size
+
+*(Integrated into AC 6.1.)*
+
+**FETCH / OFFSET (SQL Server):**
+SQL Server requires `OFFSET N ROWS FETCH NEXT M ROWS ONLY` — `FETCH` cannot appear without a preceding `OFFSET`. The parser enforces this in SQL Server dialect mode and emits an error if `FETCH` appears without `OFFSET`.
+
+*(Integrated into AC 4.2 SQL Server entry.)*
+
+### 4. New Criteria
+
+**AC-LEX-NEW-01:** `-7` produces TWO tokens: `.minus` at offset 0 and `.integerLiteral("7")` at offset 1. NOT a single literal token.
+
+*(Integrated as new AC-LEX-NEW-01 subsection in Section 2.)*
+
+**AC-STMT-NEW-01:** `TRUNCATE TABLE users;` parses to a `TruncateTableNode` with `tableName: "users"`.
+
+*(Integrated into AC 2.1 and Section 15.)*
+
+**AC-STMT-NEW-02:** `CALL my_procedure('arg1', 42);` parses to a `CallNode` with `procedureName: "my_procedure"` and `arguments: [StringLiteral("arg1"), IntegerLiteral(42)]`.
+
+*(Integrated into AC 2.1 and Section 15.)*
+
+**AC-STMT-NEW-03:** `INSERT INTO t (a) VALUES (1) RETURNING *;` (PostgreSQL) parses to an `InsertNode` with a `returning: ReturningClauseNode` child containing a wildcard column reference.
+
+*(Integrated into AC 2.1 and Section 15.)*
+
+**AC-STMT-NEW-04:** `DELETE FROM t WHERE id = 1 RETURNING id, name;` (PostgreSQL) produces a `DeleteNode` with `returning: ReturningClauseNode`.
+
+*(Integrated into AC 2.1 and Section 15.)*
+
+**AC-DIAL-NEW-01:** MySQL with `.ansiQuotes = false`: `SELECT "hello"` tokenizes `"hello"` as `.stringLiteral`. With `.ansiQuotes = true`: `SELECT "hello"` tokenizes `"hello"` as `.quotedIdentifier`.
+
+*(Integrated into AC 1.4.)*
+
+**AC-DIAL-NEW-02:** SQL Server `GO` produces a `.batchSeparator` token. A script with `GO` between statements produces multiple `StatementListNode` batches.
+
+*(Integrated into Section 15.)*
+
+**AC-EXPR-NEW-01:** `parseExpression("1 + 2 * 3")` returns `ExpressionResult` with `expression` being a binary `+` node whose right child is a binary `*` node (precedence resolved at parse time).
+
+*(Integrated into AC 5.2 example.)*
+
+**AC-ERR-NEW-01:** An `ErrorNode` in a `SELECT` clause (e.g., `SELECT , FROM t`) covers only the unexpected comma token. The `FROM` clause parses normally as a sibling node.
+
+*(Integrated into AC 3.1 ErrorNode granularity.)*
+
+**AC-TYPE-NEW-01:** SQLite `CREATE TABLE t (col BLOB SUB_TYPE TEXT)` parses the column type as `DataType.unknown(name: "BLOB SUB_TYPE TEXT")`.
+
+*(Integrated into AC 2.3.)*
+
+### 5. Resolved Questions
+
+**RQ-1: Should `INSERT OR REPLACE` / `INSERT IGNORE` be distinct CST nodes or variants on `InsertNode`?**
+**Decision:** Single `InsertNode` with `orAction: InsertOrAction?` enum. Cases: `.replace`, `.ignore`, `.abort`, `.fail`, `.rollback` (covering all five SQLite conflict-algorithm keywords) and `.mysqlIgnore` for MySQL's syntactically distinct `INSERT IGNORE` form. Follows the established "single polymorphic node with optional dialect-specific fields" pattern from Section 3.
+
+*(Integrated into Section 15 `InsertOrAction` entry.)*
+
+**RQ-2: Should `SELECT FOR UPDATE` / `FOR SHARE` locking clauses be in P1?**
+**Decision:** No. Defer to P2 alongside CTEs and window functions. Multi-dialect locking syntax doesn't belong in P1's ANSI-only scope. The parser emits `ErrorNode` if encountered in P1, which is acceptable for IDE tooling. Add a note to AC 2.1 marking `FOR UPDATE` / `FOR SHARE` / `FOR NO KEY UPDATE` / `FOR KEY SHARE` as P2.
+
+*(Integrated into AC 2.1 note and Section 10 P2 scope.)*
+
+**RQ-3: Should `GROUPING SETS`, `ROLLUP`, `CUBE` GROUP BY extensions be in P1?**
+**Decision:** No. Defer to P2 alongside window functions (same analytical-SQL feature cluster). Reserve a `groupingKind: GroupingKind` enum field in the `GROUP BY` node now for forward compatibility, but do not implement parsing in P1.
+
+*(Integrated into AC-GAP-006.)*
+
+**RQ-4: Should `WINDOW` clause (named window definitions) be in P1?**
+**Decision:** No, but must land in P2 alongside window function expression parsing. Named windows (`WINDOW w AS (...)`) and inline `OVER (...)` are inseparable features — IDE completions for window arguments need named window scope. Clarify that P2 "window functions" means the full window feature set: inline `OVER`, named `WINDOW` clause, and `frame_clause` (ROWS/RANGE/GROUPS BETWEEN).
+
+*(Integrated into Section 10 P2 scope clarification.)*
+
+**RQ-5: Should the parser accept non-SQL binary data without crashing (fuzz testing scope)?**
+**Decision:** Yes. Hard requirement. The parser MUST NOT crash on any byte sequence, including arbitrary binary data. The lexer treats unrecognized bytes as `Unknown` tokens and continues. AC 7.2 is strengthened from SHOULD to MUST: "Fuzz testing with arbitrary byte sequences (including non-UTF-8 binary data) MUST NOT crash the parser."
+
+*(Integrated into AC 7.2.)*
+
+**RQ-6: Should `PIVOT`/`UNPIVOT` be tracked as future scope?**
+**Decision:** Yes. Track explicitly as future scope, unscheduled (not assigned to P0-P4). Add `.pivot(PivotNode)` and `.unpivot(UnpivotNode)` placeholder cases in the `FromClauseItem` enum now to avoid a breaking change later. Follows the pattern used for `CREATE TYPE`, `CREATE SEQUENCE` in the existing Future Scope DDL list.
+
+*(Integrated into AC-GAP-004.)*
+
+**RQ-7: Should `EXECUTE IMMEDIATE` be parsed or treated as procedural body content?**
+**Decision:** Parse as a distinct statement node at top level. `ExecuteImmediateNode` with fields `dynamicSql: Expression`, `intoVariables: [Expression]?`, `usingArguments: [Expression]?`. Inside `BEGIN...END` blocks, `EXECUTE IMMEDIATE` is handled as raw tokens per the existing `RawBodyNode` rules. The boundary: top-level = parsed statement; inside procedural body = raw tokens.
+
+*(Integrated into AC 2.1 Utility section and Section 15 `ExecuteImmediateNode` entry.)*
+
+**RQ-8: Should warning-level diagnostics be defined for deprecated syntax?**
+**Decision:** Yes. Define `SqlDiagnosticCode.deprecatedSyntax` with `.warning` severity. Initial list: SQL Server `!<` / `!>` (suggest `>=` / `<=`), Oracle `(+)` outer join syntax (suggest ANSI `LEFT OUTER JOIN`). Each warning includes the deprecated token's `SourceRange` and a suggested replacement in the message text. Consumers can suppress specific warning codes programmatically via the optional error code field (AC 3.2).
+
+*(Integrated into AC 3.2 `SqlDiagnosticCode` table and AC 4.2 Oracle entry.)*

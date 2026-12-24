@@ -1,0 +1,753 @@
+import ParserCore
+
+// MARK: - Indirect Box for recursive types
+
+/// A value-type wrapper that lets SQL nodes contain themselves (a `SELECT` inside a `SELECT`).
+///
+/// The wrapped value is held in an `indirect` enum case, which gives the indirection
+/// recursive structs need without a class. `Box` encodes and decodes as the wrapped
+/// value itself, with no wrapper key.
+public struct Box<T: Sendable & Equatable & Codable>: Sendable, Equatable, Codable {
+  private indirect enum Storage: Sendable, Equatable {
+    case wrapped(T)
+  }
+
+  private let storage: Storage
+
+  public var value: T {
+    switch storage {
+    case .wrapped(let value): return value
+    }
+  }
+
+  public init(_ value: T) {
+    self.storage = .wrapped(value)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    try value.encode(to: encoder)
+  }
+
+  public init(from decoder: Decoder) throws {
+    self.init(try T(from: decoder))
+  }
+}
+
+// MARK: - CASE WHEN pair (replaces tuple for Codable support)
+
+public struct WhenClause: Sendable, Equatable, Codable {
+  public let condition: SqlExpression
+  public let result: SqlExpression
+
+  public init(condition: SqlExpression, result: SqlExpression) {
+    self.condition = condition
+    self.result = result
+  }
+}
+
+// MARK: - Root Node
+
+public struct SqlCSTRootNode: ASTNodeProtocol, Sendable, Equatable, Codable {
+  public let statements: [SqlStatement]
+  public let range: SourceRange
+
+  public init(statements: [SqlStatement], range: SourceRange) {
+    self.statements = statements
+    self.range = range
+  }
+}
+
+// MARK: - Statement
+
+public enum SqlStatement: Sendable, Equatable, Codable {
+  case select(SelectNode)
+  case insert(InsertNode)
+  case update(UpdateNode)
+  case delete(DeleteNode)
+  case createTable(CreateTableNode)
+  case dropTable(DropTableNode)
+  case empty(SourceRange)
+  case error(ErrorNode)
+  case raw([SqlToken])
+
+  // DML additions
+  case truncateTable(TruncateTableNode)
+  case call(CallNode)
+  case merge(MergeNode)
+  case executeImmediate(ExecuteImmediateNode)
+
+  // DDL additions
+  case alterTable(AlterTableNode)
+  case createView(CreateViewNode)
+  case dropView(DropViewNode)
+  case createIndex(CreateIndexNode)
+  case dropIndex(DropIndexNode)
+  case createSchema(CreateSchemaNode)
+  case dropSchema(DropSchemaNode)
+  case createProgram(CreateProgramNode)
+
+  // DCL
+  case grant(GrantNode)
+  case revoke(RevokeNode)
+  case deny(DenyNode)
+
+  // TCL
+  case beginTransaction(BeginTransactionNode)
+  case commit(CommitNode)
+  case rollback(RollbackNode)
+  case savepoint(SavepointNode)
+  case releaseSavepoint(ReleaseSavepointNode)
+
+  // Utility
+  case explain(ExplainNode)
+  case use(UseNode)
+  case set(SetNode)
+  case show(ShowNode)
+  case describe(DescribeNode)
+  case vacuum(VacuumNode)
+  case pragma(PragmaNode)
+}
+
+// MARK: - Error Node
+
+public struct ErrorNode: Sendable, Equatable, Codable {
+  public let rawTokens: [SqlToken]
+  public let range: SourceRange
+  public let expectedKinds: [String]
+  public let diagnostic: Diagnostic
+
+  public init(rawTokens: [SqlToken], range: SourceRange, expectedKinds: [String], diagnostic: Diagnostic) {
+    self.rawTokens = rawTokens
+    self.range = range
+    self.expectedKinds = expectedKinds
+    self.diagnostic = diagnostic
+  }
+}
+
+// MARK: - DataType
+
+public enum DataType: Sendable, Equatable, Hashable, Codable, CustomStringConvertible {
+  // Numeric
+  case int, integer, bigint, smallint, tinyint
+  case decimal(precision: Int?, scale: Int?)
+  case numeric(precision: Int?, scale: Int?)
+  case float(precision: Int?)
+  case double, real
+
+  // String
+  case char(length: Int?), varchar(length: Int?)
+  case text, nchar(length: Int?), nvarchar(length: Int?), clob
+
+  // Date/Time
+  case date, time, timestamp, datetime, interval
+
+  // Binary
+  case blob, binary(length: Int?), varbinary(length: Int?), bytea
+
+  // Boolean
+  case boolean
+
+  // JSON
+  case json, jsonb
+
+  // Dialect-specific
+  case serial, bigserial, uuid, rowid
+
+  // Fallback
+  case unknown(name: String)
+
+  public var description: String {
+    switch self {
+    case .int: return "INT"
+    case .integer: return "INTEGER"
+    case .bigint: return "BIGINT"
+    case .smallint: return "SMALLINT"
+    case .tinyint: return "TINYINT"
+    case .decimal(let p, let s):
+      if let p = p, let s = s { return "DECIMAL(\(p),\(s))" }
+      if let p = p { return "DECIMAL(\(p))" }
+      return "DECIMAL"
+    case .numeric(let p, let s):
+      if let p = p, let s = s { return "NUMERIC(\(p),\(s))" }
+      if let p = p { return "NUMERIC(\(p))" }
+      return "NUMERIC"
+    case .float(let p):
+      if let p = p { return "FLOAT(\(p))" }
+      return "FLOAT"
+    case .double: return "DOUBLE"
+    case .real: return "REAL"
+    case .char(let n):
+      if let n = n { return "CHAR(\(n))" }
+      return "CHAR"
+    case .varchar(let n):
+      if let n = n { return "VARCHAR(\(n))" }
+      return "VARCHAR"
+    case .text: return "TEXT"
+    case .nchar(let n):
+      if let n = n { return "NCHAR(\(n))" }
+      return "NCHAR"
+    case .nvarchar(let n):
+      if let n = n { return "NVARCHAR(\(n))" }
+      return "NVARCHAR"
+    case .clob: return "CLOB"
+    case .date: return "DATE"
+    case .time: return "TIME"
+    case .timestamp: return "TIMESTAMP"
+    case .datetime: return "DATETIME"
+    case .interval: return "INTERVAL"
+    case .blob: return "BLOB"
+    case .binary(let n):
+      if let n = n { return "BINARY(\(n))" }
+      return "BINARY"
+    case .varbinary(let n):
+      if let n = n { return "VARBINARY(\(n))" }
+      return "VARBINARY"
+    case .bytea: return "BYTEA"
+    case .boolean: return "BOOLEAN"
+    case .json: return "JSON"
+    case .jsonb: return "JSONB"
+    case .serial: return "SERIAL"
+    case .bigserial: return "BIGSERIAL"
+    case .uuid: return "UUID"
+    case .rowid: return "ROWID"
+    case .unknown(let name): return name
+    }
+  }
+}
+
+// MARK: - SELECT
+
+public struct SelectNode: Sendable, Equatable, Codable {
+  public let withClause: WithClause?
+  public let isDistinct: Bool
+  public let columns: [SelectColumn]
+  public let from: FromClause?
+  public let joins: [JoinClause]
+  public let whereClause: SqlExpression?
+  public let groupBy: [SqlExpression]?
+  public let having: SqlExpression?
+  public let orderBy: [OrderByItem]?
+  public let limit: SqlExpression?
+  public let offset: SqlExpression?
+  public let setOperation: Box<SetOperation>?
+  public let range: SourceRange
+
+  public init(
+    withClause: WithClause? = nil,
+    isDistinct: Bool = false,
+    columns: [SelectColumn],
+    from: FromClause? = nil,
+    joins: [JoinClause] = [],
+    whereClause: SqlExpression? = nil,
+    groupBy: [SqlExpression]? = nil,
+    having: SqlExpression? = nil,
+    orderBy: [OrderByItem]? = nil,
+    limit: SqlExpression? = nil,
+    offset: SqlExpression? = nil,
+    setOperation: SetOperation? = nil,
+    range: SourceRange
+  ) {
+    self.withClause = withClause
+    self.isDistinct = isDistinct
+    self.columns = columns
+    self.from = from
+    self.joins = joins
+    self.whereClause = whereClause
+    self.groupBy = groupBy
+    self.having = having
+    self.orderBy = orderBy
+    self.limit = limit
+    self.offset = offset
+    self.setOperation = setOperation.map { Box($0) }
+    self.range = range
+  }
+}
+
+// MARK: - SELECT Helpers
+
+public enum SelectColumn: Sendable, Equatable, Codable {
+  case expr(SqlExpression, alias: String?)
+  case allColumns(SourceRange)                          // *
+  case qualifiedAllColumns(String, SourceRange)         // table.*
+}
+
+public struct FromClause: Sendable, Equatable, Codable {
+  public let table: TableRef
+  public let range: SourceRange
+
+  public init(table: TableRef, range: SourceRange) {
+    self.table = table
+    self.range = range
+  }
+}
+
+public enum TableRef: Sendable, Equatable, Codable {
+  case named(String, alias: String?, SourceRange)
+  case subquery(Box<SqlStatement>, alias: String, SourceRange)
+}
+
+public struct JoinClause: Sendable, Equatable, Codable {
+  public let joinType: JoinType
+  public let table: TableRef
+  public let condition: JoinCondition?
+  public let range: SourceRange
+
+  public init(joinType: JoinType, table: TableRef, condition: JoinCondition?, range: SourceRange) {
+    self.joinType = joinType
+    self.table = table
+    self.condition = condition
+    self.range = range
+  }
+}
+
+public enum JoinType: String, Sendable, Equatable, Codable {
+  case inner = "INNER"
+  case left = "LEFT"
+  case right = "RIGHT"
+  case full = "FULL"
+  case cross = "CROSS"
+  case natural = "NATURAL"
+}
+
+public enum JoinCondition: Sendable, Equatable, Codable {
+  case on(SqlExpression)
+  case using([String])
+}
+
+public struct OrderByItem: Sendable, Equatable, Codable {
+  public let expression: SqlExpression
+  public let direction: SortDirection?
+  public let range: SourceRange
+
+  public init(expression: SqlExpression, direction: SortDirection?, range: SourceRange) {
+    self.expression = expression
+    self.direction = direction
+    self.range = range
+  }
+}
+
+public enum SortDirection: String, Sendable, Equatable, Codable {
+  case asc = "ASC"
+  case desc = "DESC"
+}
+
+public struct SetOperation: Sendable, Equatable, Codable {
+  public let kind: SetOperationKind
+  public let all: Bool
+  public let right: Box<SelectNode>
+  public let range: SourceRange
+
+  public init(kind: SetOperationKind, all: Bool, right: SelectNode, range: SourceRange) {
+    self.kind = kind
+    self.all = all
+    self.right = Box(right)
+    self.range = range
+  }
+}
+
+public enum SetOperationKind: String, Sendable, Equatable, Codable {
+  case union = "UNION"
+  case intersect = "INTERSECT"
+  case except = "EXCEPT"
+  case minus = "MINUS"
+}
+
+// MARK: - WITH (CTE)
+
+public struct WithClause: Sendable, Equatable, Codable {
+  public let isRecursive: Bool
+  public let ctes: [CommonTableExpression]
+  public let range: SourceRange
+
+  public init(isRecursive: Bool, ctes: [CommonTableExpression], range: SourceRange) {
+    self.isRecursive = isRecursive
+    self.ctes = ctes
+    self.range = range
+  }
+}
+
+public struct CommonTableExpression: Sendable, Equatable, Codable {
+  public let name: String
+  public let columns: [String]?
+  public let query: Box<SelectNode>
+  public let range: SourceRange
+
+  public init(name: String, columns: [String]?, query: SelectNode, range: SourceRange) {
+    self.name = name
+    self.columns = columns
+    self.query = Box(query)
+    self.range = range
+  }
+}
+
+// MARK: - INSERT
+
+public struct InsertNode: Sendable, Equatable, Codable {
+  public let table: String
+  public let columns: [String]?
+  public let source: InsertSource
+  public let returning: ReturningClauseNode?
+  public let range: SourceRange
+
+  public init(table: String, columns: [String]?, source: InsertSource, returning: ReturningClauseNode? = nil, range: SourceRange) {
+    self.table = table
+    self.columns = columns
+    self.source = source
+    self.returning = returning
+    self.range = range
+  }
+}
+
+public enum InsertSource: Sendable, Equatable, Codable {
+  case values([[SqlExpression]])
+  case select(Box<SelectNode>)
+}
+
+// MARK: - UPDATE
+
+public struct UpdateNode: Sendable, Equatable, Codable {
+  public let table: String
+  public let alias: String?
+  public let setClauses: [SetClause]
+  public let whereClause: SqlExpression?
+  public let returning: ReturningClauseNode?
+  public let range: SourceRange
+
+  public init(table: String, alias: String? = nil, setClauses: [SetClause], whereClause: SqlExpression? = nil, returning: ReturningClauseNode? = nil, range: SourceRange) {
+    self.table = table
+    self.alias = alias
+    self.setClauses = setClauses
+    self.whereClause = whereClause
+    self.returning = returning
+    self.range = range
+  }
+}
+
+public struct SetClause: Sendable, Equatable, Codable {
+  public let column: String
+  public let value: SqlExpression
+  public let range: SourceRange
+
+  public init(column: String, value: SqlExpression, range: SourceRange) {
+    self.column = column
+    self.value = value
+    self.range = range
+  }
+}
+
+// MARK: - DELETE
+
+public struct DeleteNode: Sendable, Equatable, Codable {
+  public let table: String
+  public let alias: String?
+  public let whereClause: SqlExpression?
+  public let returning: ReturningClauseNode?
+  public let range: SourceRange
+
+  public init(table: String, alias: String? = nil, whereClause: SqlExpression? = nil, returning: ReturningClauseNode? = nil, range: SourceRange) {
+    self.table = table
+    self.alias = alias
+    self.whereClause = whereClause
+    self.returning = returning
+    self.range = range
+  }
+}
+
+// MARK: - CREATE TABLE
+
+public struct CreateTableNode: Sendable, Equatable, Codable {
+  public let ifNotExists: Bool
+  public let name: String
+  public let columns: [SqlColumnDefinition]
+  public let constraints: [TableConstraint]
+  public let range: SourceRange
+
+  public init(ifNotExists: Bool = false, name: String, columns: [SqlColumnDefinition], constraints: [TableConstraint] = [], range: SourceRange) {
+    self.ifNotExists = ifNotExists
+    self.name = name
+    self.columns = columns
+    self.constraints = constraints
+    self.range = range
+  }
+}
+
+public struct SqlColumnDefinition: Sendable, Equatable, Codable {
+  public let name: String
+  public let dataType: DataType
+  public let constraints: [ColumnConstraint]
+  public let range: SourceRange
+
+  public init(name: String, dataType: DataType, constraints: [ColumnConstraint] = [], range: SourceRange) {
+    self.name = name
+    self.dataType = dataType
+    self.constraints = constraints
+    self.range = range
+  }
+}
+
+public enum ColumnConstraint: Sendable, Equatable, Codable {
+  case primaryKey
+  case notNull
+  case unique
+  case defaultValue(SqlExpression)
+  case references(String, String?)     // table, column?
+  case check(SqlExpression)
+}
+
+public enum TableConstraint: Sendable, Equatable, Codable {
+  case primaryKey([String])
+  case unique([String])
+  case foreignKey([String], String, [String])  // columns, refTable, refColumns
+  case check(SqlExpression)
+}
+
+// MARK: - DROP TABLE
+
+public struct DropTableNode: Sendable, Equatable, Codable {
+  public let ifExists: Bool
+  public let name: String
+  public let range: SourceRange
+
+  public init(ifExists: Bool = false, name: String, range: SourceRange) {
+    self.ifExists = ifExists
+    self.name = name
+    self.range = range
+  }
+}
+
+// MARK: - Expression
+
+public indirect enum SqlExpression: Sendable, Equatable, Codable {
+  case identifier(String, SourceRange)
+  case qualifiedIdentifier(String, String, SourceRange)       // table.column
+  case stringLiteral(String, SourceRange)
+  case integerLiteral(String, SourceRange)
+  case decimalLiteral(String, SourceRange)
+  case boolLiteral(Bool, SourceRange)
+  case nullLiteral(SourceRange)
+  case binary(SqlExpression, String, SqlExpression, SourceRange)    // left op right
+  case unary(String, SqlExpression, SourceRange)                     // op expr
+  case parenthesized(SqlExpression, SourceRange)
+  case functionCall(String, [SqlExpression], Bool, SourceRange)  // name, args, isDistinct, range
+  case aggregate(String, SqlExpression?, Bool, SourceRange)      // COUNT(*), SUM(DISTINCT x)
+  case star(SourceRange)                                          // *
+  case qualifiedStar(String, SourceRange)                         // table.*
+  case caseExpr(SqlExpression?, [WhenClause], SqlExpression?, SourceRange)
+  case cast(SqlExpression, String, SourceRange)                   // CAST(e AS type)
+  case inList(SqlExpression, [SqlExpression], Bool, SourceRange)       // expr [NOT] IN (...)
+  case inSubquery(SqlExpression, Box<SqlStatement>, Bool, SourceRange)
+  case between(SqlExpression, SqlExpression, SqlExpression, Bool, SourceRange)  // expr [NOT] BETWEEN a AND b
+  case like(SqlExpression, SqlExpression, SqlExpression?, Bool, SourceRange)    // expr [NOT] LIKE pat [ESCAPE e]
+  case isNull(SqlExpression, Bool, SourceRange)                   // expr IS [NOT] NULL
+  case exists(Box<SqlStatement>, SourceRange)                     // EXISTS (select)
+  case subquery(Box<SqlStatement>, SourceRange)                   // (select)
+  case placeholder(String, SourceRange)                           // ?, $1, :name
+}
+
+// MARK: - StatementListNode
+
+public struct StatementListNode: Sendable, Equatable, Codable {
+  public let statements: [SqlStatement]
+  public let range: SourceRange
+
+  public init(statements: [SqlStatement], range: SourceRange) {
+    self.statements = statements
+    self.range = range
+  }
+}
+
+// MARK: - DML Additions
+
+public struct TruncateTableNode: Sendable, Equatable, Codable {
+  public let tableName: String
+  public let range: SourceRange
+}
+
+public struct CallNode: Sendable, Equatable, Codable {
+  public let procedureName: String
+  public let arguments: [SqlExpression]
+  public let range: SourceRange
+}
+
+public struct MergeNode: Sendable, Equatable, Codable {
+  public let targetTable: String
+  public let sourceTable: SqlExpression
+  public let onCondition: SqlExpression
+  public let clauses: [MergeClause]
+  public let range: SourceRange
+}
+
+public enum MergeClause: Sendable, Equatable, Codable {
+  case whenMatched(setClauses: [SetClause])
+  case whenNotMatched(columns: [String], values: [SqlExpression])
+}
+
+public struct ReturningClauseNode: Sendable, Equatable, Codable {
+  public let columns: [SqlExpression]
+  public let range: SourceRange
+}
+
+public struct ExecuteImmediateNode: Sendable, Equatable, Codable {
+  public let dynamicSql: SqlExpression
+  public let intoVariables: [SqlExpression]?
+  public let usingArguments: [SqlExpression]?
+  public let range: SourceRange
+}
+
+// MARK: - DDL Additions
+
+public struct AlterTableNode: Sendable, Equatable, Codable {
+  public let tableName: String
+  public let actions: [AlterTableAction]
+  public let range: SourceRange
+}
+
+public enum AlterTableAction: Sendable, Equatable, Codable {
+  case addColumn(SqlColumnDefinition)
+  case dropColumn(String)
+  case renameColumn(from: String, to: String)
+  case renameTable(to: String)
+  case modifyColumn(SqlColumnDefinition)
+}
+
+public struct CreateViewNode: Sendable, Equatable, Codable {
+  public let name: String
+  public let columns: [String]?
+  public let query: Box<SqlStatement>
+  public let range: SourceRange
+}
+
+public struct DropViewNode: Sendable, Equatable, Codable {
+  public let name: String
+  public let ifExists: Bool
+  public let range: SourceRange
+}
+
+public struct CreateIndexNode: Sendable, Equatable, Codable {
+  public let name: String
+  public let tableName: String
+  public let columns: [String]
+  public let isUnique: Bool
+  public let range: SourceRange
+}
+
+public struct DropIndexNode: Sendable, Equatable, Codable {
+  public let name: String
+  public let ifExists: Bool
+  public let range: SourceRange
+}
+
+public struct CreateSchemaNode: Sendable, Equatable, Codable {
+  public let name: String
+  public let range: SourceRange
+}
+
+public struct DropSchemaNode: Sendable, Equatable, Codable {
+  public let name: String
+  public let ifExists: Bool
+  public let range: SourceRange
+}
+
+public struct CreateProgramNode: Sendable, Equatable, Codable {
+  public let kind: ProgramKind
+  public let name: String
+  public let body: RawBodyNode
+  public let range: SourceRange
+}
+
+public enum ProgramKind: String, Sendable, Equatable, Codable {
+  case trigger, function, procedure
+}
+
+public struct RawBodyNode: Sendable, Equatable, Codable {
+  public let tokens: [SqlToken]
+  public let range: SourceRange
+}
+
+// MARK: - DCL
+
+public struct GrantNode: Sendable, Equatable, Codable {
+  public let privileges: [String]
+  public let onObject: String?
+  public let toGrantee: String
+  public let range: SourceRange
+}
+
+public struct RevokeNode: Sendable, Equatable, Codable {
+  public let privileges: [String]
+  public let onObject: String?
+  public let fromGrantee: String
+  public let range: SourceRange
+}
+
+public struct DenyNode: Sendable, Equatable, Codable {
+  public let privileges: [String]
+  public let onObject: String?
+  public let toGrantee: String
+  public let range: SourceRange
+}
+
+// MARK: - TCL
+
+public struct BeginTransactionNode: Sendable, Equatable, Codable {
+  public let range: SourceRange
+}
+
+public struct CommitNode: Sendable, Equatable, Codable {
+  public let range: SourceRange
+}
+
+public struct RollbackNode: Sendable, Equatable, Codable {
+  public let toSavepoint: String?
+  public let range: SourceRange
+}
+
+public struct SavepointNode: Sendable, Equatable, Codable {
+  public let name: String
+  public let range: SourceRange
+}
+
+public struct ReleaseSavepointNode: Sendable, Equatable, Codable {
+  public let name: String
+  public let range: SourceRange
+}
+
+// MARK: - Utility
+
+public struct ExplainNode: Sendable, Equatable, Codable {
+  public let isAnalyze: Bool
+  public let statement: Box<SqlStatement>
+  public let range: SourceRange
+}
+
+public struct UseNode: Sendable, Equatable, Codable {
+  public let databaseName: String
+  public let range: SourceRange
+}
+
+public struct SetNode: Sendable, Equatable, Codable {
+  public let variable: String
+  public let value: SqlExpression
+  public let range: SourceRange
+}
+
+public struct ShowNode: Sendable, Equatable, Codable {
+  public let objectType: String
+  public let range: SourceRange
+}
+
+public struct DescribeNode: Sendable, Equatable, Codable {
+  public let tableName: String
+  public let range: SourceRange
+}
+
+public struct VacuumNode: Sendable, Equatable, Codable {
+  public let tableName: String?
+  public let range: SourceRange
+}
+
+public struct PragmaNode: Sendable, Equatable, Codable {
+  public let name: String
+  public let value: SqlExpression?
+  public let range: SourceRange
+}

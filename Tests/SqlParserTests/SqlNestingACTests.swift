@@ -1,0 +1,170 @@
+// SqlNestingACTests.swift
+// AC 6.2 and AC-EDG-007 — Nesting depth
+// Swift Testing runs these on `Task` threads, which have about 512 KB of stack.
+
+import Testing
+import ParserCore
+import ParserTestUtilities
+import SqlParser
+
+@Suite("Nesting depth")
+struct SqlNestingACTests {
+
+  /// What comes first, what nests, the innermost part, and what closes a level.
+  static let constructs = [
+    ("SELECT ", "(", "1", ")"),
+    ("SELECT ", "(SELECT ", "1", ")"),
+    ("SELECT ", "f(", "1", ")"),
+    ("SELECT ", "CAST(", "1", " AS INT)"),
+    ("SELECT ", "CASE ", "1", " WHEN 1 THEN 1 END"),
+    ("SELECT ", "CASE WHEN ", "1", " THEN 1 END"),
+    ("SELECT ", "CASE WHEN 1 THEN ", "1", " END"),
+    ("SELECT ", "CASE WHEN 1 THEN 1 ELSE ", "1", " END"),
+    ("SELECT ", "NOT ", "1", ""),
+    ("SELECT * FROM ", "(SELECT * FROM ", "t", ") x"),
+    ("SELECT 1 WHERE ", "a IN (SELECT a FROM t WHERE ", "1", ")"),
+    ("SELECT 1 WHERE ", "EXISTS (SELECT 1 WHERE ", "1", ")"),
+    ("SELECT 1", " UNION SELECT 1", "", ""),
+    ("", "EXPLAIN ", "SELECT 1", ""),
+  ]
+
+  private func rep(_ text: String, _ count: Int) -> String {
+    String(repeating: text, count: count)
+  }
+
+  private func firstSelect(_ result: SqlParseResult) -> SelectNode? {
+    if case .select(let node)? = result.value?.statements.first { node } else { nil }
+  }
+
+  /// The number in the first column of a SELECT.
+  private func firstLiteral(_ statement: SqlStatement) -> String? {
+    guard case .select(let node) = statement,
+      case .expr(.integerLiteral(let value, _), _)? = node.columns.first
+    else { return nil }
+    return value
+  }
+
+  /// How many `.parenthesized` expressions sit inside each other in the first column.
+  private func parenthesisDepth(_ result: SqlParseResult) -> Int {
+    guard case .expr(var expression, _)? = firstSelect(result)?.columns.first else { return -1 }
+    var depth = 0
+    while case .parenthesized(let inner, _) = expression {
+      depth += 1
+      expression = inner
+    }
+    return depth
+  }
+
+  /// How many set operations follow each other after the first SELECT.
+  private func chainLength(_ result: SqlParseResult) -> Int {
+    var node = firstSelect(result)
+    var length = 0
+    while let operation = node?.setOperation {
+      length += 1
+      node = operation.value.right.value
+    }
+    return length
+  }
+
+  /// How many subqueries inside each other still parse without an error after `prefix`.
+  private func deepestSubqueries(after prefix: String) -> Int {
+    (0...).first { depth in
+      let source = prefix + rep("(SELECT ", depth + 1) + "1" + rep(")", depth + 1)
+      return SqlParser().parse(source).diagnostics.hasErrors
+    }!
+  }
+
+  // MARK: - Depth
+
+  @Test("15 levels parse completely, also in a debug build", arguments: constructs.filter { $0.1 != "EXPLAIN " })
+  func ordinaryDepth(head: String, open: String, inner: String, close: String) {
+    #expect(SqlParser().parse(head + rep(open, 15) + inner + rep(close, 15)).diagnostics.errors.isEmpty)
+  }
+
+  @Test("AC-EDG-007: nesting that does not fit gives one error, and every statement after it parses", arguments: constructs)
+  func edg007_tooDeep(head: String, open: String, inner: String, close: String) {
+    let result = SqlParser().parse(head + rep(open, 5_000) + inner + rep(close, 5_000) + "; SELECT 2; SELECT 3")
+    #expect(result.diagnostics.errors.map(\.code) == [SqlDiagnosticCode.depthLimitExceeded.rawValue])
+    #expect(result.value?.statements.dropFirst().map(firstLiteral) == ["2", "3"])
+  }
+
+  @Test("AC-EDG-007: the levels around an over-deep group, which do not fit either, belong to the same report")
+  func edg007_reportedOnce() {
+    let subqueries = deepestSubqueries(after: "SELECT ") * 3 / 4
+    let groups = rep("(SELECT ", subqueries) + rep("(", 900) + "1" + rep(" + 1)", 900) + rep(")", subqueries)
+    let result = SqlParser().parse("SELECT " + groups + "; SELECT 2")
+    #expect(result.diagnostics.errors.map(\.code) == [SqlDiagnosticCode.depthLimitExceeded.rawValue])
+    #expect(result.value?.statements.last.flatMap(firstLiteral) == "2")
+  }
+
+  @Test("AC-EDG-007: a second over-deep group gets a report of its own")
+  func edg007_secondGroup() {
+    let group = rep("(SELECT ", 5_000) + "1" + rep(")", 5_000)
+    let code = SqlDiagnosticCode.depthLimitExceeded.rawValue
+    #expect(SqlParser().parse("SELECT \(group), \(group)").diagnostics.errors.map(\.code) == [code, code])
+    #expect(SqlParser().parse("SELECT \(group); SELECT \(group)").diagnostics.errors.map(\.code) == [code, code])
+  }
+
+  @Test("AC 6.2: 1,000 nested parentheses parse completely")
+  func ac62_parentheses() {
+    let result = SqlParser().parse("SELECT " + rep("(", 1_000) + "1" + rep(")", 1_000))
+    #expect(result.diagnostics.errors.isEmpty)
+    #expect(parenthesisDepth(result) == 1_000)
+  }
+
+  @Test("AC 6.2: a chain of 1,000 set operations parses completely")
+  func ac62_setOperationChain() {
+    let result = SqlParser().parse("SELECT 1" + rep(" UNION ALL SELECT 1", 1_000))
+    #expect(result.diagnostics.errors.isEmpty)
+    #expect(chainLength(result) == 1_000)
+  }
+
+  @Test("AC 6.2: groups next to each other do not add up")
+  func ac62_neighbours() {
+    let parentheses = rep("(", 700) + "1" + rep(")", 700)
+    let chain = "(SELECT 1" + rep(" UNION ALL SELECT 1", 700) + ")"
+    for group in [parentheses, chain] {
+      #expect(SqlParser().parse("SELECT \(group), \(group) + \(group)").diagnostics.errors.isEmpty)
+    }
+  }
+
+  @Test("AC 6.2: a long chain leaves less room for other nesting, because freeing the chain needs stack too")
+  func ac62_chainReservesStack() {
+    let chain = "SELECT 1" + rep(" UNION ALL SELECT 1", 999) + " UNION ALL SELECT "
+    #expect(deepestSubqueries(after: chain) < deepestSubqueries(after: "SELECT ") * 3 / 4)
+  }
+
+  /// Before the chain reserved stack, a release build crashed here when it freed the result.
+  @Test("AC 6.2: a long chain with deep nesting at its end can be freed", arguments: constructs.filter { $0.0.hasPrefix("SELECT ") })
+  func ac62_nestingAfterAChain(head: String, open: String, inner: String, close: String) {
+    for chain in [rep("SELECT 1 UNION ALL ", 999) + head, rep("SELECT 1 UNION ALL ", 500) + "SELECT " + rep("(", 499)] {
+      var result: SqlParseResult? = SqlParser().parse(chain + rep(open, 5_000) + inner + rep(close, 5_000))
+      #expect(result?.diagnostics.hasErrors == true)
+      result = nil
+    }
+  }
+
+  @Test("A result parsed on the main thread can be freed on a small stack", arguments: ["(", "(SELECT ", "f("])
+  @MainActor func freedOnASmallStack(open: String) {
+    let source = "SELECT " + rep(open, 5_000) + "1" + rep(")", 5_000)
+    nonisolated(unsafe) var result: SqlParseResult? = SqlParser().parse(source)
+    let isFreed = onSmallStack {
+      result = nil
+      return result == nil
+    }
+    #expect(isFreed)
+  }
+
+  // MARK: - Grouping
+
+  @Test("Operators between closing parentheses bind as before")
+  func grouping() {
+    guard case .binary(let left, "*", .integerLiteral("3", _), _) = SqlParser().parseExpression("((1) + 2) * 3").expression,
+      case .parenthesized(.binary(.parenthesized(.integerLiteral("1", _), _), "+", .integerLiteral("2", _), _), let range) = left
+    else {
+      Issue.record("wrong tree")
+      return
+    }
+    #expect(range.start.offset == 0 && range.end.offset == 9)
+  }
+}

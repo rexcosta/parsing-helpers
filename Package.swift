@@ -14,6 +14,7 @@ let package = Package(
         .library(name: "CsvParser", targets: ["CsvParser"]),
         .library(name: "XmlParser", targets: ["XmlParser"]),
         .library(name: "YamlParser", targets: ["YamlParser"]),
+        .library(name: "SqlParser", targets: ["SqlParser"]),
     ],
     targets: [
         // MARK: - Library Targets
@@ -22,6 +23,7 @@ let package = Package(
         .target(name: "CsvParser", dependencies: ["ParserCore"]),
         .target(name: "XmlParser", dependencies: ["ParserCore"]),
         .target(name: "YamlParser", dependencies: ["ParserCore"]),
+        .target(name: "SqlParser", dependencies: ["ParserCore"]),
 
         // MARK: - Test Utility Target
         .target(name: "ParserTestUtilities", dependencies: ["ParserCore"], path: "Tests/ParserTestUtilities"),
@@ -32,6 +34,7 @@ let package = Package(
         .testTarget(name: "CsvParserTests", dependencies: ["CsvParser", "ParserCore", "ParserTestUtilities"], exclude: ["Fixtures"]),
         .testTarget(name: "XmlParserTests", dependencies: ["XmlParser", "ParserCore", "ParserTestUtilities"], exclude: ["Fixtures"]),
         .testTarget(name: "YamlParserTests", dependencies: ["YamlParser", "ParserCore", "ParserTestUtilities"]),
+        .testTarget(name: "SqlParserTests", dependencies: ["SqlParser", "ParserCore", "ParserTestUtilities"], exclude: ["Fixtures"]),
     ],
     swiftLanguageModes: [.v6]
 )
