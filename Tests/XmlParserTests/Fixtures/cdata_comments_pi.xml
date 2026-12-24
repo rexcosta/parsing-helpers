@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<root>
+  <![CDATA[cdata content]]>
+  <!--a comment-->
+  <?mypi processing instruction data?>
+</root>
