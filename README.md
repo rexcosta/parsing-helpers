@@ -34,7 +34,7 @@ Each module is its own library product, so you only link what you use.
 | `MermaidParser` | The Mermaid entry point: detects the diagram type and calls the right parser |
 | `LayoutEngine` | Graph layout: layered, stress, force and tree algorithms. The layered one also lays out nested groups |
 | `DiagramRenderer` | Draws a laid-out graph in a SwiftUI `Canvas` |
-| `MermaidRenderer` | Shows a Mermaid text as a picture: reads it, lays it out and draws it. Flowcharts, state diagrams and class diagrams so far |
+| `MermaidRenderer` | Shows a Mermaid text as a picture: reads it, lays it out and draws it. Flowcharts, state, class and ER diagrams so far |
 
 ## Usage
 

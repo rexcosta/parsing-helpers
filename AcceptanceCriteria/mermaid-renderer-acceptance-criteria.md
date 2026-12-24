@@ -74,3 +74,12 @@ What a label says is drawn as plain text. This holds for boxes, arrows, titles a
 | MR-54 | A namespace is a group with its name as title, inside of other namespaces too. A class that several of them name is in the last one, as in Mermaid, but in an inner namespace rather than in those around it. An empty namespace is a box that looks like a group. The group has the name as its ID, except if a class has the same name |
 | MR-55 | `note for` gives a box in front of its class, in the direction of the flow and in the same namespace, with a dotted line without a head. Any other note is a box without a line, in the namespace where the text has it |
 | MR-56 | The direction of the diagram is `TB` if the text gives none. The title of the frontmatter stands above the picture. The colours of the text and `click` are not used yet |
+
+## 6. ER Diagrams
+
+| ID | Criteria |
+|----|----------|
+| MR-60 | An entity is a rectangle with its name in bold: its alias if it has one, or else its ID. The box has the ID of the entity. What stands in it is in `nodeTables` |
+| MR-61 | Below the name stand the attributes, one in each row, in the order of the text, with a line above them. The columns are type, name, keys and comment: `string`, `email`, `UK`, `for the bill`. Several keys have a comma between them: `PK, FK`. A column for keys or comments is there only if the entity has some. `~` in a type stands for angle brackets: `List<int>` |
+| MR-62 | A relation has its number in the text as ID, from `0` on, and its label as text. Each end shows how many there are of the entity that it is at: two bars for exactly one, a bar and a circle for zero or one, the foot of a crow and a bar for one or more, the foot of a crow and a circle for zero or more. A relation that does not identify (`..`) is dashed. The entity on the left comes first in the direction of the flow. Relations with different lines or ends meet a box side by side, as in MR-52 |
+| MR-63 | The direction of the diagram is `TB` if the text gives none. The title of the frontmatter stands above the picture |
