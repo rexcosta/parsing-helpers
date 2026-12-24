@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<root>
+  <parent>
+    <child>
+      <leaf>deep content</leaf>
+    </child>
+  </parent>
+</root>

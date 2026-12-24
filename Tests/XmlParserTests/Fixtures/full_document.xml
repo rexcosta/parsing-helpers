@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE root [
+  <!ENTITY greeting "Hello">
+  <!ENTITY copyright "&#xA9; 2024">
+  <!ELEMENT root ANY>
+]>
+<!-- prolog comment -->
+<?pre-pi prolog processing instruction?>
+<root xmlns="http://example.com/default" xmlns:ns="http://example.com/ns" id="main">
+  <ns:header type="primary">
+    &greeting; World &amp; Friends
+  </ns:header>
+  <content>
+    Text with &lt;entities&gt; and &apos;quotes&apos; and &quot;doubles&quot;
+    <![CDATA[raw <cdata> & content]]>
+    <!--inline comment-->
+    <?app-pi custom data here?>
+    <ns:item priority="1">&#65;&#x42;&#x43;</ns:item>
+  </content>
+  <footer>&copyright;</footer>
+</root>
+<!-- epilog comment -->
+<?post-pi epilog processing instruction?>
