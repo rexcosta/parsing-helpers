@@ -1,23 +1,7 @@
-import MermaidCore
-import MermaidFlowchart
-import ParserCore
 import XCTest
 
 /// The line, the heads and the text of an arrow.
 final class FlowchartArrowTests: XCTestCase {
-
-    private func parse(_ statements: String) -> (diagram: FlowchartDiagram?, diagnostics: DiagnosticCollection) {
-        let source = "flowchart LR\n\(statements)"
-        let result = FlowchartParser().parse(tokens: MermaidLexer().tokenize(source), source: source)
-        return (result.0, result.1)
-    }
-
-    /// Each arrow in one line: `A none solid arrow B: text` is `A -- text --> B`.
-    private func arrows(_ statements: String) -> [String] {
-        (parse(statements).diagram?.edges ?? []).map { edge in
-            "\(edge.from) \(edge.startMarker) \(edge.style) \(edge.endMarker) \(edge.to)" + (edge.label.map { ": \($0)" } ?? "")
-        }
-    }
 
     // MARK: - FP-26: the line and the heads
 
@@ -34,7 +18,7 @@ final class FlowchartArrowTests: XCTestCase {
         ]
         for (arrow, meaning) in meanings {
             XCTAssertEqual(arrows("A \(arrow) B"), ["A \(meaning) B"], arrow)
-            XCTAssertEqual(parse("A \(arrow) B").diagram?.nodes.map(\.id), ["A", "B"], arrow)
+            XCTAssertEqual(nodes("A \(arrow) B"), ["A", "B"], arrow)
         }
     }
 
@@ -66,8 +50,8 @@ final class FlowchartArrowTests: XCTestCase {
         ]
         for (arrow, meaning) in meanings {
             XCTAssertEqual(arrows("A \(arrow) B"), ["A \(meaning) B: yes"], arrow)
-            XCTAssertEqual(parse("A \(arrow) B").diagram?.nodes.map(\.id), ["A", "B"], arrow)
-            XCTAssertTrue(parse("A \(arrow) B").diagnostics.isEmpty, arrow)
+            XCTAssertEqual(nodes("A \(arrow) B"), ["A", "B"], arrow)
+            XCTAssertTrue(parseFlowchart("A \(arrow) B").diagnostics.isEmpty, arrow)
         }
     }
 
@@ -99,7 +83,7 @@ final class FlowchartArrowTests: XCTestCase {
     /// The arrow goes to the next node, as without a text, and the line after it is read.
     func test_FP28_arrowThatNeverEnds() {
         for (statement, target) in [("A -- B", "B"), ("A == B", "B"), ("A -. B", "B"), ("A -- one two", "one"), ("A -- B ==> C", "B")] {
-            let (diagram, diagnostics) = parse("\(statement)\nX --> Y")
+            let (diagram, diagnostics) = parseFlowchart("\(statement)\nX --> Y")
             XCTAssertEqual(diagram?.edges.first?.to, target, statement)
             XCTAssertEqual(diagram?.edges.last?.from, "X", statement)
             XCTAssertEqual(diagnostics.errors.count, 1, statement)

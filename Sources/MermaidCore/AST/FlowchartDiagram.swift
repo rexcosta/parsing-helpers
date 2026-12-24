@@ -82,13 +82,16 @@ public struct FlowchartNode: Sendable, Equatable, Codable {
   public let label: String?
   /// The visual shape of the node.
   public let shape: FlowchartNodeShape
+  /// The classes given to the node with `:::`.
+  public let styleClasses: [String]
   /// The source range of the node declaration.
   public let range: SourceRange
 
-  public init(id: String, label: String?, shape: FlowchartNodeShape, range: SourceRange) {
+  public init(id: String, label: String?, shape: FlowchartNodeShape, styleClasses: [String] = [], range: SourceRange) {
     self.id = id
     self.label = label
     self.shape = shape
+    self.styleClasses = styleClasses
     self.range = range
   }
 }
@@ -123,6 +126,8 @@ public struct FlowchartEdge: Sendable, Equatable, Codable {
   public let label: String?
   /// The visual style of the edge.
   public let style: FlowchartEdgeStyle
+  /// The identifier of the edge itself: `e1` in `A e1@--> B`. Nil if it has none.
+  public let edgeId: String?
   /// What the edge has at its source node, for example an arrowhead in `<-->`.
   public let startMarker: FlowchartEdgeMarker
   /// What the edge has at its target node, for example an arrowhead in `-->`.
@@ -137,6 +142,7 @@ public struct FlowchartEdge: Sendable, Equatable, Codable {
     style: FlowchartEdgeStyle,
     startMarker: FlowchartEdgeMarker = .none,
     endMarker: FlowchartEdgeMarker = .arrow,
+    edgeId: String? = nil,
     range: SourceRange
   ) {
     self.from = from
@@ -145,6 +151,7 @@ public struct FlowchartEdge: Sendable, Equatable, Codable {
     self.style = style
     self.startMarker = startMarker
     self.endMarker = endMarker
+    self.edgeId = edgeId
     self.range = range
   }
 }

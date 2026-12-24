@@ -21,7 +21,11 @@ public struct FlowchartParser: Sendable {
   public func parse(tokens: [MermaidToken], source: String) -> (FlowchartDiagram?, DiagnosticCollection) {
     var parser = FlowchartParserState(tokens: tokens, source: source)
     let diagram = parser.parseDiagram()
-    return (diagram, parser.diagnostics)
+    if parser.subgraphIds.isDisjoint(with: parser.allNodes.keys) { return (diagram, parser.diagnostics) }
+
+    // An edge names a subgraph that comes later in the text, and it was taken for a node. Now the subgraphs are known.
+    var secondParser = FlowchartParserState(tokens: tokens, source: source, subgraphIds: parser.subgraphIds)
+    return (secondParser.parseDiagram(), secondParser.diagnostics)
   }
 }
 
@@ -36,6 +40,12 @@ private struct FlowchartParserState {
 
   // Flat collection of all nodes keyed by ID.
   var allNodes: [String: FlowchartNode] = [:]
+  var allNodeIds = NodeIDs()
+
+  /// The IDs of all subgraphs found so far. An edge that names one goes to the subgraph.
+  var subgraphIds: Set<String>
+  /// The IDs of all edges found so far. An `@{ … }` behind one is about the edge.
+  var edgeIds: Set<String> = []
 
   /// Where the last search for the end of an arrow text stopped without a result, for each kind of line.
   var noArrowEndBefore: [FlowchartEdgeStyle: Int] = [:]
@@ -46,9 +56,13 @@ private struct FlowchartParserState {
   var linkStyles: [LinkStyle] = []
   var clickActions: [ClickAction] = []
 
-  init(tokens: [MermaidToken], source: String) {
+  var accessibilityTitle: String?
+  var accessibilityDescription: String?
+
+  init(tokens: [MermaidToken], source: String, subgraphIds: Set<String> = []) {
     self.tokens = tokens.endingWithEOF
     self.source = source
+    self.subgraphIds = subgraphIds
   }
 
   // MARK: - Token navigation
@@ -153,34 +167,32 @@ private struct FlowchartParserState {
 
     // Parse direction
     let direction = parseDirection()
-
-    // Skip to next newline
-    skipToEndOfLine()
+    skipUnrecognized()
     skipTriviaAndNewlines()
 
     // Parse body
-    var nodeIds: [String] = []
+    var nodeIds = NodeIDs()
     var edges: [FlowchartEdge] = []
     var subgraphs: [FlowchartSubgraph] = []
+    var ownDirection: FlowchartDirection? // has no effect outside of a subgraph
 
-    parseBody(nodeIds: &nodeIds, edges: &edges, subgraphs: &subgraphs, terminator: nil)
-
-    // Collect all nodes (flat model)
-    let allNodesList = Array(allNodes.values).sorted { $0.range.start.offset < $1.range.start.offset }
+    parseBody(nodeIds: &nodeIds, edges: &edges, subgraphs: &subgraphs, direction: &ownDirection, terminator: nil)
 
     let endRange = position > 0 ? tokens[position - 1].range : startRange
     let diagramRange = SourceRange(start: startRange.start, end: endRange.end)
 
     return FlowchartDiagram(
       direction: direction,
-      nodes: allNodesList,
+      nodes: allNodeIds.inOrder.compactMap { allNodes[$0] },
       edges: edges,
       subgraphs: subgraphs,
       styleDefinitions: styleDefinitions,
       classApplications: classApplications,
       linkStyles: linkStyles,
       clickActions: clickActions,
-      range: diagramRange
+      range: diagramRange,
+      accessibilityTitle: accessibilityTitle,
+      accessibilityDescription: accessibilityDescription
     )
   }
 
@@ -203,9 +215,10 @@ private struct FlowchartParserState {
   // MARK: - Body parsing
 
   mutating func parseBody(
-    nodeIds: inout [String],
+    nodeIds: inout NodeIDs,
     edges: inout [FlowchartEdge],
     subgraphs: inout [FlowchartSubgraph],
+    direction: inout FlowchartDirection?,
     terminator: MermaidTokenKind?
   ) {
     while !isAtEnd {
@@ -213,11 +226,7 @@ private struct FlowchartParserState {
       if isAtEnd { break }
 
       // Check for terminator (end keyword for subgraphs)
-      if let term = terminator {
-        if tokenKindMatches(current.kind, term) {
-          break
-        }
-      }
+      if let terminator, current.kind == terminator { break }
 
       // Check for subgraph
       if case .kwSubgraph = current.kind {
@@ -230,8 +239,8 @@ private struct FlowchartParserState {
       // Check for end keyword outside subgraph (stray end)
       if case .kwEnd = current.kind {
         if terminator == nil {
-          // Stray end at top level — skip
-          advance()
+          // Stray end at top level
+          skipUnrecognized()
           continue
         }
         break
@@ -242,19 +251,7 @@ private struct FlowchartParserState {
         continue
       }
 
-      // Skip accTitle/accDescr statements
-      if isAccessibilityStatement() {
-        skipToEndOfLine()
-        continue
-      }
-
-      // Skip direction statement inside body
-      if case .kwDirection = current.kind {
-        advance()
-        skipTrivia()
-        // consume direction value
-        if case .identifier = current.kind { advance() }
-        skipToEndOfLine()
+      if parseAccessibilityStatement() || parseDirectionStatement(&direction) {
         continue
       }
 
@@ -263,31 +260,45 @@ private struct FlowchartParserState {
     }
   }
 
+  /// `accTitle: …`, `accDescr: …` or `accDescr { … }`
+  mutating func parseAccessibilityStatement() -> Bool {
+    guard let (text, end) = tokens[position...].accessibilityStatement else { return false }
+    if current.kind == .kwAccTitle { accessibilityTitle = text } else { accessibilityDescription = text }
+    position = end
+    return true
+  }
+
+  /// `direction LR`
+  mutating func parseDirectionStatement(_ direction: inout FlowchartDirection?) -> Bool {
+    guard case .kwDirection = current.kind else { return false }
+    let start = position
+    advance()
+    skipTrivia()
+    if let text = parseName(), let newDirection = FlowchartDirection(rawValue: text.uppercased()) {
+      direction = newDirection
+    } else {
+      position = start
+    }
+    skipUnrecognized()
+    return true
+  }
+
   // MARK: - Statement parsing (node/edge chains)
 
   mutating func parseStatement(
-    nodeIds: inout [String],
+    nodeIds: inout NodeIDs,
     edges: inout [FlowchartEdge]
   ) {
-    let stmtStart = position
+    let reported = diagnostics.count
 
     // Parse left-hand side node(s)
     var leftNodes = parseNodeGroup()
     if leftNodes.isEmpty {
-      // Could not parse anything meaningful — skip to next line for error recovery
-      if position == stmtStart {
-        skipToEndOfLine()
-      }
+      skipUnrecognized()
       return
     }
 
-    // Register nodes
-    for node in leftNodes {
-      registerNode(node)
-      if !nodeIds.contains(node.id) {
-        nodeIds.append(node.id)
-      }
-    }
+    register(leftNodes, in: &nodeIds)
 
     // Check for arrow → chain
     while !isAtEnd && !isEndOfStatement() {
@@ -313,16 +324,13 @@ private struct FlowchartParserState {
         break
       }
 
-      for node in rightNodes {
-        registerNode(node)
-        if !nodeIds.contains(node.id) {
-          nodeIds.append(node.id)
-        }
-      }
+      register(rightNodes, in: &nodeIds)
+      if let id = arrow.id { edgeIds.insert(id) }
 
-      // Create edges for all left × right combinations
+      // Create edges for all left × right combinations. An ID belongs to one of them only.
       for left in leftNodes {
         for right in rightNodes {
+          let isNamed = left == leftNodes.last && right == rightNodes.first
           let edgeRange = SourceRange(start: left.range.start, end: right.range.end)
           let edge = FlowchartEdge(
             from: left.id,
@@ -331,6 +339,7 @@ private struct FlowchartParserState {
             style: arrow.style,
             startMarker: arrow.startMarker,
             endMarker: arrow.endMarker,
+            edgeId: isNamed ? arrow.id : nil,
             range: edgeRange
           )
           edges.append(edge)
@@ -341,8 +350,8 @@ private struct FlowchartParserState {
       leftNodes = rightNodes
     }
 
-    // Consume rest of line
-    skipToEndOfLine()
+    // Consume rest of line. An error covers the whole statement.
+    if diagnostics.all[reported...].contains(where: { $0.severity == .error }) { skipToEndOfLine() } else { skipUnrecognized() }
   }
 
   // MARK: - Node group (handles & operator)
@@ -373,148 +382,163 @@ private struct FlowchartParserState {
 
   // MARK: - Node parsing
 
+  /// Nil if there is no node, and also for `id@{ … }` with the ID of an edge.
   mutating func tryParseNode() -> FlowchartNode? {
     skipTrivia()
-    guard !isAtEnd else { return nil }
-
-    // Must start with an identifier
-    guard case .identifier(let id) = current.kind else { return nil }
-
     let startPos = current.range.start
-    advance()
+    guard let id = parseName() else { return nil }
 
-    // Check for shape bracket
-    let (shape, label) = parseNodeShape()
-
-    let endPos = position > 0 ? tokens[position - 1].range.end : startPos
-    let range = SourceRange(start: startPos, end: endPos)
-
-    return FlowchartNode(id: id, label: label, shape: shape, range: range)
+    var (shape, label) = parseShape(ofNode: id)
+    var styleClasses = parseStyleClasses()
+    if case .at = current.kind, peek(ahead: 1)?.kind == .braceOpen {
+      let properties = parseProperties(ofNode: id)
+      if edgeIds.contains(id) { return nil }
+      shape = properties.shape ?? shape
+      label = properties.label ?? label
+      styleClasses += parseStyleClasses()
+    }
+    let range = SourceRange(start: startPos, end: tokens[position - 1].range.end)
+    return FlowchartNode(id: id, label: label, shape: shape, styleClasses: styleClasses, range: range)
   }
 
-  mutating func parseNodeShape() -> (FlowchartNodeShape, String?) {
-    guard !isAtEnd else { return (.default, nil) }
-
+  /// A name reaches up to a blank, a bracket, an arrow or `:::`. So `A`, `1`, `a.b`, `src/main` and `std::string` are names.
+  mutating func parseName() -> String? {
     switch current.kind {
-      // [Label] → rectangle
-    case .bracketOpen:
-      return parseDelimitedLabel(.bracketClose, shape: .rectangle)
+    case .identifier, .integerLiteral, .floatLiteral, .kwDefault: break
+    default: return nil
+    }
+    var name = advance().lexeme
+    while continuesName { name += advance().lexeme }
+    return name
+  }
 
-      // (Label) → rounded rect
-    case .parenOpen:
-      return parseDelimitedLabel(.parenClose, shape: .roundedRect)
-
-      // {Label} → rhombus/diamond
-    case .braceOpen:
-      return parseDelimitedLabel(.braceClose, shape: .rhombus)
-
-      // ([Label]) → stadium
-    case .parenBracketOpen:
-      return parseDelimitedLabel(.parenBracketClose, shape: .stadium)
-
-      // [[Label]] → subroutine
-    case .doubleBracketOpen:
-      return parseDelimitedLabel(.doubleBracketClose, shape: .subroutine)
-
-      // [(Label)] → cylinder
-    case .bracketParenOpen:
-      return parseDelimitedLabel(.bracketParenClose, shape: .cylinder)
-
-      // ((Label)) → circle
-    case .doubleParenOpen:
-      return parseDelimitedLabel(.doubleParenClose, shape: .circle)
-
-      // (((Label))) → double circle
-    case .tripleParenOpen:
-      return parseDelimitedLabel(.tripleParenClose, shape: .doubleCircle)
-
-      // {{Label}} → hexagon
-    case .doubleBraceOpen:
-      return parseDelimitedLabel(.doubleBraceClose, shape: .hexagon)
-
-      // >Label] → asymmetric
-    case .angleBracketOpen:
-      return parseDelimitedLabel(.bracketClose, shape: .asymmetric)
-
-      // [/Label/] → parallelogram
-    case .slashBracketOpen:
-      return parseDelimitedLabel(.slashBracketClose, shape: .parallelogram)
-
-      // [\Label\] → parallelogram alt
-    case .backslashBracketOpen:
-      return parseDelimitedLabel(.backslashBracketClose, shape: .parallelogramAlt)
-
-      // [/Label\] → trapezoid
-      // [\Label/] → trapezoid alt
-      // These are tricky because the lexer produces slashBracketOpen + ... + backslashBracketClose
-      // and backslashBracketOpen + ... + slashBracketClose respectively.
-      // We handle them in the same branch as parallelogram since they use the same open tokens.
-
-      // (-Label-) → ellipse
-      // The lexer produces ellipseOpen but may not produce ellipseClose.
-      // The close is `-)`  which may appear as .minus + .parenClose.
-    case .ellipseOpen:
-      return parseEllipseLabel()
-
-    default:
-      return (.default, nil)
+  /// Whether the current token, directly behind a part of a name, belongs to the name too.
+  var continuesName: Bool {
+    switch current.kind {
+    case .colon: !isAtStyleSeparator
+    case .ampersand: peek(ahead: 1)?.isPartOfName ?? false // `R&D` is a name, `R & D` are two
+    default: current.isPartOfName
     }
   }
 
-  /// Parse ellipse label: consumes tokens after `(-` until `-)`  is found.
-  /// The closing sequence may be either a single `.ellipseClose` token or `.minus` + `.parenClose`.
-  mutating func parseEllipseLabel() -> (FlowchartNodeShape, String?) {
-    advance() // consume opening `(-`
+  /// `:::`
+  var isAtStyleSeparator: Bool { (0..<3).allSatisfy { peek(ahead: $0)?.kind == .colon } }
 
-    var labelParts: [String] = []
-
-    while !isAtEnd {
-      // Check for ellipseClose token first
-      if case .ellipseClose = current.kind {
-        advance()
-        let label = labelParts.joined()
-        return (.ellipse, label)
-      }
-      // Check for `-)`  as two tokens: .minus followed by .parenClose
-      if case .minus = current.kind {
-        if let next = peek(ahead: 1), case .parenClose = next.kind {
-          advance() // consume minus
-          advance() // consume parenClose
-          let label = labelParts.joined()
-          return (.ellipse, label)
-        }
-      }
-      if case .newline = current.kind { break }
-      labelParts.append(current.lexeme)
-      advance()
-    }
-
-    let label = labelParts.joined()
-    return (.ellipse, label.isEmpty ? nil : label)
-  }
-
-  mutating func parseDelimitedLabel(_ closeKind: MermaidTokenKind, shape: FlowchartNodeShape) -> (FlowchartNodeShape, String?) {
-    advance() // consume opening delimiter
-
-    var labelParts: [String] = []
-
-    while !isAtEnd {
-      if tokenKindMatches(current.kind, closeKind) {
-        advance() // consume closing delimiter
-        let label = labelParts.joined()
-        return (shape, label)
-      }
-      if case .newline = current.kind {
-        // Unclosed — break out
+  /// Any number of `:::name` directly behind a node.
+  mutating func parseStyleClasses() -> [String] {
+    var names: [String] = []
+    while isAtStyleSeparator {
+      let start = position
+      position += 3
+      guard let name = parseName() else {
+        position = start
         break
       }
-      labelParts.append(current.lexeme)
-      advance()
+      names.append(name)
+    }
+    return names
+  }
+
+  /// The shapes that the bracket at the current position can open, each with the text that closes it.
+  var openedShapes: [(close: String, shape: FlowchartNodeShape)] {
+    switch current.kind {
+    case .bracketOpen: [("]", .rectangle)]
+    case .parenOpen: [(")", .roundedRect)]
+    case .braceOpen: [("}", .rhombus)]
+    case .parenBracketOpen: [("])", .stadium)]
+    case .doubleBracketOpen: [("]]", .subroutine)]
+    case .bracketParenOpen: [(")]", .cylinder)]
+    case .doubleParenOpen: [("))", .circle)]
+    case .tripleParenOpen: [(")))", .doubleCircle)]
+    case .doubleBraceOpen: [("}}", .hexagon)]
+    case .angleBracketOpen: [("]", .asymmetric)]
+    case .slashBracketOpen: [("/]", .parallelogram), ("\\]", .trapezoid)]
+    case .backslashBracketOpen: [("\\]", .parallelogramAlt), ("/]", .trapezoidAlt)]
+    case .ellipseOpen: [("-)", .ellipse)]
+    default: []
+    }
+  }
+
+  mutating func parseShape(ofNode id: String) -> (FlowchartNodeShape, String?) {
+    let shapes = openedShapes
+    guard let first = shapes.first, let closer = first.close.last else { return (.default, nil) }
+    let opener: Character = closer == "]" ? "[" : closer == ")" ? "(" : "{"
+    let opening = advance()
+
+    var label = ""
+    var openBrackets = 0
+    // Where the label ends if a bracket in it has no partner.
+    var firstEnd: (position: Int, shape: FlowchartNodeShape, label: String)?
+
+    while !isAtEnd, current.kind != .newline {
+      if firstEnd != nil, current.separatesNodes { break }
+      let token = advance()
+      label += token.lexeme
+      if token.isString { continue }
+      for character in token.lexeme { openBrackets += character == opener ? 1 : character == closer ? -1 : 0 }
+      // The lexer joins brackets, so `)]` can end a rectangle whose text ends with `)`.
+      guard let match = shapes.first(where: { label.hasSuffix($0.close) }) else { continue }
+      let isLast = openBrackets + match.close.count(where: { $0 == closer }) <= 0
+      guard isLast || firstEnd == nil else { continue }
+      let text = String(label.dropLast(match.close.count))
+      if isLast { return (match.shape, text) }
+      firstEnd = (position, match.shape, text)
     }
 
-    // Unclosed bracket — best effort
-    let label = labelParts.joined()
-    return (shape, label.isEmpty ? nil : label)
+    if let firstEnd {
+      position = firstEnd.position
+      return (firstEnd.shape, firstEnd.label)
+    }
+    diagnostics.append(.error(
+      "The label of '\(id)' is not closed; expected '\(first.close)'",
+      at: opening.range,
+      code: MermaidDiagnosticCode.syntaxError.rawValue
+    ))
+    return (first.shape, label.isEmpty ? nil : label)
+  }
+
+  /// `@{ shape: name, label: "Text" }`. A comma or a line break ends an entry.
+  mutating func parseProperties(ofNode id: String) -> (shape: FlowchartNodeShape?, label: String?) {
+    let opening = advance()
+    advance() // consume {
+    var shape: FlowchartNodeShape?
+    var label: String?
+
+    while !isAtEnd, current.kind != .braceClose {
+      let start = position
+      while !isAtEnd, ![.comma, .newline, .braceClose].contains(current.kind) { advance() }
+      let entry = tokens[start..<position]
+      if current.kind != .braceClose { advance() }
+
+      let parts = entry.map(\.lexeme).joined().split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+      switch (parts.first, parts.last) {
+      case ("label", let text?):
+        label = stripQuotes(text)
+      case ("shape", let name?):
+        shape = FlowchartNodeShape(name: name)
+        if shape == nil {
+          shape = .rectangle
+          diagnostics.append(.warning(
+            "Shape '\(name)' is not supported; a rectangle takes its place",
+            at: entry.content?.range ?? opening.range,
+            code: MermaidDiagnosticCode.unexpectedToken.rawValue
+          ))
+        }
+      default:
+        diagnostics.warnUnrecognized(entry)
+      }
+    }
+
+    if isAtEnd {
+      diagnostics.append(.error(
+        "The '@{' of '\(id)' is not closed; expected '}'",
+        at: opening.range,
+        code: MermaidDiagnosticCode.syntaxError.rawValue
+      ))
+    } else {
+      advance() // consume }
+    }
+    return (shape, label)
   }
 
   // MARK: - Arrow parsing
@@ -525,6 +549,7 @@ private struct FlowchartParserState {
     var endMarker: FlowchartEdgeMarker
     /// True for `--`, `==` and `-.`: a text comes next, and then a second arrow that ends it.
     let opensText: Bool
+    var id: String?
     var label: String?
     var range: SourceRange
 
@@ -549,8 +574,10 @@ private struct FlowchartParserState {
 
   /// An arrow with its text, which stands inside of it or behind it: `-- text -->` or `-->|text|`.
   mutating func tryParseArrow() -> Arrow? {
+    let id = parseEdgeId()
     guard var arrow = Arrow(current) else { return nil }
     let opening = advance()
+    arrow.id = id
 
     if arrow.opensText {
       if let end = endOfArrowText(arrow.style), let closing = Arrow(tokens[end]) {
@@ -572,6 +599,17 @@ private struct FlowchartParserState {
 
     arrow.label = tryParsePipeLabel() ?? arrow.label
     return arrow
+  }
+
+  /// `id@` directly before an arrow.
+  mutating func parseEdgeId() -> String? {
+    let start = position
+    guard let id = parseName(), current.kind == .at, let next = peek(ahead: 1), Arrow(next) != nil else {
+      position = start
+      return nil
+    }
+    advance()
+    return id
   }
 
   /// The position of the next complete arrow of this kind on the line. Everything before it is text.
@@ -619,60 +657,17 @@ private struct FlowchartParserState {
     advance() // consume 'subgraph'
     skipTrivia()
 
-    // Parse subgraph ID and optional title
-    var id = "subgraph_\(startPos.offset)"
-    var label: String?
-
-    // The next identifier is the subgraph ID
-    if case .identifier(let text) = current.kind {
-      id = text
-      advance()
-      skipTrivia()
-
-      // Check for [Title]
-      if case .bracketOpen = current.kind {
-        advance()
-        var titleParts: [String] = []
-        while !isAtEnd {
-          if case .bracketClose = current.kind {
-            advance()
-            break
-          }
-          if case .newline = current.kind { break }
-          titleParts.append(current.lexeme)
-          advance()
-        }
-        label = titleParts.joined()
-      }
-    } else if case .stringLiteral(let text) = current.kind {
-      // subgraph "Title"
-      id = stripQuotes(text)
-      label = id
-      advance()
-    }
-
-    skipToEndOfLine()
-    skipTriviaAndNewlines()
-
-    // Check for direction inside subgraph
-    var direction: FlowchartDirection?
-    if case .kwDirection = current.kind {
-      advance()
-      skipTrivia()
-      if case .identifier(let dirText) = current.kind {
-        direction = FlowchartDirection(rawValue: dirText.uppercased()) ?? FlowchartDirection(rawValue: dirText)
-        advance()
-      }
-      skipToEndOfLine()
-      skipTriviaAndNewlines()
-    }
+    let (id, label) = parseSubgraphName(offset: startPos.offset)
+    subgraphIds.insert(id)
+    skipUnrecognized()
 
     // Parse subgraph body
-    var nodeIds: [String] = []
+    var nodeIds = NodeIDs()
     var edges: [FlowchartEdge] = []
     var subgraphs: [FlowchartSubgraph] = []
+    var direction: FlowchartDirection?
 
-    parseBody(nodeIds: &nodeIds, edges: &edges, subgraphs: &subgraphs, terminator: .kwEnd)
+    parseBody(nodeIds: &nodeIds, edges: &edges, subgraphs: &subgraphs, direction: &direction, terminator: .kwEnd)
 
     // Expect end
     if case .kwEnd = current.kind {
@@ -692,11 +687,30 @@ private struct FlowchartParserState {
       id: id,
       label: label,
       direction: direction,
-      nodeIds: nodeIds,
+      nodeIds: nodeIds.inOrder,
       edges: edges,
       subgraphs: subgraphs,
       range: range
     )
+  }
+
+  /// `id`, `id [Title]` or `"Title"`. The ID can contain blanks.
+  mutating func parseSubgraphName(offset: Int) -> (id: String, label: String?) {
+    var name = ""
+    while !isEndOfHeader, current.kind != .bracketOpen { name += advance().lexeme }
+    name = name.trimmingCharacters(in: .whitespaces)
+
+    let title = stripQuotes(name)
+    var label = title == name ? nil : title
+    if case .bracketOpen = current.kind { label = parseShape(ofNode: title).1 }
+    return title.isEmpty ? ("subgraph_\(offset)", label ?? "") : (title, label)
+  }
+
+  var isEndOfHeader: Bool {
+    switch current.kind {
+    case .newline, .semicolon, .lineComment, .eof: true
+    default: false
+    }
   }
 
   // MARK: - Style statement parsing
@@ -731,7 +745,7 @@ private struct FlowchartParserState {
     skipTrivia()
 
     // Parse class name
-    guard let name = consumeIdentifierText() else {
+    guard let name = parseName() else {
       skipToEndOfLine()
       return
     }
@@ -774,7 +788,7 @@ private struct FlowchartParserState {
     // First, consume the comma-separated node IDs
     while !isAtEnd && !isEndOfStatement() {
       skipTrivia()
-      if let id = consumeIdentifierText() {
+      if let id = parseName() {
         nodeIdList.append(id)
         // Check for comma (no space allowed between IDs in the comma list)
         if case .comma = current.kind {
@@ -791,7 +805,7 @@ private struct FlowchartParserState {
     // Try to consume one more identifier as the class name
     skipTrivia()
     if !isAtEnd && !isEndOfStatement() {
-      if let className = consumeIdentifierText() {
+      if let className = parseName() {
         nodeIdList.append(className)
       }
     }
@@ -879,7 +893,7 @@ private struct FlowchartParserState {
     skipTrivia()
 
     // Parse node ID
-    guard let nodeId = consumeIdentifierText() else {
+    guard let nodeId = parseName() else {
       skipToEndOfLine()
       return
     }
@@ -899,7 +913,7 @@ private struct FlowchartParserState {
         tooltip = stripQuotes(ttText)
         advance()
       }
-    } else if let callbackName = consumeIdentifierText() {
+    } else if let callbackName = parseName() {
       // Callback
       action = .callback(callbackName)
       skipTrivia()
@@ -961,28 +975,34 @@ private struct FlowchartParserState {
     return properties
   }
 
-  /// Consume an identifier token and return its text, or return nil.
-  mutating func consumeIdentifierText() -> String? {
-    if case .identifier(let text) = current.kind {
-      advance()
-      return text
-    }
-    return nil
-  }
-
   // MARK: - Helpers
 
-  mutating func registerNode(_ node: FlowchartNode) {
-    // Last-wins: if the new node has a shape or label, it overrides the existing one.
-    if allNodes[node.id] != nil {
-      if node.shape != .default || node.label != nil {
-        // New declaration has explicit shape/label — override
-        allNodes[node.id] = node
+  /// Adds nodes to the diagram and to the subgraph around them. The name of a subgraph is not a node.
+  mutating func register(_ nodes: [FlowchartNode], in nodeIds: inout NodeIDs) {
+    for node in nodes {
+      if subgraphIds.contains(node.id) {
+        classApplications += node.styleClasses.map { ClassApplication(nodeIds: [node.id], className: $0, range: node.range) }
+        continue
       }
-      // Otherwise keep existing (implicit reference from edge)
-    } else {
-      allNodes[node.id] = node
+      registerNode(node)
+      nodeIds.insert(node.id)
     }
+  }
+
+  mutating func registerNode(_ node: FlowchartNode) {
+    guard let known = allNodes[node.id] else {
+      allNodes[node.id] = node
+      allNodeIds.insert(node.id)
+      return
+    }
+    // The last shape and the last label win. A bare name, as in an edge, has neither.
+    allNodes[node.id] = FlowchartNode(
+      id: node.id,
+      label: node.label ?? known.label,
+      shape: node.shape == .default ? known.shape : node.shape,
+      styleClasses: known.styleClasses + node.styleClasses.filter { !known.styleClasses.contains($0) },
+      range: node.shape == .default && node.label == nil ? known.range : node.range
+    )
   }
 
   func isEndOfStatement() -> Bool {
@@ -996,13 +1016,11 @@ private struct FlowchartParserState {
     }
   }
 
-  func isAccessibilityStatement() -> Bool {
-    switch current.kind {
-    case .kwAccTitle, .kwAccDescr, .kwAccDescrMultiline:
-      return true
-    default:
-      return false
-    }
+  /// Skips the rest of the statement, and warns if that leaves something out.
+  mutating func skipUnrecognized() {
+    let first = position
+    skipToEndOfLine()
+    diagnostics.warnUnrecognized(tokens[first..<position])
   }
 
   mutating func skipToEndOfLine() {
@@ -1016,32 +1034,50 @@ private struct FlowchartParserState {
     }
   }
 
-  func tokenKindMatches(_ a: MermaidTokenKind, _ b: MermaidTokenKind) -> Bool {
-    switch (a, b) {
-    case (.kwEnd, .kwEnd): return true
-    case (.bracketClose, .bracketClose): return true
-    case (.parenClose, .parenClose): return true
-    case (.braceClose, .braceClose): return true
-    case (.parenBracketClose, .parenBracketClose): return true
-    case (.doubleBracketClose, .doubleBracketClose): return true
-    case (.bracketParenClose, .bracketParenClose): return true
-    case (.doubleParenClose, .doubleParenClose): return true
-    case (.tripleParenClose, .tripleParenClose): return true
-    case (.doubleBraceClose, .doubleBraceClose): return true
-    case (.slashBracketClose, .slashBracketClose): return true
-    case (.backslashBracketClose, .backslashBracketClose): return true
-    case (.ellipseClose, .ellipseClose): return true
-    case (.pipe, .pipe): return true
-    case (.newline, .newline): return true
-    case (.eof, .eof): return true
-    default: return false
+  /// The text of `"text"` or `"`text`"`.
+  func stripQuotes(_ s: String) -> String {
+    for quote in ["\"`", "\""] where s.count >= 2 * quote.count {
+      if s.hasPrefix(quote), s.hasSuffix(String(quote.reversed())) {
+        return String(s.dropFirst(quote.count).dropLast(quote.count))
+      }
+    }
+    return s
+  }
+}
+
+/// The IDs of nodes, each once, in the order of their first use.
+private struct NodeIDs {
+  private(set) var inOrder: [String] = []
+  private var known: Set<String> = []
+
+  mutating func insert(_ id: String) {
+    if known.insert(id).inserted { inOrder.append(id) }
+  }
+}
+
+private extension MermaidToken {
+  var isString: Bool {
+    switch kind {
+    case .stringLiteral, .markdownStringLiteral: true
+    default: false
     }
   }
 
-  func stripQuotes(_ s: String) -> String {
-    if s.hasPrefix("\"") && s.hasSuffix("\"") && s.count >= 2 {
-      return String(s.dropFirst().dropLast())
+  /// Whether another node can come next.
+  var separatesNodes: Bool {
+    switch kind {
+    case .arrow, .ampersand, .semicolon: true
+    default: false
     }
-    return s
+  }
+
+  /// Whether this token can be a part of a name.
+  var isPartOfName: Bool {
+    switch kind {
+    case .integerLiteral, .floatLiteral, .colorLiteral, .minus, .plus, .asterisk, .hash, .dollar: true
+    case .unknown: lexeme != "<"
+    case .arrow: false
+    default: lexeme.unicodeScalars.first.map { $0 == "_" || $0.properties.isAlphabetic } ?? false // a word, also a keyword
+    }
   }
 }
