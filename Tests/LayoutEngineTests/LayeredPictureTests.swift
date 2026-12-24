@@ -350,6 +350,31 @@ final class LayeredPictureTests: XCTestCase {
         }
     }
 
+    /// A flag has a notch on the left. A line that comes from below or above must not end there.
+    func test_linesDoNotMeetTheNotchOfAFlag() {
+        let flag = LayoutNode(id: "B", width: 100, height: 60, shape: .asymmetric)
+        let label = LabelSize(width: 90, height: 16)
+        for direction in [.topToBottom, .bottomToTop] as [LayoutFlowDirection] {
+            let picture = draw([box("A"), flag], ["1", "2", "3"].map { arrow("A>B", id: $0, label: label) }, LayoutOptions(direction: direction))
+            for edge in picture.result.edges {
+                let (end, before) = (edge.points.last!, edge.points[edge.points.count - 2])
+                XCTAssertEqual(end.x, before.x, accuracy: 0.01, "\(direction) \(edge.id)")
+                XCTAssertEqual(end.y, direction == .topToBottom ? picture.frame("B").minY : picture.frame("B").maxY, accuracy: 0.01)
+            }
+        }
+    }
+
+    /// Four loops at one box spread over its whole side, but a circle is not as long as its frame.
+    func test_loopsMeetTheShapeInsideItsFrame() {
+        for (shape, width, height) in [(.asymmetric, 100, 60), (.circle, 200, 40), (.circle, 40, 200)] as [(NodeShape, Double, Double)] {
+            for direction in [.topToBottom, .leftToRight] as [LayoutFlowDirection] {
+                let node = LayoutNode(id: "A", width: width, height: height, shape: shape)
+                let picture = draw([node], (1...4).map { arrow("A>A", id: "\($0)") }, LayoutOptions(direction: direction))
+                XCTAssertEqual(picture.problems, [], "\(shape) \(width) \(direction)")
+            }
+        }
+    }
+
     func test_arrowToAnUnknownBoxHasNoLine() {
         let picture = draw([box("A")], [arrow("A>nowhere")])
         XCTAssertEqual(picture.line("A>nowhere"), [])

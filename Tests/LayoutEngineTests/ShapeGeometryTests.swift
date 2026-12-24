@@ -4,10 +4,6 @@ import XCTest
 final class ShapeGeometryTests: XCTestCase {
 
     private let accuracy = 1e-6
-    private let shapes: [NodeShape] = [
-        .rectangle, .roundedRect, .stadium, .circle, .ellipse, .diamond, .hexagon, .parallelogram, .parallelogramAlt,
-        .trapezoid, .trapezoidAlt, .subroutine, .cylindrical, .doubleCircle, .asymmetric, .bar,
-    ]
 
     // MARK: - SG-01: Rectangle
 
@@ -202,7 +198,7 @@ final class ShapeGeometryTests: XCTestCase {
         let size = Size(width: 80, height: 40)
         let outside = Point(x: 200, y: 50)
 
-        for shape in shapes {
+        for shape in allShapes {
             let result = shape.geometry.intersect(center: center, size: size, outsidePoint: outside)
             XCTAssertLessThanOrEqual(result.x, outside.x, "Shape \(shape) intersection x should be <= outside x")
             XCTAssertGreaterThanOrEqual(result.x, center.x - size.width / 2, "Shape \(shape) intersection x should be >= left edge")
@@ -213,7 +209,7 @@ final class ShapeGeometryTests: XCTestCase {
 
     func test_SG17_onTheLineToTheMiddle() {
         let center = Point(x: 7, y: -3)
-        for shape in shapes {
+        for shape in allShapes {
             for size in [Size(width: 80, height: 40), Size(width: 40, height: 80), Size(width: 60, height: 60)] {
                 for distance in [1.1, 2, 30] {
                     for step in 0..<48 {
@@ -241,7 +237,7 @@ final class ShapeGeometryTests: XCTestCase {
     // MARK: - SG-18: Each shape fills its box
 
     func test_SG18_fillsItsBox() {
-        for shape in shapes {
+        for shape in allShapes {
             for size in [Size(width: 80, height: 40), Size(width: 40, height: 80)] {
                 let border = (0..<3600).map { step in
                     let angle = Double(step) * .pi / 1800

@@ -26,7 +26,7 @@ struct SelfLoops {
     for (number, loop) in box.loops.enumerated() {
       let share = Double(number + 1) / Double(box.loops.count + 1)
       breadth = Double(number + 2) * spacing.edgeSpacing
-      lines.append(Line(edge: loop.edge, halfSpan: box.extent.depth / 2 * share, reach: breadth))
+      lines.append(Line(edge: loop.edge, halfSpan: box.loopReach * share, reach: breadth))
     }
     let labels = box.loops.compactMap { loop in loop.text.map { (edge: loop.edge, extent: $0) } }
     guard !labels.isEmpty else { return }

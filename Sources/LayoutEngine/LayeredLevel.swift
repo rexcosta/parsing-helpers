@@ -19,6 +19,8 @@ struct LayeredLevel {
     var layer: Int
     /// How far from the middle of its side an arrow can meet the box.
     var reach: Double
+    /// The same for the side along the flow, where the loops are.
+    var loopReach: Double
     var loops: [Loop] = []
   }
 
