@@ -22,10 +22,9 @@ enum NodeDrawing {
     }
   }
 
+  /// The frame of a group and its title, without the nodes inside.
   static func drawGroup(_ node: PositionedNode, in context: inout GraphicsContext,
-                        style: DiagramStyle, labelText: String?,
-                        nodeLabels: [String: String], edgeLabels: [String: String],
-                        edges: [PositionedEdge]) {
+                        style: DiagramStyle, labelText: String?) {
     // Group background
     let bgPath = Path(roundedRect: CGRect(x: node.x, y: node.y, width: node.width, height: node.height),
                       cornerRadius: style.groupCornerRadius)
@@ -47,24 +46,6 @@ enum NodeDrawing {
       )
       let labelY = node.y + style.groupCornerRadius + style.nodeFontSize / 2
       context.draw(resolved, at: CGPoint(x: node.x + node.width / 2, y: labelY), anchor: .center)
-    }
-
-    // Child edges
-    for edge in edges {
-      EdgeDrawing.draw(edge, in: &context, style: style)
-      if let label = edge.label, let text = edgeLabels[edge.id] {
-        EdgeDrawing.drawLabel(label, text: text, in: &context, style: style)
-      }
-    }
-
-    // Children
-    for child in node.children {
-      if child.children.isEmpty {
-        NodeDrawing.draw(child, in: &context, style: style, labelText: nodeLabels[child.id])
-      } else {
-        NodeDrawing.drawGroup(child, in: &context, style: style, labelText: nodeLabels[child.id],
-                              nodeLabels: nodeLabels, edgeLabels: edgeLabels, edges: [])
-      }
     }
   }
 }

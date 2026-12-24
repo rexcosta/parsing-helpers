@@ -14,26 +14,31 @@ public enum DiagramRenderer {
     nodeLabels: [String: String] = [:],
     edgeLabels: [String: String] = [:]
   ) {
-    // 1. Root-level edges
+    // A group comes before everything inside it, so it hides nothing.
+    var groups: [PositionedNode] = [], boxes: [PositionedNode] = []
+    var rest = Array(result.nodes.reversed())
+    while let node = rest.popLast() {
+      if node.children.isEmpty {
+        boxes.append(node)
+      } else {
+        groups.append(node)
+        rest += node.children.reversed()
+      }
+    }
+
+    for group in groups {
+      NodeDrawing.drawGroup(group, in: &context, style: style, labelText: nodeLabels[group.id])
+    }
     for edge in result.edges {
       EdgeDrawing.draw(edge, in: &context, style: style)
     }
-
-    // 2. Root-level edge labels
     for edge in result.edges {
       if let label = edge.label, let text = edgeLabels[edge.id] {
         EdgeDrawing.drawLabel(label, text: text, in: &context, style: style)
       }
     }
-
-    // 3. Nodes (groups and leaf nodes)
-    for node in result.nodes {
-      if node.children.isEmpty {
-        NodeDrawing.draw(node, in: &context, style: style, labelText: nodeLabels[node.id])
-      } else {
-        NodeDrawing.drawGroup(node, in: &context, style: style, labelText: nodeLabels[node.id],
-                              nodeLabels: nodeLabels, edgeLabels: edgeLabels, edges: [])
-      }
+    for box in boxes {
+      NodeDrawing.draw(box, in: &context, style: style, labelText: nodeLabels[box.id])
     }
   }
 }

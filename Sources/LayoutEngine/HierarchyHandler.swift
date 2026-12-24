@@ -1,102 +1,298 @@
-/// Handles hierarchical layout: bottom-up sizing, then top-down positioning.
-enum HierarchyHandler {
+/// Lays out a graph with nested groups.
+///
+/// Every group is a level of its own. A group is as large as its content, so the levels are laid out from the inside out.
+/// An arrow that goes in or out of a group has one piece in each level that it passes.
+struct HierarchyHandler {
 
-  typealias FlatLayoutFn = (LayoutGraph) -> LayoutResult
+  /// A box, or a group with its content. Number 0 is the whole graph, and every group comes before its content.
+  private struct Item {
+    var node: LayoutNode
+    var parent: Int
+    var depth: Int
+    var children: [Int] = []
+    var size: Size
+    /// The corner of the item in the picture.
+    var corner = Point(x: 0, y: 0)
 
-  static func layout(_ graph: LayoutGraph, algorithm: @escaping FlatLayoutFn) -> LayoutResult {
-    if !hasGroups(graph.nodes) {
-      return algorithm(graph)
+    // Groups only.
+    var options: LayoutOptions
+    /// Whether an arrow goes through the border.
+    var isCrossed = false
+    var layers: [String: Int] = [:]
+    var content = LayeredLevel.Result()
+    /// Where the content begins, from the corner of the group.
+    var inset = Point(x: 0, y: 0)
+  }
+
+  /// The part of an arrow in one level, in the direction of the arrow. `nil` stands for the border of the level.
+  private struct Piece {
+    var level: Int
+    var from: Int?
+    var to: Int?
+  }
+
+  private struct Arrow {
+    var edge: LayoutEdge
+    /// `nil` if there is no such box.
+    var source: Int?
+    var target: Int?
+    var pieces: [Piece] = []
+    /// The piece in the level that holds both ends. The text belongs to it.
+    var main = 0
+    /// Whether the arrow points against the flow.
+    var isReversed = false
+  }
+
+  private var items: [Item]
+  private var arrows: [Arrow] = []
+  /// The arrows that have a piece in each level, or are loops there.
+  private var arrowsOfLevel: [[Int]] = []
+  private let customGeometries: [String: any ShapeGeometry]
+
+  static func layout(_ graph: LayoutGraph, customGeometries: [String: any ShapeGeometry]) -> LayoutResult {
+    var handler = HierarchyHandler(graph, customGeometries: customGeometries)
+    return handler.layout()
+  }
+
+  private init(_ graph: LayoutGraph, customGeometries: [String: any ShapeGeometry]) {
+    self.customGeometries = customGeometries
+    let root = LayoutNode(id: "", width: 0, height: 0, shape: .rectangle, children: graph.nodes, edges: graph.edges)
+    items = [Item(node: root, parent: -1, depth: 0, size: Size(width: 0, height: 0), options: graph.options)]
+    var open = graph.nodes.reversed().map { (node: $0, parent: 0) }
+    while let (node, parent) = open.popLast() {
+      let number = items.count
+      items[parent].children.append(number)
+      items.append(Item(
+        node: node, parent: parent, depth: items[parent].depth + 1,
+        size: Size(width: node.width, height: node.height), options: graph.options
+      ))
+      for child in node.children.reversed() { open.append((child, number)) }
     }
 
-    let (sizedNodes, innerResults) = sizeGroups(
-      nodes: graph.nodes, options: graph.options, algorithm: algorithm
-    )
-
-    let rootGraph = LayoutGraph(nodes: sizedNodes, edges: graph.edges, options: graph.options)
-    let rootResult = algorithm(rootGraph)
-
-    let finalNodes = absolutize(rootResult.nodes, innerResults: innerResults, options: graph.options)
-
-    return LayoutResult(nodes: finalNodes, edges: rootResult.edges, size: rootResult.size)
+    let numbers = Dictionary(items.indices.dropFirst().map { (items[$0].node.id, $0) }, uniquingKeysWith: { first, _ in first })
+    for item in items {
+      arrows += item.node.edges.map { Arrow(edge: $0, source: numbers[$0.source], target: numbers[$0.target]) }
+    }
+    arrowsOfLevel = Array(repeating: [], count: items.count)
+    for number in arrows.indices { findPieces(of: number) }
   }
 
-  private static func hasGroups(_ nodes: [LayoutNode]) -> Bool {
-    nodes.contains { !$0.children.isEmpty }
+  private mutating func layout() -> LayoutResult {
+    let groups = items.indices.filter { !items[$0].children.isEmpty }
+    for group in groups { prepare(group) }
+    for group in groups.reversed() { layOut(group) }
+    for group in groups { placeChildren(of: group) }
+    return result()
   }
 
-  private static func sizeGroups(
-    nodes: [LayoutNode],
-    options: LayoutOptions,
-    algorithm: FlatLayoutFn
-  ) -> ([LayoutNode], [String: LayoutResult]) {
-    var sizedNodes: [LayoutNode] = []
-    var innerResults: [String: LayoutResult] = [:]
+  // MARK: - Pieces
 
-    for node in nodes {
-      if node.children.isEmpty {
-        sizedNodes.append(node)
+  private mutating func findPieces(of number: Int) {
+    guard let source = arrows[number].source, let target = arrows[number].target else { return }
+    if source == target {
+      arrowsOfLevel[items[source].parent].append(number)
+      return
+    }
+    var leaving: [Piece] = [], entering: [Piece] = []
+    var a = source, b = target
+    var main: Piece?
+    while main == nil {
+      let around = (a: items[a].parent, b: items[b].parent)
+      if around.a == around.b {
+        main = Piece(level: around.a, from: a, to: b)
+      } else if items[a].depth >= items[b].depth {
+        if around.a == b {
+          main = Piece(level: b, from: a, to: nil)
+        } else {
+          leaving.append(Piece(level: around.a, from: a, to: nil))
+          a = around.a
+        }
+      } else if around.b == a {
+        main = Piece(level: a, from: nil, to: b)
       } else {
-        let (sizedChildren, childInnerResults) = sizeGroups(
-          nodes: node.children, options: options, algorithm: algorithm
-        )
-        innerResults.merge(childInnerResults) { _, new in new }
-
-        let groupOptions = resolveOptions(node: node, parent: options)
-        let innerGraph = LayoutGraph(nodes: sizedChildren, edges: node.edges, options: groupOptions)
-        let innerResult = algorithm(innerGraph)
-
-        innerResults[node.id] = innerResult
-
-        let padding = (node.options?.spacing?.groupPadding ?? options.spacing.groupPadding)
-        let groupWidth = innerResult.size.width + padding * 2
-        let groupHeight = innerResult.size.height + padding * 2
-
-        var sizedNode = node
-        sizedNode.width = groupWidth
-        sizedNode.height = groupHeight
-        sizedNode.children = []
-        sizedNodes.append(sizedNode)
+        entering.append(Piece(level: around.b, from: nil, to: b))
+        b = around.b
       }
     }
-
-    return (sizedNodes, innerResults)
+    for piece in leaving + entering { items[piece.level].isCrossed = true }
+    arrows[number].pieces = leaving + [main!] + entering.reversed()
+    arrows[number].main = leaving.count
+    for piece in arrows[number].pieces { arrowsOfLevel[piece.level].append(number) }
   }
 
-  private static func resolveOptions(node: LayoutNode, parent: LayoutOptions) -> LayoutOptions {
-    var opts = parent
-    if let dir = node.options?.direction { opts.direction = dir }
-    if let spacing = node.options?.spacing { opts.spacing = spacing }
-    return opts
+  // MARK: - From the outside in: direction and layers
+
+  private mutating func prepare(_ group: Int) {
+    if group > 0 {
+      let own = items[group].node.options
+      var options = items[items[group].parent].options
+      // An arrow that comes through the border arrives on the side where the flow around the group comes in.
+      if let direction = own?.direction, !items[group].isCrossed { options.direction = direction }
+      if let spacing = own?.spacing { options.spacing = spacing }
+      items[group].options = options
+    }
+
+    var edges: [InternalEdge] = [], numbers: [Int] = []
+    for number in arrowsOfLevel[group] where !arrows[number].pieces.isEmpty {
+      let main = arrows[number].pieces[arrows[number].main]
+      guard main.level == group, let from = main.from, let to = main.to else { continue }
+      edges.append(InternalEdge(id: arrows[number].edge.id, source: items[from].node.id, target: items[to].node.id))
+      numbers.append(number)
+    }
+    let nodes = items[group].children.map { items[$0].node.id }
+    let strategy = (items[group].options.layeredOptions ?? .default).cycleBreaking
+    CycleBreaker.breakCycles(nodes: nodes, edges: &edges, strategy: strategy)
+    for (number, edge) in zip(numbers, edges) { arrows[number].isReversed = edge.reversed }
+    items[group].layers = LayerAssigner.assign(nodes: nodes, edges: edges)
   }
 
-  private static func absolutize(
-    _ nodes: [PositionedNode],
-    innerResults: [String: LayoutResult],
-    options: LayoutOptions
-  ) -> [PositionedNode] {
-    nodes.map { node in
-      guard let innerResult = innerResults[node.id] else { return node }
+  // MARK: - From the inside out: content and size
 
-      let padding = options.spacing.groupPadding
-      let children = innerResult.nodes.map { child in
-        offsetNode(child, dx: node.x + padding, dy: node.y + padding)
-      }
-      let absoluteChildren = absolutize(children, innerResults: innerResults, options: options)
-
-      return PositionedNode(
-        id: node.id, x: node.x, y: node.y,
-        width: node.width, height: node.height,
-        shape: node.shape, children: absoluteChildren
+  private mutating func layOut(_ group: Int) {
+    let options = items[group].options, direction = options.direction
+    let children = items[group].children
+    let boxNumbers = Dictionary(uniqueKeysWithValues: zip(children, children.indices))
+    var boxes = children.map { child in
+      LayeredLevel.Box(
+        extent: direction.extent(items[child].size), layer: items[group].layers[items[child].node.id] ?? 0,
+        reach: reach(of: child, direction: direction)
       )
     }
+    var links: [LayeredLevel.Link] = []
+    for number in arrowsOfLevel[group] {
+      let arrow = arrows[number]
+      let text = arrow.edge.label.map { direction.extent(Size(width: $0.width, height: $0.height)) }
+      guard let place = arrow.pieces.firstIndex(where: { $0.level == group }) else {
+        boxes[boxNumbers[arrow.source!]!].loops.append(.init(edge: number, text: text))
+        continue
+      }
+      func end(_ item: Int?, of whole: Int?) -> LayeredLevel.End {
+        guard let item else { return .border }
+        return .box(boxNumbers[item]!, port: item == whole ? nil : port(of: number, in: item))
+      }
+      let from = end(arrow.pieces[place].from, of: arrow.source), to = end(arrow.pieces[place].to, of: arrow.target)
+      links.append(LayeredLevel.Link(
+        edge: number, source: arrow.source!, target: arrow.target!,
+        from: arrow.isReversed ? to : from, to: arrow.isReversed ? from : to,
+        text: place == arrow.main ? text : nil, isReversed: arrow.isReversed
+      ))
+    }
+
+    let title = group > 0 ? items[group].node.label : nil
+    let obstacle = title.flatMap { title in
+      direction.isVertical ? LayeredLevel.Title(breadth: title.width, isAtStart: direction == .topToBottom) : nil
+    }
+    let content = LayeredLevel.layout(boxes: boxes, links: links, title: obstacle, options: options)
+    let size = direction.size(content.extent)
+    items[group].content = content
+    if group > 0 {
+      let padding = options.spacing.groupPadding
+      items[group].size = Size(
+        width: max(size.width, title?.width ?? 0) + 2 * padding, height: size.height + 2 * padding + (title?.height ?? 0)
+      )
+      items[group].inset = Point(x: (items[group].size.width - size.width) / 2, y: padding + (title?.height ?? 0))
+    } else {
+      items[group].size = size
+    }
   }
 
-  private static func offsetNode(_ node: PositionedNode, dx: Double, dy: Double) -> PositionedNode {
-    PositionedNode(
-      id: node.id, x: node.x + dx, y: node.y + dy,
-      width: node.width, height: node.height,
-      shape: node.shape,
-      children: node.children.map { offsetNode($0, dx: dx, dy: dy) }
-    )
+  /// Where an arrow goes through the border of a group, from the middle of the side.
+  private func port(of arrow: Int, in group: Int) -> Double {
+    let item = items[group], place = item.content.ports[arrow]!
+    return item.options.direction.isVertical
+      ? item.inset.x + place - item.size.width / 2
+      : item.inset.y + place - item.size.height / 2
+  }
+
+  /// How far from the middle of its side an arrow can meet a box. A circle is not as wide as its frame.
+  private func reach(of item: Int, direction: LayoutFlowDirection) -> Double {
+    let node = items[item].node, size = items[item].size, center = Point(x: 0, y: 0)
+    let outside = direction.isVertical ? Point(x: size.width + 1, y: 0) : Point(x: 0, y: size.height + 1)
+    let border = (customGeometries[node.id] ?? node.shape.geometry).intersect(center: center, size: size, outsidePoint: outside)
+    return min(center.distance(to: border), direction.extent(size).breadth / 2)
+  }
+
+  // MARK: - From the outside in: places
+
+  private mutating func placeChildren(of group: Int) {
+    let direction = items[group].options.direction
+    for (child, spot) in zip(items[group].children, items[group].content.boxes) {
+      let extent = direction.extent(items[child].size)
+      let far = LayeredLevel.Spot(across: spot.across + extent.breadth, along: spot.along + extent.depth)
+      let corners = (point(spot, in: group), point(far, in: group))
+      items[child].corner = Point(x: min(corners.0.x, corners.1.x), y: min(corners.0.y, corners.1.y))
+    }
+  }
+
+  /// The place in the picture.
+  private func point(_ spot: LayeredLevel.Spot, in group: Int) -> Point {
+    let item = items[group], depth = item.content.extent.depth
+    let x = item.corner.x + item.inset.x, y = item.corner.y + item.inset.y
+    return switch item.options.direction {
+    case .topToBottom: Point(x: x + spot.across, y: y + spot.along)
+    case .bottomToTop: Point(x: x + spot.across, y: y + depth - spot.along)
+    case .leftToRight: Point(x: x + spot.along, y: y + spot.across)
+    case .rightToLeft: Point(x: x + depth - spot.along, y: y + spot.across)
+    }
+  }
+
+  private func result() -> LayoutResult {
+    var nodes: [PositionedNode?] = Array(repeating: nil, count: items.count)
+    for number in items.indices.dropFirst().reversed() {
+      let item = items[number]
+      nodes[number] = PositionedNode(
+        id: item.node.id, x: item.corner.x, y: item.corner.y, width: item.size.width, height: item.size.height,
+        shape: item.node.shape, children: item.children.map { nodes[$0]! }
+      )
+    }
+    return LayoutResult(nodes: items[0].children.map { nodes[$0]! }, edges: arrows.indices.map(positioned), size: items[0].size)
+  }
+
+  private func positioned(_ number: Int) -> PositionedEdge {
+    let arrow = arrows[number]
+    var edge = PositionedEdge(id: arrow.edge.id, source: arrow.edge.source, target: arrow.edge.target, points: [], label: nil)
+    guard let source = arrow.source else { return edge }
+
+    var level = items[source].parent
+    if arrow.pieces.isEmpty {
+      edge.points = items[level].content.routes[number]?.map { point($0, in: level) } ?? []
+    } else {
+      for piece in arrow.pieces {
+        let points = items[piece.level].content.routes[number]!.map { point($0, in: piece.level) }
+        edge.points += arrow.isReversed ? points.reversed() : points
+      }
+      let main = arrow.pieces[arrow.main]
+      level = main.level
+      // An arrow between a group and its own content begins or ends at the border of the group.
+      if main.from == nil { edge.points.insert(borderPoint(behind: edge.points.first!, of: level, isStart: true), at: 0) }
+      if main.to == nil { edge.points.append(borderPoint(behind: edge.points.last!, of: level, isStart: false)) }
+    }
+    edge.points = EdgeRouter.simplified(edge.points)
+    if let label = arrow.edge.label, let spot = items[level].content.texts[number] {
+      let middle = point(spot, in: level)
+      edge.label = PositionedLabel(x: middle.x, y: middle.y, width: label.width, height: label.height)
+    }
+    return edge
+  }
+
+  /// The place on the border of a group, straight on from the border of its content.
+  private func borderPoint(behind point: Point, of group: Int, isStart: Bool) -> Point {
+    let corner = items[group].corner, size = items[group].size
+    return switch items[group].options.direction {
+    case .topToBottom: Point(x: point.x, y: isStart ? corner.y : corner.y + size.height)
+    case .bottomToTop: Point(x: point.x, y: isStart ? corner.y + size.height : corner.y)
+    case .leftToRight: Point(x: isStart ? corner.x : corner.x + size.width, y: point.y)
+    case .rightToLeft: Point(x: isStart ? corner.x + size.width : corner.x, y: point.y)
+    }
+  }
+}
+
+extension LayoutFlowDirection {
+  fileprivate func extent(_ size: Size) -> LayeredLevel.Extent {
+    isVertical ? .init(breadth: size.width, depth: size.height) : .init(breadth: size.height, depth: size.width)
+  }
+
+  fileprivate func size(_ extent: LayeredLevel.Extent) -> Size {
+    isVertical ? Size(width: extent.breadth, height: extent.depth) : Size(width: extent.depth, height: extent.breadth)
   }
 }

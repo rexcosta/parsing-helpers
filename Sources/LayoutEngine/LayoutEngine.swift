@@ -21,9 +21,11 @@ public struct LayoutEngine: LayoutEngineProtocol, Sendable {
     _ graph: LayoutGraph,
     customGeometries: [String: any ShapeGeometry] = [:]
   ) -> LayoutResult {
+    let graph = graph.withUniqueIDs()
+
     // 1. Run primary algorithm
     var result = switch graph.options.algorithm {
-    case .layered: LayeredAlgorithm.layout(graph)
+    case .layered: LayeredAlgorithm.layout(graph, customGeometries: customGeometries)
     case .stress:  StressAlgorithm.layout(graph)
     case .force:   ForceAlgorithm.layout(graph)
     case .mrtree:  MRTreeAlgorithm.layout(graph)
@@ -38,6 +40,6 @@ public struct LayoutEngine: LayoutEngineProtocol, Sendable {
     }
 
     // 3. Trim edges to node boundaries
-    return EdgeTrimmer.trim(result, graph: graph, customGeometries: customGeometries)
+    return EdgeTrimmer.trim(result, customGeometries: customGeometries)
   }
 }

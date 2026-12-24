@@ -1,0 +1,278 @@
+import XCTest
+@testable import LayoutEngine
+
+// MARK: - Short ways to write a graph
+
+func box(_ id: String, _ width: Double = 80, _ height: Double = 40) -> LayoutNode {
+    LayoutNode(id: id, width: width, height: height, shape: .rectangle)
+}
+
+func group(
+    _ id: String, title: LabelSize? = nil, options: NodeOptions? = nil,
+    _ children: [LayoutNode], _ arrows: [LayoutEdge] = []
+) -> LayoutNode {
+    LayoutNode(id: id, width: 0, height: 0, shape: .rectangle, label: title, children: children, edges: arrows, options: options)
+}
+
+/// An arrow from a text such as "A>B". The text is also its id.
+func arrow(_ text: String, id: String? = nil, label: LabelSize? = nil) -> LayoutEdge {
+    let ends = text.split(separator: ">").map(String.init)
+    return LayoutEdge(id: id ?? text, source: ends[0], target: ends[1], label: label)
+}
+
+func draw(_ nodes: [LayoutNode], _ arrows: [LayoutEdge], _ options: LayoutOptions = .default) -> Picture {
+    Picture(LayoutGraph(nodes: nodes, edges: arrows, options: options))
+}
+
+/// Plain boxes and arrows from texts. An arrow with a star has a text. The ids of the arrows are their numbers.
+/// `boxes` names boxes without an arrow, one letter for each.
+func draw(texts arrows: [String], boxes: String = "") -> Picture {
+    let plain = arrows.map { $0.filter { $0 != "*" } }
+    let ends = Set(plain.flatMap { $0.split(separator: ">").map(String.init) } + boxes.map(String.init))
+    return draw(ends.sorted().map { box($0) }, arrows.indices.map { number in
+        arrow(plain[number], id: "\(number)", label: arrows[number].hasSuffix("*") ? LabelSize(width: 60, height: 16) : nil)
+    })
+}
+
+// MARK: - Picture
+
+/// A laid out graph, with checks on what a person would see.
+struct Picture {
+    let result: LayoutResult
+    /// All boxes and groups by id, nested ones too.
+    private(set) var boxes: [String: PositionedNode] = [:]
+    /// The groups around each box, by id.
+    private(set) var groups: [String: [String]] = [:]
+    /// All ids in the order of the picture.
+    private(set) var ids: [String] = []
+
+    init(_ graph: LayoutGraph) {
+        self.init(LayoutEngine().layout(graph))
+    }
+
+    init(_ result: LayoutResult) {
+        self.result = result
+        collect(result.nodes, inside: [])
+    }
+
+    private mutating func collect(_ nodes: [PositionedNode], inside: [String]) {
+        for node in nodes {
+            ids.append(node.id)
+            boxes[node.id] = node
+            groups[node.id] = inside
+            collect(node.children, inside: inside + [node.id])
+        }
+    }
+
+    func frame(_ id: String) -> CGRect { boxes[id]!.frame }
+    func line(_ id: String) -> [Point] { result.edges.first { $0.id == id }!.points }
+    func text(_ id: String) -> CGRect { result.edges.first { $0.id == id }!.label!.frame }
+
+    /// How often two arrows cross.
+    func crossings(_ a: String, _ b: String) -> Int {
+        let other = result.edges.first { $0.id == b }!.segments
+        return result.edges.first { $0.id == a }!.segments.reduce(0) { sum, segment in sum + other.count { segment.crosses($0) } }
+    }
+
+    /// How often these arrows cross each other.
+    func crossings(among ids: [String]) -> Int {
+        ids.enumerated().reduce(0) { sum, first in ids[(first.offset + 1)...].reduce(sum) { $0 + crossings(first.element, $1) } }
+    }
+
+    // MARK: Problems
+
+    /// Everything that is wrong with the picture, in words.
+    var problems: [String] {
+        overlaps + lostLines + crossings + hiddenTexts + sharedLines + outside
+    }
+
+    /// Boxes on top of each other, and boxes that stick out of their group.
+    private var overlaps: [String] {
+        var found: [String] = []
+        for (n, a) in ids.enumerated() {
+            for b in ids[(n + 1)...] where groups[a] == groups[b] && frame(a).covers(frame(b)) {
+                found.append("\(a) and \(b) overlap")
+            }
+            if let around = groups[a]?.last, !frame(around).insetBy(dx: -0.01, dy: -0.01).contains(frame(a)) {
+                found.append("\(a) sticks out of \(around)")
+            }
+        }
+        return found
+    }
+
+    /// Arrows without a line, or with a line that does not reach from box to box.
+    private var lostLines: [String] {
+        result.edges.compactMap { edge in
+            guard let source = boxes[edge.source], let target = boxes[edge.target] else { return nil }
+            guard edge.points.count >= 2 else { return "\(edge.id) has no line" }
+            if !source.frame.hasOnBorder(edge.points.first!) { return "\(edge.id) does not start at \(edge.source)" }
+            if !target.frame.hasOnBorder(edge.points.last!) { return "\(edge.id) does not end at \(edge.target)" }
+            return nil
+        }
+    }
+
+    /// Arrows that run through a box. Groups around one of its ends do not count.
+    private var crossings: [String] {
+        var found: [String] = []
+        for edge in result.edges {
+            guard let source = groups[edge.source], let target = groups[edge.target] else { continue }
+            let around = Set(source + target)
+            for id in ids where !around.contains(id) {
+                let frame = frame(id).insetBy(dx: 0.5, dy: 0.5)
+                if edge.segments.contains(where: { frame.isCrossed(by: $0) }) { found.append("\(edge.id) runs through \(id)") }
+            }
+        }
+        return found
+    }
+
+    /// Texts that lie on a box, on another text or on another arrow.
+    private var hiddenTexts: [String] {
+        var found: [String] = []
+        for (n, edge) in result.edges.enumerated() {
+            guard let text = edge.label?.frame, let source = groups[edge.source], let target = groups[edge.target] else { continue }
+            let around = Set(source + target)
+            for id in ids where !around.contains(id) && text.covers(frame(id)) { found.append("the text of \(edge.id) lies on \(id)") }
+            for (m, other) in result.edges.enumerated() where m != n {
+                if m > n, let otherText = other.label?.frame, text.covers(otherText) { found.append("the texts of \(edge.id) and \(other.id) overlap") }
+                let inner = text.insetBy(dx: 0.5, dy: 0.5)
+                if other.segments.contains(where: { inner.isCrossed(by: $0) }) { found.append("\(other.id) runs through the text of \(edge.id)") }
+            }
+        }
+        return found
+    }
+
+    /// Two arrows on one line that neither leave the same box nor enter the same box.
+    private var sharedLines: [String] {
+        var found: [String] = []
+        for (n, a) in result.edges.enumerated() {
+            for b in result.edges[(n + 1)...] where a.source != b.source && a.target != b.target {
+                if a.segments.contains(where: { s in b.segments.contains { s.shares($0) } }) { found.append("\(a.id) and \(b.id) share a line") }
+            }
+        }
+        return found
+    }
+
+    /// Anything beyond the size of the picture.
+    private var outside: [String] {
+        let page = CGRect(x: 0, y: 0, width: result.size.width, height: result.size.height).insetBy(dx: -0.01, dy: -0.01)
+        var found = ids.filter { !page.contains(frame($0)) }.map { "\($0) is outside of the picture" }
+        for edge in result.edges {
+            if edge.points.contains(where: { !page.contains(CGPoint(x: $0.x, y: $0.y)) }) { found.append("\(edge.id) is outside of the picture") }
+            if let text = edge.label?.frame, !page.contains(text) { found.append("the text of \(edge.id) is outside of the picture") }
+        }
+        return found
+    }
+}
+
+// MARK: - Geometry
+
+struct Segment {
+    var from: Point
+    var to: Point
+
+    /// Whether both lie on one line and cover each other for more than half a point.
+    func shares(_ other: Segment) -> Bool {
+        let length = from.distance(to: to)
+        guard length > 0.5, other.from.distance(to: other.to) > 0.5 else { return false }
+        let ux = (to.x - from.x) / length, uy = (to.y - from.y) / length
+        func place(_ p: Point) -> (along: Double, beside: Double) {
+            let dx = p.x - from.x, dy = p.y - from.y
+            return (dx * ux + dy * uy, abs(dx * uy - dy * ux))
+        }
+        let a = place(other.from), b = place(other.to)
+        guard a.beside < 0.1, b.beside < 0.1 else { return false }
+        return min(length, max(a.along, b.along)) - max(0, min(a.along, b.along)) > 0.5
+    }
+
+    func crosses(_ other: Segment) -> Bool {
+        func side(_ p: Point, of line: Segment) -> Double {
+            (line.to.x - line.from.x) * (p.y - line.from.y) - (line.to.y - line.from.y) * (p.x - line.from.x)
+        }
+        return side(from, of: other) * side(to, of: other) < 0 && side(other.from, of: self) * side(other.to, of: self) < 0
+    }
+}
+
+extension PositionedNode {
+    var frame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
+extension PositionedLabel {
+    var frame: CGRect { CGRect(x: x - width / 2, y: y - height / 2, width: width, height: height) }
+}
+
+extension PositionedEdge {
+    var segments: [Segment] { zip(points, points.dropFirst()).map { Segment(from: $0, to: $1) } }
+}
+
+extension CGRect {
+    /// Whether both share an area, not only a border.
+    func covers(_ other: CGRect) -> Bool {
+        let common = intersection(other)
+        return !common.isNull && common.width > 0.01 && common.height > 0.01
+    }
+
+    func hasOnBorder(_ point: Point) -> Bool {
+        let p = CGPoint(x: point.x, y: point.y)
+        return insetBy(dx: -0.5, dy: -0.5).contains(p) && !insetBy(dx: 0.5, dy: 0.5).contains(p)
+    }
+
+    /// Whether a line passes through the inside (Liang and Barsky).
+    func isCrossed(by segment: Segment) -> Bool {
+        guard width > 0, height > 0 else { return false }
+        let dx = segment.to.x - segment.from.x, dy = segment.to.y - segment.from.y
+        var enter = 0.0, leave = 1.0
+        for (step, room) in [(-dx, segment.from.x - minX), (dx, maxX - segment.from.x), (-dy, segment.from.y - minY), (dy, maxY - segment.from.y)] {
+            if step == 0 {
+                if room <= 0 { return false }
+            } else if step < 0 {
+                enter = max(enter, room / step)
+            } else {
+                leave = min(leave, room / step)
+            }
+        }
+        return enter < leave
+    }
+}
+
+// MARK: - Random graphs
+
+/// Random numbers that are the same in each run (SplitMix64).
+struct Dice: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+
+    mutating func chance(_ percent: Int) -> Bool { Int.random(in: 0..<100, using: &self) < percent }
+
+    mutating func options() -> LayoutOptions {
+        LayoutOptions(
+            direction: [.topToBottom, .bottomToTop, .leftToRight, .rightToLeft].randomElement(using: &self)!,
+            edgeRouting: chance(50) ? .orthogonal : .polyline,
+            layeredOptions: LayeredOptions(
+                nodePlacement: chance(80) ? .brandesKoepf : .simple,
+                crossingMinimization: chance(80) ? .barycenter : .median,
+                cycleBreaking: chance(80) ? .depthFirst : .greedy
+            )
+        )
+    }
+
+    mutating func box(_ id: String) -> LayoutNode {
+        LayoutNode(id: id, width: .random(in: 30...260, using: &self).rounded(), height: .random(in: 30...200, using: &self).rounded(), shape: .rectangle)
+    }
+
+    mutating func arrows(_ count: Int, between ids: [String], loops: Int = 5) -> [LayoutEdge] {
+        (0..<count).map { n in
+            let source = ids.randomElement(using: &self)!
+            var target = ids.randomElement(using: &self)!
+            while target == source && !chance(loops) && ids.count > 1 { target = ids.randomElement(using: &self)! }
+            let label = chance(40) ? LabelSize(width: .random(in: 10...180, using: &self).rounded(), height: 16) : nil
+            return LayoutEdge(id: "\(n):\(source)>\(target)", source: source, target: target, label: label)
+        }
+    }
+}

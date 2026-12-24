@@ -1,69 +1,56 @@
 /// Trims edge endpoints to node shape boundaries.
 enum EdgeTrimmer {
-  static func trim(
-    _ result: LayoutResult,
-    graph: LayoutGraph,
-    customGeometries: [String: any ShapeGeometry]
-  ) -> LayoutResult {
-    var nodeLookup: [String: (center: Point, size: Size, node: LayoutNode)] = [:]
 
-    func buildLookup(positioned: [PositionedNode], input: [LayoutNode]) {
-      let inputMap = Dictionary(input.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-      for pNode in positioned {
-        if let iNode = inputMap[pNode.id] {
-          let center = Point(x: pNode.x + pNode.width / 2, y: pNode.y + pNode.height / 2)
-          let size = Size(width: pNode.width, height: pNode.height)
-          nodeLookup[pNode.id] = (center, size, iNode)
-        }
-        if !pNode.children.isEmpty {
-          let childInput = inputMap[pNode.id]?.children ?? []
-          buildLookup(positioned: pNode.children, input: childInput)
-        }
-      }
+  private struct Place {
+    var center: Point
+    var size: Size
+    var geometry: any ShapeGeometry
+    /// The groups around the node.
+    var groups: [String]
+  }
+
+  static func trim(_ result: LayoutResult, customGeometries: [String: any ShapeGeometry]) -> LayoutResult {
+    var places: [String: Place] = [:]
+    var open = result.nodes.map { (node: $0, groups: [String]()) }
+    while let (node, groups) = open.popLast() {
+      places[node.id] = Place(
+        center: Point(x: node.x + node.width / 2, y: node.y + node.height / 2),
+        size: Size(width: node.width, height: node.height),
+        geometry: customGeometries[node.id] ?? node.shape.geometry,
+        groups: groups
+      )
+      for child in node.children { open.append((child, groups + [node.id])) }
     }
 
-    buildLookup(positioned: result.nodes, input: graph.nodes)
-
-    // Also flatten nested input nodes not yet in lookup
-    func flattenInput(_ nodes: [LayoutNode]) {
-      for node in nodes {
-        if nodeLookup[node.id] == nil {
-          // Node not in positioned output — skip
-        }
-        flattenInput(node.children)
-      }
+    var trimmed = result
+    for (number, edge) in result.edges.enumerated() {
+      guard edge.points.count >= 2, let source = places[edge.source], let target = places[edge.target] else { continue }
+      var points = edge.points
+      let last = points.count - 1
+      // An edge between a group and its own content starts or ends on the border of the group already.
+      if !target.groups.contains(edge.source) { points[0] = cut(from: edge.points[0], to: edge.points[1], at: source) }
+      if !source.groups.contains(edge.target) { points[last] = cut(from: edge.points[last], to: edge.points[last - 1], at: target) }
+      trimmed.edges[number].points = removeZeroLengthSegments(points)
     }
-    flattenInput(graph.nodes)
+    return trimmed
+  }
 
-    let trimmedEdges = result.edges.map { edge -> PositionedEdge in
-      guard edge.points.count >= 2,
-            let srcInfo = nodeLookup[edge.source],
-            let tgtInfo = nodeLookup[edge.target] else {
-        return edge
-      }
-
-      let originalPoints = edge.points
-      var points = originalPoints
-
-      // Compute both trims from original points so they don't affect each other
-      let srcGeometry = customGeometries[edge.source] ?? srcInfo.node.shape.geometry
-      if originalPoints.count >= 2 {
-        let nextPoint = originalPoints[1]
-        points[0] = srcGeometry.intersect(center: srcInfo.center, size: srcInfo.size, outsidePoint: nextPoint)
-      }
-
-      let tgtGeometry = customGeometries[edge.target] ?? tgtInfo.node.shape.geometry
-      if originalPoints.count >= 2 {
-        let prevPoint = originalPoints[originalPoints.count - 2]
-        points[points.count - 1] = tgtGeometry.intersect(center: tgtInfo.center, size: tgtInfo.size, outsidePoint: prevPoint)
-      }
-
-      points = removeZeroLengthSegments(points)
-
-      return PositionedEdge(id: edge.id, source: edge.source, target: edge.target, points: points, label: edge.label)
+  /// The point where a line that starts inside of a node leaves it.
+  private static func cut(from inside: Point, to outside: Point, at place: Place) -> Point {
+    func border(towards point: Point) -> Point {
+      place.geometry.intersect(center: place.center, size: place.size, outsidePoint: point)
     }
-
-    return LayoutResult(nodes: result.nodes, edges: trimmedEdges, size: result.size)
+    func isInside(_ point: Point) -> Bool {
+      place.center.distance(to: point) <= place.center.distance(to: border(towards: point))
+    }
+    // A geometry looks from the center. A line that starts there, or not inside of the shape, needs one look.
+    guard inside.distance(to: place.center) > 1e-6, isInside(inside), !isInside(outside) else { return border(towards: outside) }
+    var (near, far) = (inside, outside)
+    for _ in 0..<50 {
+      let middle = Point(x: (near.x + far.x) / 2, y: (near.y + far.y) / 2)
+      if isInside(middle) { near = middle } else { far = middle }
+    }
+    return near
   }
 
   private static func removeZeroLengthSegments(_ points: [Point]) -> [Point] {

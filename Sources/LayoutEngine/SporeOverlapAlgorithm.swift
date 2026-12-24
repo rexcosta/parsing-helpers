@@ -51,6 +51,7 @@ enum SporeOverlapAlgorithm {
 
       if !hasOverlap { break }
     }
+    guard nodes != result.nodes else { return result }
 
     let minX = nodes.map(\.x).min() ?? 0
     let minY = nodes.map(\.y).min() ?? 0
@@ -61,6 +62,27 @@ enum SporeOverlapAlgorithm {
     let maxX = nodes.map { $0.x + $0.width }.max() ?? 0
     let maxY = nodes.map { $0.y + $0.height }.max() ?? 0
 
-    return LayoutResult(nodes: nodes, edges: result.edges, size: Size(width: maxX, height: maxY))
+    return LayoutResult(nodes: nodes, edges: move(result.edges, from: result.nodes, to: nodes), size: Size(width: maxX, height: maxY))
+  }
+
+  /// Each end of an edge moves with its node, and what lies between them moves by a share of both.
+  private static func move(_ edges: [PositionedEdge], from old: [PositionedNode], to new: [PositionedNode]) -> [PositionedEdge] {
+    let moves = Dictionary(
+      zip(old, new).map { ($0.id, Point(x: $1.x - $0.x, y: $1.y - $0.y)) }, uniquingKeysWith: { first, _ in first }
+    )
+    return edges.map { edge in
+      guard let source = moves[edge.source], let target = moves[edge.target], edge.points.count > 1 else { return edge }
+      func moved(_ x: Double, _ y: Double, share: Double) -> Point {
+        Point(x: x + source.x * (1 - share) + target.x * share, y: y + source.y * (1 - share) + target.y * share)
+      }
+      var edge = edge
+      let last = Double(edge.points.count - 1)
+      edge.points = edge.points.enumerated().map { moved($1.x, $1.y, share: Double($0) / last) }
+      if let label = edge.label {
+        let place = moved(label.x, label.y, share: 0.5)
+        edge.label = PositionedLabel(x: place.x, y: place.y, width: label.width, height: label.height)
+      }
+      return edge
+    }
   }
 }

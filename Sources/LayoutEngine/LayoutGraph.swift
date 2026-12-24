@@ -9,6 +9,32 @@ public struct LayoutGraph: Sendable, Equatable, Hashable, Codable {
     self.edges = edges
     self.options = options
   }
+
+  /// The graph without nodes whose id is taken already. The first one with an id counts, with its content.
+  func withUniqueIDs() -> LayoutGraph {
+    var taken: Set<String> = []
+    /// The groups around the current place, from the outside in. The first one is the graph.
+    var open: [(group: LayoutNode?, rest: ArraySlice<LayoutNode>, kept: [LayoutNode])] = [(nil, nodes[...], [])]
+    while true {
+      let last = open.count - 1
+      if let node = open[last].rest.popFirst() {
+        guard taken.insert(node.id).inserted else { continue }
+        if node.children.isEmpty {
+          open[last].kept.append(node)
+        } else {
+          open.append((node, node.children[...], []))
+        }
+      } else if var group = open[last].group {
+        group.children = open[last].kept
+        open.removeLast()
+        open[last - 1].kept.append(group)
+      } else {
+        var graph = self
+        graph.nodes = open[last].kept
+        return graph
+      }
+    }
+  }
 }
 
 /// A node with caller-provided size. Nodes with non-empty `children` are groups (subgraphs).

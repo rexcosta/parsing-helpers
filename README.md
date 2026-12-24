@@ -32,7 +32,7 @@ Each module is its own library product, so you only link what you use.
 | `MermaidTimeline` | Parser for timeline diagrams |
 | `MermaidGantt` | Parser for Gantt charts |
 | `MermaidParser` | The Mermaid entry point: detects the diagram type and calls the right parser |
-| `LayoutEngine` | Graph layout: layered, stress, force and tree algorithms, with nested groups |
+| `LayoutEngine` | Graph layout: layered, stress, force and tree algorithms. The layered one also lays out nested groups |
 | `DiagramRenderer` | Draws a laid-out graph in a SwiftUI `Canvas` |
 
 ## Usage
