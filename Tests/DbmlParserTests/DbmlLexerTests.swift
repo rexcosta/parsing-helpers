@@ -1,0 +1,391 @@
+import XCTest
+import ParserCore
+@testable import DbmlParser
+
+final class DbmlLexerTests: XCTestCase {
+    private let parser = DbmlParser()
+
+    // MARK: - AC-TOK: Token Types
+
+    // AC-TOK-001
+    func test_AC_TOK_001_keywordTokens() {
+        let keywords: [(String, DbmlTokenKind)] = [
+            ("Project", .kwProject),
+            ("Table", .kwTable),
+            ("Enum", .kwEnum),
+            ("Ref", .kwRef),
+            ("TableGroup", .kwTableGroup),
+            ("TablePartial", .kwTablePartial),
+            ("Note", .kwNote),
+            ("indexes", .kwIndexes),
+            ("checks", .kwChecks),
+            ("Records", .kwRecords),
+            ("as", .kwAs),
+            ("not", .kwNot),
+            ("unique", .kwUnique),
+            ("pk", .kwPk),
+            ("primary", .kwPrimary),
+            ("key", .kwKey),
+            ("increment", .kwIncrement),
+            ("default", .kwDefault),
+            ("ref", .kwRefLower),
+            ("note", .kwNoteLower),
+            ("type", .kwType),
+            ("name", .kwName),
+            ("cascade", .kwCascade),
+            ("restrict", .kwRestrict),
+            ("set", .kwSet),
+            ("no", .kwNo),
+            ("action", .kwAction),
+            ("delete", .kwDelete),
+            ("update", .kwUpdate),
+            ("headercolor", .kwHeadercolor),
+            ("color", .kwColor),
+            ("btree", .kwBtree),
+            ("hash", .kwHash),
+            ("check", .kwCheck),
+        ]
+        for (text, expectedKind) in keywords {
+            let tokens = parser.tokenize(text)
+            let nonTrivia = tokens.filter { $0.kind != .whitespace && $0.kind != .newline && $0.kind != .eof }
+            XCTAssertEqual(nonTrivia.first?.kind, expectedKind, "Expected \(expectedKind) for '\(text)'")
+        }
+    }
+
+    // AC-TOK-002
+    func test_AC_TOK_002_punctuationTokens() {
+        let tokens = parser.tokenize("{ } [ ] ( ) : , . ; ~")
+        let kinds = tokens.filter { $0.kind != .whitespace && $0.kind != .eof }.map(\.kind)
+        XCTAssertEqual(kinds, [
+            .leftBrace, .rightBrace,
+            .leftBracket, .rightBracket,
+            .leftParen, .rightParen,
+            .colon, .comma, .dot, .semicolon, .tilde,
+        ])
+    }
+
+    // AC-TOK-003
+    func test_AC_TOK_003_relationshipOperatorTokens() {
+        let tokens = parser.tokenize("< > - <>")
+        let kinds = tokens.filter { $0.kind != .whitespace && $0.kind != .eof }.map(\.kind)
+        XCTAssertEqual(kinds, [.lessThan, .greaterThan, .dash, .manyToMany])
+    }
+
+    // AC-TOK-004
+    func test_AC_TOK_004_singleQuotedStringLiteral() {
+        let tokens = parser.tokenize("'hello world'")
+        XCTAssertEqual(tokens[0].kind, .stringLiteral)
+        XCTAssertEqual(tokens[0].stringValue, "hello world")
+    }
+
+    // AC-TOK-005
+    func test_AC_TOK_005_doubleQuotedIdentifier() {
+        let tokens = parser.tokenize("\"my column\"")
+        XCTAssertEqual(tokens[0].kind, .quotedIdentifier)
+        XCTAssertEqual(tokens[0].stringValue, "my column")
+    }
+
+    // AC-TOK-006
+    func test_AC_TOK_006_backtickExpressionLiteral() {
+        let tokens = parser.tokenize("`NOW()`")
+        XCTAssertEqual(tokens[0].kind, .expressionLiteral)
+        XCTAssertEqual(tokens[0].stringValue, "NOW()")
+    }
+
+    // AC-TOK-007
+    func test_AC_TOK_007_multiLineString() {
+        let tokens = parser.tokenize("'''line1\nline2\nline3'''")
+        XCTAssertEqual(tokens[0].kind, .multiLineString)
+        let value = tokens[0].stringValue ?? ""
+        XCTAssertTrue(value.contains("line1"))
+        XCTAssertTrue(value.contains("line2"))
+        XCTAssertTrue(value.contains("line3"))
+    }
+
+    // AC-TOK-008
+    func test_AC_TOK_008_unquotedIdentifiers() {
+        let tokens = parser.tokenize("users my_table _private")
+        let nonTrivia = tokens.filter { $0.kind != .whitespace && $0.kind != .eof }
+        XCTAssertEqual(nonTrivia.count, 3)
+        for token in nonTrivia {
+            XCTAssertEqual(token.kind, .identifier)
+        }
+        XCTAssertEqual(nonTrivia[0].literal, "users")
+        XCTAssertEqual(nonTrivia[1].literal, "my_table")
+        XCTAssertEqual(nonTrivia[2].literal, "_private")
+    }
+
+    // AC-TOK-009
+    func test_AC_TOK_009_singleLineComment() {
+        let tokens = parser.tokenize("// this is a comment\nTable")
+        XCTAssertEqual(tokens[0].kind, .comment)
+        XCTAssertTrue(tokens[0].literal.contains("this is a comment"))
+    }
+
+    // AC-TOK-010
+    func test_AC_TOK_010_integerLiterals() {
+        let tokens = parser.tokenize("42 0 99999")
+        let nonTrivia = tokens.filter { $0.kind != .whitespace && $0.kind != .eof }
+        XCTAssertEqual(nonTrivia.count, 3)
+        for token in nonTrivia {
+            XCTAssertEqual(token.kind, .integerLiteral)
+        }
+        XCTAssertEqual(nonTrivia[0].literal, "42")
+        XCTAssertEqual(nonTrivia[1].literal, "0")
+        XCTAssertEqual(nonTrivia[2].literal, "99999")
+    }
+
+    // AC-TOK-011
+    func test_AC_TOK_011_decimalLiterals() {
+        let tokens = parser.tokenize("3.14")
+        XCTAssertEqual(tokens[0].kind, .decimalLiteral)
+        XCTAssertEqual(tokens[0].literal, "3.14")
+    }
+
+    // AC-TOK-012
+    func test_AC_TOK_012_booleanLiterals() {
+        let tokens = parser.tokenize("true false")
+        let nonTrivia = tokens.filter { $0.kind != .whitespace && $0.kind != .eof }
+        XCTAssertEqual(nonTrivia[0].kind, .boolLiteral)
+        XCTAssertEqual(nonTrivia[0].literal, "true")
+        XCTAssertEqual(nonTrivia[1].kind, .boolLiteral)
+        XCTAssertEqual(nonTrivia[1].literal, "false")
+    }
+
+    // AC-TOK-013
+    func test_AC_TOK_013_nullLiteral() {
+        let tokens = parser.tokenize("null")
+        XCTAssertEqual(tokens[0].kind, .nullLiteral)
+    }
+
+    // AC-TOK-014
+    func test_AC_TOK_014_hexColorLiterals() {
+        let tokens = parser.tokenize("#FF0000 #3498db")
+        let nonTrivia = tokens.filter { $0.kind != .whitespace && $0.kind != .eof }
+        XCTAssertEqual(nonTrivia[0].kind, .hexColorLiteral)
+        XCTAssertEqual(nonTrivia[0].literal, "#FF0000")
+        XCTAssertEqual(nonTrivia[1].kind, .hexColorLiteral)
+        XCTAssertEqual(nonTrivia[1].literal, "#3498db")
+    }
+
+    // AC-TOK-015
+    func test_AC_TOK_015_dotToken() {
+        let tokens = parser.tokenize("schema.table.column")
+        let kinds = tokens.filter { $0.kind != .whitespace && $0.kind != .eof }.map(\.kind)
+        XCTAssertEqual(kinds, [.identifier, .dot, .identifier, .dot, .identifier])
+    }
+
+    // AC-TOK-016
+    func test_AC_TOK_016_newlineTokens() {
+        let tokens = parser.tokenize("a\nb\nc")
+        XCTAssertEqual(tokens[0].kind, .identifier)
+        XCTAssertEqual(tokens[1].kind, .newline)
+        XCTAssertEqual(tokens[2].kind, .identifier)
+        XCTAssertEqual(tokens[2].range.start.line, 1)
+        XCTAssertEqual(tokens[3].kind, .newline)
+        XCTAssertEqual(tokens[4].kind, .identifier)
+        XCTAssertEqual(tokens[4].range.start.line, 2)
+    }
+
+    // AC-TOK-017
+    func test_AC_TOK_017_whitespaceConsumed() {
+        let tokens = parser.tokenize("Table    users")
+        let nonTrivia = tokens.filter { $0.kind != .whitespace && $0.kind != .eof }
+        XCTAssertEqual(nonTrivia.count, 2)
+        XCTAssertEqual(nonTrivia[0].kind, .kwTable)
+        XCTAssertEqual(nonTrivia[1].kind, .identifier)
+    }
+
+    // AC-TOK-018
+    func test_AC_TOK_018_eofToken() {
+        let tokens = parser.tokenize("Table")
+        XCTAssertTrue(tokens.last!.isEOF)
+        XCTAssertEqual(tokens.last!.kind, .eof)
+    }
+
+    // MARK: - AC-TOK: Source Position Tracking
+
+    // AC-TOK-019
+    func test_AC_TOK_019_sourceRangeCorrectness() {
+        let tokens = parser.tokenize("Table users")
+        XCTAssertEqual(tokens[0].range.start.line, 0)
+        XCTAssertEqual(tokens[0].range.start.column, 0)
+        XCTAssertEqual(tokens[0].range.start.offset, 0)
+        XCTAssertEqual(tokens[0].range.end.offset, 5)
+        let usersToken = tokens.first { $0.kind == .identifier }!
+        XCTAssertEqual(usersToken.range.start.column, 6)
+        XCTAssertEqual(usersToken.range.start.offset, 6)
+    }
+
+    // AC-TOK-020
+    func test_AC_TOK_020_substringExtraction() {
+        let source = "Table users"
+        let tokens = parser.tokenize(source)
+        XCTAssertEqual(tokens[0].range.substring(from: source), "Table")
+        let usersToken = tokens.first { $0.kind == .identifier }!
+        XCTAssertEqual(usersToken.range.substring(from: source), "users")
+    }
+
+    // AC-TOK-021
+    func test_AC_TOK_021_multiLineByteOffsets() {
+        let source = "Table\nEnum"
+        let tokens = parser.tokenize(source)
+        let enumToken = tokens.first { $0.kind == .kwEnum }!
+        XCTAssertEqual(enumToken.range.start.line, 1)
+        XCTAssertEqual(enumToken.range.start.column, 0)
+    }
+
+    // AC-TOK-022
+    func test_AC_TOK_022_tildeToken() {
+        let tokens = parser.tokenize("~")
+        XCTAssertEqual(tokens[0].kind, .tilde)
+    }
+
+    // MARK: - AC-TOK: Lexer Edge Cases
+
+    // AC-TOK-023
+    func test_AC_TOK_023_emptyInput() {
+        var lexer = DbmlLexer("")
+        let tokens = lexer.tokenize()
+        XCTAssertEqual(tokens.count, 1)
+        XCTAssertTrue(tokens[0].isEOF)
+        XCTAssertTrue(lexer.diagnostics.isEmpty)
+    }
+
+    // AC-TOK-024
+    func test_AC_TOK_024_whitespaceOnlyInput() {
+        var lexer = DbmlLexer("   \t  \n  ")
+        let tokens = lexer.tokenize()
+        XCTAssertTrue(tokens.last!.isEOF)
+        XCTAssertTrue(lexer.diagnostics.isEmpty)
+        for token in tokens where !token.isEOF {
+            XCTAssertTrue(token.kind == .whitespace || token.kind == .newline,
+                          "Expected whitespace or newline, got \(token.kind)")
+        }
+    }
+
+    // AC-TOK-025
+    func test_AC_TOK_025_crlfNewlines() {
+        let tokens = parser.tokenize("a\r\nb")
+        let bToken = tokens.first { $0.kind == .identifier && $0.literal == "b" }!
+        XCTAssertEqual(bToken.range.start.line, 1)
+    }
+
+    // AC-TOK-026
+    func test_AC_TOK_026_bareCR() {
+        let tokens = parser.tokenize("a\rb")
+        let bToken = tokens.first { $0.kind == .identifier && $0.literal == "b" }!
+        XCTAssertEqual(bToken.range.start.line, 1)
+    }
+
+    // AC-TOK-027
+    func test_AC_TOK_027_utf8BOM() {
+        let bom = "\u{FEFF}"
+        var lexer = DbmlLexer(bom + "Table")
+        let tokens = lexer.tokenize()
+        let tableTokens = tokens.filter { $0.kind == .kwTable }
+        XCTAssertEqual(tableTokens.count, 1)
+        XCTAssertEqual(tableTokens[0].literal, "Table")
+        XCTAssertEqual(tableTokens[0].range.start.offset, 3)
+    }
+
+    // AC-TOK-028
+    func test_AC_TOK_028_unicodeContent() {
+        let source = "'hello \u{4E16}\u{754C}'"
+        let tokens = parser.tokenize(source)
+        XCTAssertEqual(tokens[0].kind, .stringLiteral)
+        XCTAssertTrue(tokens[0].stringValue?.contains("\u{4E16}\u{754C}") ?? false)
+        let extracted = tokens[0].range.substring(from: source)
+        XCTAssertEqual(extracted, source)
+    }
+
+    // AC-TOK-029
+    func test_AC_TOK_029_veryLongString() {
+        let longContent = String(repeating: "x", count: 10_000)
+        let source = "'\(longContent)'"
+        var lexer = DbmlLexer(source)
+        let tokens = lexer.tokenize()
+        XCTAssertEqual(tokens[0].kind, .stringLiteral)
+        XCTAssertEqual(tokens[0].stringValue, longContent)
+        XCTAssertTrue(lexer.diagnostics.isEmpty)
+    }
+
+    // AC-TOK-030
+    func test_AC_TOK_030_consecutiveComments() {
+        let tokens = parser.tokenize("// comment 1\n// comment 2")
+        let comments = tokens.filter { $0.kind == .comment }
+        XCTAssertEqual(comments.count, 2)
+    }
+
+    // MARK: - AC-TOK: Lexer Error Recovery
+
+    // AC-TOK-031
+    func test_AC_TOK_031_unterminatedString() {
+        var lexer = DbmlLexer("'hello")
+        let tokens = lexer.tokenize()
+        XCTAssertEqual(tokens[0].kind, .stringLiteral)
+        XCTAssertEqual(tokens[0].stringValue, "hello")
+        XCTAssertTrue(lexer.diagnostics.errors.contains(where: {
+            $0.code == DbmlDiagnosticCode.unterminatedString.rawValue
+        }))
+    }
+
+    // AC-TOK-032
+    func test_AC_TOK_032_unterminatedQuotedIdentifier() {
+        var lexer = DbmlLexer("\"hello")
+        let tokens = lexer.tokenize()
+        XCTAssertEqual(tokens[0].kind, .quotedIdentifier)
+        XCTAssertTrue(lexer.diagnostics.errors.contains(where: {
+            $0.code == DbmlDiagnosticCode.unterminatedQuotedIdentifier.rawValue
+        }))
+    }
+
+    // AC-TOK-033
+    func test_AC_TOK_033_unterminatedExpression() {
+        var lexer = DbmlLexer("`expr")
+        let tokens = lexer.tokenize()
+        XCTAssertEqual(tokens[0].kind, .expressionLiteral)
+        XCTAssertTrue(lexer.diagnostics.errors.contains(where: {
+            $0.code == DbmlDiagnosticCode.unterminatedExpression.rawValue
+        }))
+    }
+
+    // AC-TOK-034
+    func test_AC_TOK_034_unterminatedMultiLineString() {
+        var lexer = DbmlLexer("'''hello")
+        let tokens = lexer.tokenize()
+        XCTAssertEqual(tokens[0].kind, .multiLineString)
+        XCTAssertTrue(lexer.diagnostics.errors.contains(where: {
+            $0.code == DbmlDiagnosticCode.unterminatedMultiLineString.rawValue
+        }))
+    }
+
+    // AC-TOK-035
+    func test_AC_TOK_035_unexpectedCharacter() {
+        var lexer = DbmlLexer("@")
+        let tokens = lexer.tokenize()
+        XCTAssertEqual(tokens[0].kind, .unknown)
+        XCTAssertTrue(lexer.diagnostics.errors.contains(where: {
+            $0.code == DbmlDiagnosticCode.unexpectedCharacter.rawValue
+        }))
+    }
+
+    // AC-TOK-036
+    func test_AC_TOK_036_multipleDistinctLexerErrors() {
+        var lexer = DbmlLexer("@ $ \\")
+        let tokens = lexer.tokenize()
+        let unknowns = tokens.filter { $0.kind == .unknown }
+        XCTAssertEqual(unknowns.count, 3)
+        XCTAssertTrue(lexer.diagnostics.errors.count >= 3)
+    }
+
+    // AC-TOK-037
+    func test_AC_TOK_037_invalidHexColor() {
+        var lexer = DbmlLexer("#ZZZZZZ")
+        let tokens = lexer.tokenize()
+        XCTAssertEqual(tokens[0].kind, .unknown)
+        XCTAssertTrue(lexer.diagnostics.errors.contains(where: {
+            $0.code == DbmlDiagnosticCode.invalidHexColor.rawValue
+        }))
+    }
+}

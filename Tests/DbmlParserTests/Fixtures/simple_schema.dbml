@@ -1,0 +1,14 @@
+Table users {
+  id integer [pk, increment]
+  name varchar [not null]
+  email varchar [unique]
+}
+
+Table posts {
+  id integer [pk, increment]
+  user_id integer [ref: > users.id]
+  title varchar [not null]
+  content text
+}
+
+Ref: posts.user_id > users.id

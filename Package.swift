@@ -16,6 +16,7 @@ let package = Package(
         .library(name: "YamlParser", targets: ["YamlParser"]),
         .library(name: "SqlParser", targets: ["SqlParser"]),
         .library(name: "MarkdownParser", targets: ["MarkdownParser"]),
+        .library(name: "DbmlParser", targets: ["DbmlParser"]),
     ],
     targets: [
         // MARK: - Library Targets
@@ -26,6 +27,7 @@ let package = Package(
         .target(name: "YamlParser", dependencies: ["ParserCore"]),
         .target(name: "SqlParser", dependencies: ["ParserCore"]),
         .target(name: "MarkdownParser", dependencies: ["ParserCore"]),
+        .target(name: "DbmlParser", dependencies: ["ParserCore"]),
 
         // MARK: - Test Utility Target
         .target(name: "ParserTestUtilities", dependencies: ["ParserCore"], path: "Tests/ParserTestUtilities"),
@@ -38,6 +40,7 @@ let package = Package(
         .testTarget(name: "YamlParserTests", dependencies: ["YamlParser", "ParserCore", "ParserTestUtilities"]),
         .testTarget(name: "SqlParserTests", dependencies: ["SqlParser", "ParserCore", "ParserTestUtilities"], exclude: ["Fixtures"]),
         .testTarget(name: "MarkdownParserTests", dependencies: ["MarkdownParser", "ParserCore", "ParserTestUtilities"], exclude: ["Fixtures"]),
+        .testTarget(name: "DbmlParserTests", dependencies: ["DbmlParser", "ParserCore", "ParserTestUtilities"], exclude: ["Fixtures"]),
     ],
     swiftLanguageModes: [.v6]
 )
