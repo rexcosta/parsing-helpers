@@ -12,6 +12,7 @@ public enum DiagramRenderer {
     in context: inout GraphicsContext,
     style: DiagramStyle = .default,
     nodeLabels: [String: String] = [:],
+    nodeTables: [String: NodeTable] = [:],
     edgeLabels: [String: String] = [:],
     sourceLabels: [String: String] = [:],
     targetLabels: [String: String] = [:]
@@ -41,7 +42,7 @@ public enum DiagramRenderer {
       EdgeDrawing.drawLabel(edge.targetLabel, text: targetLabels[edge.id], margin: .zero, in: &context, style: style)
     }
     for box in boxes {
-      NodeDrawing.draw(box, in: &context, style: style, labelText: nodeLabels[box.id])
+      NodeDrawing.draw(box, in: &context, style: style, labelText: nodeLabels[box.id], table: nodeTables[box.id])
     }
   }
 }

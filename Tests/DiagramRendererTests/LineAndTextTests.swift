@@ -278,20 +278,6 @@ final class LineAndTextTests: XCTestCase {
 
     // MARK: - Texts
 
-    /// The lines of a text from the top, each with its left and right end.
-    private func rows(_ pixels: Pixels, in part: CGRect) -> [(top: Double, left: Double, right: Double)] {
-        var rows: [(top: Double, left: Double, right: Double)] = []
-        var last = -Double.infinity
-        for (y, spots) in Dictionary(grouping: pixels.drawn(in: part), by: \.y).sorted(by: { $0.key < $1.key }) {
-            let ends = (spots.map(\.x).min()!, spots.map(\.x).max()!)
-            if y - last > 1.5 { rows.append((y, ends.0, ends.1)) }
-            rows[rows.count - 1].left = min(rows[rows.count - 1].left, ends.0)
-            rows[rows.count - 1].right = max(rows[rows.count - 1].right, ends.1)
-            last = y
-        }
-        return rows
-    }
-
     @MainActor
     func test_DR13_linesOfATextAreCentred() throws {
         let text = "HHHHHHHHHH\nH\nHHHHH"
@@ -306,7 +292,7 @@ final class LineAndTextTests: XCTestCase {
             "group": try picture([box("n", CGRect(x: 20, y: 10, width: 160, height: 190), children: [child])], [], style, texts: ["n": text]),
         ]
         for (name, pixels) in pictures {
-            let rows = rows(pixels, in: CGRect(x: 0, y: 0, width: 200, height: 200))
+            let rows = pixels.rows()
             XCTAssertEqual(rows.count, 3, name)
             for row in rows { XCTAssertEqual((row.left + row.right) / 2, 100, accuracy: 1.1, name) }
             guard rows.count == 3 else { continue }
@@ -327,7 +313,7 @@ final class LineAndTextTests: XCTestCase {
         ]
         for (shape, middle) in middles {
             let node = box("n", CGRect(x: 40, y: 50, width: 120, height: 100), shape)
-            let row = rows(try picture([node], [], style, texts: ["n": "HHHH"]), in: CGRect(x: 0, y: 0, width: 200, height: 200))
+            let row = try picture([node], [], style, texts: ["n": "HHHH"]).rows()
             XCTAssertEqual(row.count, 1, "\(shape)")
             XCTAssertEqual((row[0].left + row[0].right) / 2, middle.x, accuracy: 1.1, "\(shape)")
             XCTAssertEqual(row[0].top + 5, middle.y, accuracy: 1.6, "\(shape)")
@@ -346,7 +332,7 @@ final class LineAndTextTests: XCTestCase {
         var bare = edge
         bare.id = "bare"
         let pixels = try picture([], [edge, bare], style, edgeTexts: ["e": "HHHH"], sourceTexts: ["e": "H"], targetTexts: ["e": "HH"])
-        let rows = rows(pixels, in: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let rows = pixels.rows()
         guard rows.count == 3 else { return XCTFail("\(rows)") }
         for (row, middle) in zip(rows, [(40.0, 30.0), (100, 100), (160, 170)]) {
             XCTAssertEqual((row.left + row.right) / 2, middle.0, accuracy: 1.1)
@@ -396,8 +382,8 @@ final class LineAndTextTests: XCTestCase {
     func test_DR13_emptyLineKeepsItsPlace() throws {
         let style = DiagramStyle(nodeStrokeColor: Color(red: 1, green: 1, blue: 1))
         let node = box("n", CGRect(x: 20, y: 20, width: 160, height: 160))
-        let whole = rows(try picture([node], [], style, texts: ["n": "H\nH\nH"]), in: CGRect(x: 0, y: 0, width: 200, height: 200))
-        let gap = rows(try picture([node], [], style, texts: ["n": "H\n\nH"]), in: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let whole = try picture([node], [], style, texts: ["n": "H\nH\nH"]).rows()
+        let gap = try picture([node], [], style, texts: ["n": "H\n\nH"]).rows()
         XCTAssertEqual(gap.map(\.top), [whole.first, whole.last].map { $0?.top })
     }
 
@@ -408,7 +394,7 @@ final class LineAndTextTests: XCTestCase {
         let style = DiagramStyle(nodeStrokeColor: clear, groupFillColor: clear, groupStrokeColor: clear)
         let group = box("n", CGRect(x: 20, y: 10, width: 160, height: 190), children: [box("child", CGRect(x: 95, y: 180, width: 10, height: 10))])
         let tops = try ["H", "H\nH", "H\nH\nH"].map { text in
-            rows(try picture([group], [], style, texts: ["n": text]), in: CGRect(x: 0, y: 0, width: 200, height: 200)).first?.top
+            try picture([group], [], style, texts: ["n": text]).rows().first?.top
         }
         XCTAssertEqual(tops, [tops[0], tops[0], tops[0]])
         XCTAssertNotNil(tops[0])
