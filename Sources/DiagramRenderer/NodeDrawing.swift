@@ -6,12 +6,14 @@ enum NodeDrawing {
 
   static func draw(_ node: PositionedNode, in context: inout GraphicsContext,
                    style: DiagramStyle, labelText: String?) {
-    let shapePath = ShapeDrawing.path(for: node.shape, x: node.x, y: node.y,
-                                      width: node.width, height: node.height)
+    let rect = CGRect(x: node.x, y: node.y, width: node.width, height: node.height)
+    let outline = ShapeDrawing.outline(of: node.shape, in: rect)
 
-    context.fill(shapePath, with: .color(style.resolvedNodeFill(for: node.id)))
-    context.stroke(shapePath, with: .color(style.resolvedNodeStroke(for: node.id)),
-                   lineWidth: style.resolvedNodeStrokeWidth(for: node.id))
+    context.fill(outline, with: .color(style.resolvedNodeFill(for: node.id)))
+    for path in [outline, ShapeDrawing.details(of: node.shape, in: rect)] {
+      context.stroke(path, with: .color(style.resolvedNodeStroke(for: node.id)),
+                     lineWidth: style.resolvedNodeStrokeWidth(for: node.id))
+    }
 
     if let text = labelText {
       let font = Font.system(size: style.nodeFontSize)

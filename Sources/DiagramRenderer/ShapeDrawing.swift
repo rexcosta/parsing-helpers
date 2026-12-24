@@ -4,124 +4,59 @@ import LayoutEngine
 /// Generates SwiftUI `Path` objects for all 15 node shapes.
 enum ShapeDrawing {
 
-  static func path(for shape: NodeShape, x: Double, y: Double, width: Double, height: Double) -> Path {
-    switch shape {
-    case .rectangle:
-      return Path(CGRect(x: x, y: y, width: width, height: height))
-    case .roundedRect:
-      let r = min(width, height) * 0.2
-      return Path(roundedRect: CGRect(x: x, y: y, width: width, height: height), cornerRadius: r)
-    case .stadium:
-      return stadiumPath(x: x, y: y, width: width, height: height)
-    case .circle, .ellipse:
-      return Path(ellipseIn: CGRect(x: x, y: y, width: width, height: height))
-    case .diamond:
-      return polygon(vertices: [
-        CGPoint(x: x + width / 2, y: y),
-        CGPoint(x: x + width, y: y + height / 2),
-        CGPoint(x: x + width / 2, y: y + height),
-        CGPoint(x: x, y: y + height / 2)
-      ])
-    case .hexagon:
-      let indent = width * 0.25
-      return polygon(vertices: [
-        CGPoint(x: x + indent, y: y),
-        CGPoint(x: x + width - indent, y: y),
-        CGPoint(x: x + width, y: y + height / 2),
-        CGPoint(x: x + width - indent, y: y + height),
-        CGPoint(x: x + indent, y: y + height),
-        CGPoint(x: x, y: y + height / 2)
-      ])
-    case .parallelogram:
-      let s = width * 0.2
-      return polygon(vertices: [
-        CGPoint(x: x + s, y: y), CGPoint(x: x + width, y: y),
-        CGPoint(x: x + width - s, y: y + height), CGPoint(x: x, y: y + height)
-      ])
-    case .parallelogramAlt:
-      let s = width * 0.2
-      return polygon(vertices: [
-        CGPoint(x: x, y: y), CGPoint(x: x + width - s, y: y),
-        CGPoint(x: x + width, y: y + height), CGPoint(x: x + s, y: y + height)
-      ])
-    case .trapezoid:
-      let indent = width * 0.2
-      return polygon(vertices: [
-        CGPoint(x: x + indent, y: y), CGPoint(x: x + width - indent, y: y),
-        CGPoint(x: x + width, y: y + height), CGPoint(x: x, y: y + height)
-      ])
-    case .trapezoidAlt:
-      let indent = width * 0.2
-      return polygon(vertices: [
-        CGPoint(x: x, y: y), CGPoint(x: x + width, y: y),
-        CGPoint(x: x + width - indent, y: y + height), CGPoint(x: x + indent, y: y + height)
-      ])
-    case .subroutine:
-      return subroutinePath(x: x, y: y, width: width, height: height)
-    case .cylindrical:
-      return cylindricalPath(x: x, y: y, width: width, height: height)
-    case .doubleCircle:
-      return doubleCirclePath(x: x, y: y, width: width, height: height)
-    case .asymmetric:
-      let notch = width * 0.3
-      return polygon(vertices: [
-        CGPoint(x: x, y: y), CGPoint(x: x + width, y: y),
-        CGPoint(x: x + width - notch, y: y + height / 2),
-        CGPoint(x: x + width, y: y + height), CGPoint(x: x, y: y + height)
-      ])
+  /// The closed outline. The layout ends the arrows on it.
+  static func outline(of shape: NodeShape, in rect: CGRect) -> Path {
+    switch shape.outline(of: Size(width: rect.width, height: rect.height)) {
+    case .polygon(let corners):
+      var path = Path()
+      path.addLines(corners.map { CGPoint(x: rect.midX + $0.x, y: rect.midY + $0.y) })
+      path.closeSubpath()
+      return path
+    case .box(let size, let radii):
+      return roundedBox(rect.insetBy(dx: (rect.width - size.width) / 2, dy: (rect.height - size.height) / 2), radii: radii)
     }
   }
 
-  private static func polygon(vertices: [CGPoint]) -> Path {
+  /// A box whose corners are quarters of an ellipse, curve by curve. In an app that is built for macOS 26, SwiftUI
+  /// fills `Path(roundedRect:cornerSize:)` beyond its border if the two radii differ. The tests do not show that,
+  /// because they run in `xctest`.
+  private static func roundedBox(_ box: CGRect, radii: Size) -> Path {
     var path = Path()
-    guard let first = vertices.first else { return path }
-    path.move(to: first)
-    for v in vertices.dropFirst() { path.addLine(to: v) }
+    path.move(to: CGPoint(x: box.midX, y: box.minY))
+    for (x, y, isLevel) in [(box.maxX, box.minY, true), (box.maxX, box.maxY, false), (box.minX, box.maxY, true), (box.minX, box.minY, false)] {
+      let beside = CGPoint(x: x + (x == box.maxX ? -radii.width : radii.width), y: y)
+      let above = CGPoint(x: x, y: y + (y == box.maxY ? -radii.height : radii.height))
+      let (start, end) = isLevel ? (beside, above) : (above, beside)
+      // How far the handles of a curve reach towards the corner, so that four of them make a circle
+      func handle(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x + (x - point.x) * 0.5522847498, y: point.y + (y - point.y) * 0.5522847498)
+      }
+      path.addLine(to: start)
+      path.addCurve(to: end, control1: handle(start), control2: handle(end))
+    }
     path.closeSubpath()
     return path
   }
 
-  private static func stadiumPath(x: Double, y: Double, width: Double, height: Double) -> Path {
-    let r = height / 2
+  /// The lines inside of the outline, if the shape has any.
+  static func details(of shape: NodeShape, in rect: CGRect) -> Path {
     var path = Path()
-    path.addArc(center: CGPoint(x: x + r, y: y + r), radius: r,
-                startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false)
-    path.addLine(to: CGPoint(x: x + width - r, y: y))
-    path.addArc(center: CGPoint(x: x + width - r, y: y + r), radius: r,
-                startAngle: .degrees(270), endAngle: .degrees(90), clockwise: false)
-    path.addLine(to: CGPoint(x: x + r, y: y + height))
-    path.closeSubpath()
-    return path
-  }
-
-  private static func subroutinePath(x: Double, y: Double, width: Double, height: Double) -> Path {
-    var path = Path()
-    path.addRect(CGRect(x: x, y: y, width: width, height: height))
-    let inset = width * 0.1
-    path.move(to: CGPoint(x: x + inset, y: y))
-    path.addLine(to: CGPoint(x: x + inset, y: y + height))
-    path.move(to: CGPoint(x: x + width - inset, y: y))
-    path.addLine(to: CGPoint(x: x + width - inset, y: y + height))
-    return path
-  }
-
-  private static func cylindricalPath(x: Double, y: Double, width: Double, height: Double) -> Path {
-    let eH = height * 0.2
-    var path = Path()
-    path.addEllipse(in: CGRect(x: x, y: y, width: width, height: eH * 2))
-    path.move(to: CGPoint(x: x, y: y + eH))
-    path.addLine(to: CGPoint(x: x, y: y + height - eH))
-    path.addArc(center: CGPoint(x: x + width / 2, y: y + height - eH),
-                radius: width / 2, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: true)
-    path.addLine(to: CGPoint(x: x + width, y: y + eH))
-    return path
-  }
-
-  private static func doubleCirclePath(x: Double, y: Double, width: Double, height: Double) -> Path {
-    var path = Path()
-    path.addEllipse(in: CGRect(x: x, y: y, width: width, height: height))
-    let gap: Double = 4
-    path.addEllipse(in: CGRect(x: x - gap, y: y - gap, width: width + gap * 2, height: height + gap * 2))
+    switch shape {
+    case .subroutine:
+      let inset = rect.width * 0.1
+      for x in [rect.minX + inset, rect.maxX - inset] {
+        path.move(to: CGPoint(x: x, y: rect.minY))
+        path.addLine(to: CGPoint(x: x, y: rect.maxY))
+      }
+    case .cylindrical:
+      // The front half of the lid
+      let lid = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height * 0.2)
+      path.addPath(Path(ellipseIn: lid).trimmedPath(from: 0, to: 0.5))
+    case .doubleCircle:
+      path = outline(of: .circle, in: rect)
+    default:
+      break
+    }
     return path
   }
 }
