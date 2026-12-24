@@ -78,10 +78,13 @@ enum SporeOverlapAlgorithm {
       var edge = edge
       let last = Double(edge.points.count - 1)
       edge.points = edge.points.enumerated().map { moved($1.x, $1.y, share: Double($0) / last) }
-      if let label = edge.label {
-        let place = moved(label.x, label.y, share: 0.5)
-        edge.label = PositionedLabel(x: place.x, y: place.y, width: label.width, height: label.height)
+      func moved(_ label: PositionedLabel, share: Double) -> PositionedLabel {
+        let place = moved(label.x, label.y, share: share)
+        return PositionedLabel(x: place.x, y: place.y, width: label.width, height: label.height)
       }
+      edge.label = edge.label.map { moved($0, share: 0.5) }
+      edge.sourceLabel = edge.sourceLabel.map { moved($0, share: 0) }
+      edge.targetLabel = edge.targetLabel.map { moved($0, share: 1) }
       return edge
     }
   }

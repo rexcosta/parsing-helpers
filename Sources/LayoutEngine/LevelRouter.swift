@@ -111,6 +111,7 @@ struct LevelRouter {
     var parts: [Int]
     var place: Double
     var range: ClosedRange<Double>
+    var textRoom: Double
   }
 
   /// The rows and the sides of the boxes are arranged one by one. Now lines get a common place for their ends where there is
@@ -129,7 +130,9 @@ struct LevelRouter {
       )
     }
     for side in sides {
-      rows.append((Array(items.count..<items.count + side.count), side.dropLast().map { _ in Self.closeness * spacing.edgeSpacing }))
+      rows.append((
+        Array(items.count..<items.count + side.count), side.dropLast().map { $0.textRoom + Self.closeness * spacing.edgeSpacing }
+      ))
       for item in side {
         for part in item.parts {
           switch item.side {
@@ -176,7 +179,10 @@ struct LevelRouter {
 
   /// Lines that meet one side of a box at the same place.
   private struct Bundle {
+    /// Only one if there is a text at this end.
     var parts: [Int]
+    /// The room for this text to the right of the line.
+    var textRoom: Double
     /// Where the lines come from. The places on the side follow this order, so that no lines cross there.
     var origin: Double
     var wanted: Double
@@ -187,12 +193,14 @@ struct LevelRouter {
   }
 
   /// Lines with the flow meet the middle of the side together, except if another line comes in between them, or if they look
-  /// different there. Lines against the flow meet it beside them, and lines between the same two boxes side by side. A
-  /// single line that can be straight, or almost is, gets the place for it.
+  /// different there. Lines against the flow meet it beside them, and lines between the same two boxes side by side. So do
+  /// lines with a text there. A single line that can be straight, or almost is, gets the place for it. Only where no text is,
+  /// this can be right at a corner.
   private mutating func placeEnds(of parts: [Int], _ side: Side, at box: Int) {
     guard !parts.isEmpty else { return }
     let middle = places[box], otherSide = side == .upper ? Side.lower : .upper
-    let reach = level.boxes[box].reach, nearCorner = reach - min(reach / 8, 1), almost = min(nearCorner, 1.5 * spacing.edgeSpacing)
+    let hasTexts = parts.contains { textRoom(of: $0, side) > 0 }, reach = level.boxes[box].reach
+    let nearCorner = reach - (hasTexts ? min(reach / 4, spacing.edgeSpacing) : min(reach / 8, 1)), almost = min(nearCorner, 1.5 * spacing.edgeSpacing)
     var fixed: [(origin: Double, place: Double)] = [], items: [SideItem] = []
     var forward: [Int] = [], backward: [Int] = [], bundles: [Bundle] = []
 
@@ -201,7 +209,10 @@ struct LevelRouter {
       let isStraight = parts.count == 1 && abs(origin - middle) <= tolerance
       let inner = limits(of: box)
       let wanted = isStraight ? origin : max(inner.lowerBound, min(inner.upperBound, wanted))
-      bundles.append(Bundle(parts: parts, origin: origin, wanted: wanted, tolerance: tolerance, rank: isStraight ? 0 : rank))
+      bundles.append(Bundle(
+        parts: parts, textRoom: textRoom(of: parts[0], side), origin: origin, wanted: wanted, tolerance: tolerance,
+        rank: isStraight ? 0 : rank
+      ))
     }
 
     for part in parts {
@@ -209,7 +220,7 @@ struct LevelRouter {
       if (side == .upper ? segment.upperPort : segment.lowerPort) != nil {
         let place = end(of: part, side)
         fixed.append((end(of: part, otherSide), place))
-        items.append(SideItem(side: side, parts: [part], place: place, range: place...place))
+        items.append(SideItem(side: side, parts: [part], place: place, range: place...place, textRoom: textRoom(of: part, side)))
       } else if level.isTwin[segment.link] {
         add([part], straightWithin: nearCorner, wanted: end(of: part, otherSide), rank: 2)
       } else if level.links[segment.link].isReversed {
@@ -222,25 +233,42 @@ struct LevelRouter {
       let isLeft = group.reduce(0) { $0 + end(of: $1, otherSide) - middle } < 0
       add(group, straightWithin: nearCorner, wanted: middle + (isLeft ? -1 : 1) * min(reach / 2, 2 * spacing.edgeSpacing), rank: 2)
     }
-    for group in groups(of: forward, side, cutAt: bundles.map(\.origin)) { add(group, straightWithin: almost, wanted: middle, rank: 1) }
-    for (bundle, place, room) in arrange(bundles, around: fixed, in: (middle - nearCorner)...(middle + nearCorner)) {
+    let lines = groups(of: forward, side, cutAt: bundles.map(\.origin)), rooms = lines.map { textRoom(of: $0[0], side) }
+    // Lines with texts stand around the middle.
+    let distances = rooms.contains { $0 > 0 } ? rooms.map { $0 + spacing.edgeSpacing } : rooms
+    var wanted = middle - distances.dropLast().reduce(0, +) / 2
+    for (group, (room, distance)) in zip(lines, zip(rooms, distances)) {
+      add(group, straightWithin: room > 0 ? nearCorner : almost, wanted: wanted, rank: 1)
+      wanted += distance
+    }
+    let textLimit = middle + level.vertices[box].after
+    for (bundle, place, room) in arrange(bundles, around: fixed, in: (middle - nearCorner)...(middle + nearCorner), textLimit: textLimit) {
       let least = max(middle - bundle.tolerance, room.least), most = min(middle + bundle.tolerance, room.most)
       let range = bundle.parts.count == 1 && least <= most ? least...most : place...place
       for part in bundle.parts { setEnd(of: part, side, to: place, range: range) }
       let free = min(place, room.least)...max(place, room.most)
-      items.append(SideItem(side: side, parts: bundle.parts, place: place, range: free))
+      items.append(SideItem(side: side, parts: bundle.parts, place: place, range: free, textRoom: bundle.textRoom))
     }
     sides.append(items.sorted { $0.place < $1.place })
   }
 
-  /// The lines that can meet a side of a box together: they look the same there, and no other line comes in between them.
+  /// The room that the text of a segment needs beside it, if the arrow ends here and has one.
+  private func textRoom(of part: Int, _ side: Side) -> Double {
+    level.links[level.segments[part].link].textRoom(atStart: side == .upper)
+  }
+
+  /// The lines that can meet a side of a box together: they look the same there and have no text, and no other line comes in
+  /// between them.
   private func groups(of parts: [Int], _ side: Side, cutAt origins: [Double] = []) -> [[Int]] {
     func origin(_ part: Int) -> Double { end(of: part, side == .upper ? .lower : .upper) }
     var groups: [[Int]] = []
-    var last: (cuts: Int, kind: String?)?
+    var last: (cuts: Int, kind: String?, withText: Int?)?
     for part in parts.sorted(by: { (origin($0), $0) < (origin($1), $1) }) {
       let link = level.links[level.segments[part].link]
-      let next = (cuts: origins.count { $0 < origin(part) }, kind: (side == .upper) == link.isReversed ? link.targetKind : link.sourceKind)
+      let next = (
+        cuts: origins.count { $0 < origin(part) }, kind: (side == .upper) == link.isReversed ? link.targetKind : link.sourceKind,
+        withText: textRoom(of: part, side) > 0 ? part : nil
+      )
       if let last, last == next { groups[groups.count - 1].append(part) } else { groups.append([part]) }
       last = next
     }
@@ -253,7 +281,16 @@ struct LevelRouter {
     var high: Double
     var hasLeftNeighbour: Bool
     var hasRightNeighbour: Bool
-    var bundles: [Bundle] = []
+    /// How far a text can go to the right.
+    var textLimit: Double
+    private(set) var bundles: [Bundle] = []
+    /// The room for all texts of the bundles.
+    private(set) var textRoom = 0.0
+
+    mutating func add(_ bundle: Bundle) {
+      bundles.append(bundle)
+      textRoom += bundle.textRoom
+    }
 
     /// The distance between lines if this many bundles stand here.
     func step(for count: Int, spacing: Double) -> Double {
@@ -267,22 +304,25 @@ struct LevelRouter {
 
   /// Gives each bundle a place between the fixed ones.
   private func arrange(
-    _ bundles: [Bundle], around fixed: [(origin: Double, place: Double)], in limits: ClosedRange<Double>
+    _ bundles: [Bundle], around fixed: [(origin: Double, place: Double)], in limits: ClosedRange<Double>, textLimit: Double
   ) -> [Arranged] {
     let fixed = fixed.sorted { $0.place < $1.place }
     var rooms = (0...fixed.count).map { number in
       Room(
         low: number == 0 ? limits.lowerBound : fixed[number - 1].place,
         high: number == fixed.count ? limits.upperBound : fixed[number].place,
-        hasLeftNeighbour: number > 0, hasRightNeighbour: number < fixed.count
+        hasLeftNeighbour: number > 0, hasRightNeighbour: number < fixed.count, textLimit: textLimit
       )
     }
     for bundle in bundles.sorted(by: { $0.rank < $1.rank }) {
-      func cost(_ number: Int) -> (crossings: Int, distance: Double) {
+      func cost(_ number: Int) -> (missing: Double, crossings: Int, distance: Double) {
+        // Where texts are, the lines need all of their distances. The box is large enough for that.
+        let room = rooms[number], texts = room.textRoom + bundle.textRoom
+        let missing = texts > 0 ? max(0, texts + Double(room.bundles.count + 2) * spacing.edgeSpacing - room.high + room.low) : 0
         let crossings = fixed[..<number].count { $0.origin > bundle.origin } + fixed[number...].count { $0.origin < bundle.origin }
-        return (crossings, max(rooms[number].low - bundle.wanted, bundle.wanted - rooms[number].high, 0))
+        return (missing, crossings, max(room.low - bundle.wanted, bundle.wanted - room.high, 0))
       }
-      rooms[rooms.indices.min { cost($0) < cost($1) }!].bundles.append(bundle)
+      rooms[rooms.indices.min { cost($0) < cost($1) }!].add(bundle)
     }
     return rooms.flatMap(arrange)
   }
@@ -291,6 +331,14 @@ struct LevelRouter {
   /// their wish, the others keep room beside them.
   private func arrange(_ room: Room) -> [Arranged] {
     let bundles = room.bundles.sorted { ($0.origin, $0.parts[0]) < ($1.origin, $1.parts[0]) }
+    // Each text moves the lines behind it to the right. What follows places the lines as if there were no texts.
+    var room = room, shifts: [Double] = [], shift = 0.0
+    for bundle in bundles {
+      shifts.append(shift)
+      shift += bundle.textRoom
+    }
+    if shift > 0 { room.high = room.hasRightNeighbour ? room.high - shift : min(room.high - shifts.last!, room.textLimit - shift) }
+
     let step = room.step(for: bundles.count, spacing: spacing.edgeSpacing)
     var places = [Double?](repeating: nil, count: bundles.count)
     /// Where a bundle can be while no other has its place.
@@ -307,12 +355,15 @@ struct LevelRouter {
       )
     }
     for number in bundles.indices.sorted(by: { (bundles[$0].rank, $0) < (bundles[$1].rank, $1) }) {
-      let wanted = bundles[number].wanted, close = limits(number, Self.closeness * step)
+      let wanted = bundles[number].wanted - shifts[number], close = limits(number, Self.closeness * step)
       var (least, most) = limits(number, step)
       if least > most || (close.least <= wanted && wanted <= close.most) { (least, most) = close }
       places[number] = max(least, min(most, wanted))
     }
-    return bundles.indices.map { (bundles[$0], places[$0]!, outerLimits($0, Self.closeness * step)) }
+    return bundles.indices.map { number in
+      let limits = outerLimits(number, Self.closeness * step), shift = shifts[number]
+      return (bundles[number], places[number]! + shift, (limits.least + shift, limits.most + shift))
+    }
   }
 
   /// Where lines can meet a side of a box and still are clear of the corners.
@@ -347,33 +398,50 @@ struct LevelRouter {
 
   /// Draws the lines between two rows. Returns the height that they need.
   private mutating func drawGap(below row: Int, from top: Double) -> Double {
+    let parts = level.gaps[row]
+    // The lines bend only behind the texts at the ends of arrows.
+    let upperTexts = parts.reduce(0) { max($0, depth(ofTextAt: $1, .upper) - top + bottom(of: level.segments[$1].upper)) }
+    let lowerTexts = parts.reduce(0) { max($0, depth(ofTextAt: $1, .lower)) }
     let kinds = (level.kinds[row], level.kinds[row + 1])
-    let height = switch kinds {
+    var height = switch kinds {
     case (.border, _), (_, .border): 0.0
     case (.boxes, .boxes): spacing.rankSpacing
     default: spacing.rankSpacing / 2
     }
-    let parts = level.gaps[row]
+    // Between two boxes each text stays in its half, so that it is clear where it belongs.
+    height = max(height, kinds.0 == .lanes || kinds.1 == .lanes ? upperTexts + lowerTexts : 2 * max(upperTexts, lowerTexts))
     guard parts.contains(where: needsBend) else { return height }
     switch routing {
     case .orthogonal:
-      return drawTracks(parts, from: top, height: height)
+      return drawTracks(parts, from: top, height: height, texts: (upperTexts, lowerTexts))
     case .polyline:
       // Long lines need height too. Lines that are almost flat lie on each other, although their ends are apart.
       let longest = parts.reduce(0) { max($0, abs(upperEnds[$1] - lowerEnds[$1])) }
-      let height = max(height, spacing.rankSpacing / 2, 2 * spacing.edgeSpacing, longest / 8)
+      height = max(height, upperTexts + max(spacing.rankSpacing / 2, 2 * spacing.edgeSpacing, longest / 8) + lowerTexts)
       for part in parts where needsBend(part) {
-        bends[part] = [Spot(across: upperEnds[part], along: top), Spot(across: lowerEnds[part], along: top + height)]
+        bends[part] = [Spot(across: upperEnds[part], along: top + upperTexts), Spot(across: lowerEnds[part], along: top + height - lowerTexts)]
       }
       return height
     }
+  }
+
+  /// The place along the flow where a box ends together with its loops, or where the border is.
+  private func bottom(of vertex: Int) -> Double {
+    rowStarts[rowOfVertex[vertex]] + level.vertices[vertex].depth
+  }
+
+  /// The room along the flow for the text of a segment, if the arrow ends here and has one.
+  private func depth(ofTextAt part: Int, _ side: Side) -> Double {
+    let number = level.segments[part].link, parts = level.segmentsOfLink[number], texts = level.links[number].texts
+    let text = side == .upper ? (part == parts.first ? texts.start : nil) : (part == parts.last ? texts.end : nil)
+    return text.map { EdgeRouter.textMargin + $0.depth + EdgeRouter.textDistance } ?? 0
   }
 
   private func needsBend(_ part: Int) -> Bool {
     abs(upperEnds[part] - lowerEnds[part]) > 1e-6
   }
 
-  private mutating func drawTracks(_ parts: [Int], from top: Double, height: Double) -> Double {
+  private mutating func drawTracks(_ parts: [Int], from top: Double, height: Double, texts: (upper: Double, lower: Double)) -> Double {
     /// Segments with two horizontal parts, and the place between them.
     var joints: [Int: Double] = [:]
     while true {
@@ -382,10 +450,11 @@ struct LevelRouter {
       if solve(assigner.conflicts, wires: wires, parts: parts, joints: &joints) { continue }
 
       let count = Double(assigner.count), margin = 1.5 * spacing.edgeSpacing
-      let height = max(height, 2 * margin + (count - 1) * spacing.edgeSpacing)
-      let step = count > 1 ? min(height / (count + 1), (height - 2 * margin) / (count - 1)) : 0
+      let upper = max(margin, texts.upper), lower = max(margin, texts.lower)
+      let height = max(height, upper + lower + (count - 1) * spacing.edgeSpacing)
+      let step = count > 1 ? min(height / (count + 1), (height - upper - lower) / (count - 1)) : 0
       for (wire, track) in zip(wires, assigner.tracks) {
-        let along = top + height / 2 + (Double(track) - (count - 1) / 2) * step
+        let along = top + (height + upper - lower) / 2 + (Double(track) - (count - 1) / 2) * step
         bends[wire.segment] += [Spot(across: wire.upper.across, along: along), Spot(across: wire.lower.across, along: along)]
       }
       return height
@@ -431,7 +500,8 @@ struct LevelRouter {
   /// Moves the end of a line on the side of the lower box, away from the ends of all other lines in the gap.
   private mutating func moveLowerEnd(of part: Int, parts: [Int], joints: [Int: Double]) -> Bool {
     let segment = level.segments[part]
-    guard segment.lowerPort == nil else { return false }
+    let hasTexts = parts.contains { level.segments[$0].lower == segment.lower && textRoom(of: $0, .lower) > 0 }
+    guard segment.lowerPort == nil, !hasTexts else { return false }
     let own = lowerEnds[part], other = upperEnds[part], limits = limits(of: segment.lower)
     let taken = parts.filter { $0 != part }.flatMap { [upperEnds[$0], lowerEnds[$0]] } + joints.values.sorted()
     let offset = (other < own ? -1 : 1) * min(level.boxes[segment.lower].reach / 2, 1.5 * spacing.edgeSpacing)
@@ -462,8 +532,8 @@ struct LevelRouter {
           Spot(across: far, along: middle.along + loop.halfSpan), Spot(across: middle.across, along: middle.along + loop.halfSpan)
         ]
       }
-      for text in level.loops[box].texts {
-        result.texts[text.edge] = Spot(across: middle.across + half + text.place.across, along: middle.along + text.place.along)
+      for (edge, texts) in level.loops[box].texts {
+        result.texts[edge] = texts.map { Spot(across: middle.across + half + $0.across, along: middle.along + $0.along) }
       }
     }
     for (number, link) in level.links.enumerated() {
@@ -471,12 +541,36 @@ struct LevelRouter {
       result.routes[link.edge] = line.map { Spot(across: $0.across - bounds.left, along: $0.along) }
       if case .border = link.from { result.ports[link.edge] = line.first!.across - bounds.left }
       if case .border = link.to { result.ports[link.edge] = line.last!.across - bounds.left }
+      var texts = spotsAtEnds(of: number)
       if let lane = level.laneOfText[number] {
         let row = rowOfVertex[lane], depth = level.rows[row].map { level.vertices[$0].depth }.max()!
-        result.texts[link.edge] = Spot(across: places[lane] - bounds.left, along: rowStarts[row] + depth / 2)
+        texts.middle = Spot(across: places[lane], along: rowStarts[row] + depth / 2)
       }
+      result.texts[link.edge] = texts.map { Spot(across: $0.across - bounds.left, along: $0.along) }
     }
     return result
+  }
+
+  /// The texts at the ends of an arrow stand beside its line, right at the box or at the border.
+  private func spotsAtEnds(of link: Int) -> LayeredLevel.Texts<Spot> {
+    let parts = level.segmentsOfLink[link], path = level.paths[link], texts = level.links[link].texts
+    /// - Parameter way: 1 if the arrow leaves the vertex in the direction of the flow, and -1 against it.
+    func spot(of text: LayeredLevel.Extent, at end: Double, _ vertex: Int, way: Double) -> Spot {
+      let across = end + EdgeRouter.textDistance + text.breadth / 2
+      var border = way > 0 ? bottom(of: vertex) : rowStarts[rowOfVertex[vertex]]
+      // The texts of loops can stick out beside the box. Only a text that comes near them stands behind them.
+      if vertex < level.boxes.count, let loop = level.loops[vertex].lines.first {
+        let content = level.boxes[vertex].extent
+        if across + text.breadth / 2 <= places[vertex] + content.breadth / 2 + loop.reach {
+          border = start(of: vertex) + (way > 0 ? content.depth : 0)
+        }
+      }
+      return Spot(across: across, along: border + way * (EdgeRouter.textMargin + text.depth / 2))
+    }
+    return LayeredLevel.Texts(
+      start: texts.start.map { spot(of: $0, at: upperEnds[parts.first!], path.first!, way: 1) },
+      end: texts.end.map { spot(of: $0, at: lowerEnds[parts.last!], path.last!, way: -1) }
+    )
   }
 
   /// From end to end: from the inside of a box, or from its border if the arrow goes on inside.

@@ -40,6 +40,17 @@ public struct LayoutEngine: LayoutEngineProtocol, Sendable {
     }
 
     // 3. Trim edges to node boundaries
-    return EdgeTrimmer.trim(result, customGeometries: customGeometries)
+    result = EdgeTrimmer.trim(result, customGeometries: customGeometries)
+
+    // 4. Only the layered layout makes room for the texts at the ends of edges. In the others they just stand there.
+    if graph.options.algorithm != .layered {
+      // Without a node they return no edges.
+      for (number, edge) in zip(result.edges.indices, graph.edges) {
+        let points = result.edges[number].points
+        result.edges[number].sourceLabel = edge.sourceLabel.flatMap { EdgeRouter.positionLabel(atStartOf: points, labelSize: $0) }
+        result.edges[number].targetLabel = edge.targetLabel.flatMap { EdgeRouter.positionLabel(atStartOf: points.reversed(), labelSize: $0) }
+      }
+    }
+    return result
   }
 }

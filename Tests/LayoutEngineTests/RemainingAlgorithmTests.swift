@@ -250,6 +250,40 @@ final class MRTreeAlgorithmTests: XCTestCase {
         XCTAssertNil(picture.result.edges[0].label)
     }
 
+    /// The layouts without room for texts put them beside the first and the last piece of the line.
+    func test_textsAtTheEndsInOtherLayouts() {
+        for algorithm in [LayoutAlgorithm.mrtree, .stress, .force] {
+            for direction in [LayoutFlowDirection.topToBottom, .leftToRight] {
+                let ends = [arrow("A>B", start: LabelSize(width: 10, height: 15), end: LabelSize(width: 30, height: 15)), arrow("C>A", end: LabelSize(width: 10, height: 15))]
+                let picture = draw(["A", "B", "C"].map { box($0) }, ends, LayoutOptions(algorithm: algorithm, direction: direction))
+                let name = "\(algorithm) \(direction)"
+                for (text, line, id) in [(picture.startText("A>B"), "A>B", "A"), (picture.endText("A>B"), "A>B", "B"), (picture.endText("C>A"), "C>A", "A")] {
+                    let points = picture.line(line), distance = zip(points, points.dropFirst()).map { text.distance(to: Segment(from: $0, to: $1)) }.min()!
+                    XCTAssertEqual(distance, 8, accuracy: algorithm == .force ? 3 : 1e-6, name)
+                    XCTAssertLessThan(text.distance(to: picture.frame(id)), 9, name)
+                }
+                XCTAssertEqual([picture.startText("A>B").width, picture.endText("A>B").width], [10, 30], name)
+                XCTAssertNil(picture.result.edges[1].sourceLabel, name)
+            }
+        }
+        // No line, no texts
+        let lost = draw([box("A")], [arrow("A>unknown", start: LabelSize(width: 10, height: 15))], LayoutOptions(algorithm: .mrtree))
+        XCTAssertNil(lost.result.edges[0].sourceLabel)
+        // An arrow from a box to itself has a line without a length here.
+        let loop = draw([box("A")], [arrow("A>A", start: LabelSize(width: 10, height: 15))], LayoutOptions(algorithm: .stress))
+        XCTAssertTrue(loop.startText("A>A").midX.isFinite)
+    }
+
+    func test_arrowsWithoutAnyBox() {
+        for algorithm in [LayoutAlgorithm.layered, .mrtree, .stress, .force] {
+            let text = LabelSize(width: 10, height: 15)
+            let result = draw([], [arrow("A>B", label: text, start: text, end: text)], LayoutOptions(algorithm: algorithm)).result
+            XCTAssertEqual(result.nodes, [], "\(algorithm)")
+            XCTAssertEqual(result.edges.flatMap(\.points), [], "\(algorithm)")
+            XCTAssertTrue(result.edges.allSatisfy { $0.label == nil && $0.sourceLabel == nil && $0.targetLabel == nil }, "\(algorithm)")
+        }
+    }
+
     func test_MT13_longChainOnASmallStack() {
         let count = 10_000
         let nodes = (0..<count).map { box("\($0)") }, arrows = (1..<count).map { arrow("\($0 - 1)>\($0)") }
@@ -375,10 +409,16 @@ final class SporeOverlapTests: XCTestCase {
                 PositionedNode(id: "B", x: 60, y: 0, width: 80, height: 40, shape: .rectangle, children: []),
                 PositionedNode(id: "C", x: 0, y: 200, width: 80, height: 40, shape: .rectangle, children: [])
             ],
-            edges: [PositionedEdge(
-                id: "A>C", source: "A", target: "C", points: [Point(x: 40, y: 20), Point(x: 40, y: 120), Point(x: 40, y: 220)],
-                label: PositionedLabel(x: 40, y: 120, width: 30, height: 16)
-            )],
+            edges: [
+                PositionedEdge(
+                    id: "A>C", source: "A", target: "C", points: [Point(x: 40, y: 20), Point(x: 40, y: 120), Point(x: 40, y: 220)],
+                    label: PositionedLabel(x: 40, y: 120, width: 30, height: 16), targetLabel: PositionedLabel(x: 55, y: 190, width: 10, height: 15)
+                ),
+                PositionedEdge(
+                    id: "C>A", source: "C", target: "A", points: [Point(x: 40, y: 220), Point(x: 40, y: 20)], label: nil,
+                    sourceLabel: PositionedLabel(x: 25, y: 190, width: 10, height: 15)
+                )
+            ],
             size: Size(width: 140, height: 240)
         )
         let result = SporeOverlapAlgorithm.process(input, options: .default)
@@ -387,5 +427,7 @@ final class SporeOverlapTests: XCTestCase {
         let middle = Point(x: (a.x + c.x) / 2 + 40, y: 120)
         XCTAssertEqual(edge.points, [Point(x: a.x + 40, y: a.y + 20), middle, Point(x: c.x + 40, y: c.y + 20)])
         XCTAssertEqual(edge.label, PositionedLabel(x: middle.x, y: middle.y, width: 30, height: 16))
+        XCTAssertEqual(edge.targetLabel, PositionedLabel(x: c.x + 55, y: c.y - 10, width: 10, height: 15))
+        XCTAssertEqual(result.edges[1].sourceLabel, PositionedLabel(x: c.x + 25, y: c.y - 10, width: 10, height: 15))
     }
 }

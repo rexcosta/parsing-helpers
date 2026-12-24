@@ -9,43 +9,61 @@ struct SelfLoops {
     var reach: Double
   }
 
-  struct Text {
-    var edge: Int
-    /// The middle of the text, from the middle of the side of the box.
-    var place: LayeredLevel.Spot
-  }
-
   private(set) var lines: [Line] = []
-  private(set) var texts: [Text] = []
+  /// The middle of each text, from the middle of the side of the box, by edge.
+  private(set) var texts: [Int: LayeredLevel.Texts<LayeredLevel.Spot>] = [:]
   /// The room that all of it needs: beside the box, and along the flow.
   private(set) var breadth = 0.0
   private(set) var depth = 0.0
 
-  /// - Parameter stacksAlong: whether the texts follow each other along the flow. They always stand one above the other.
-  init(of box: LayeredLevel.Box, spacing: SpacingOptions, stacksAlong: Bool) {
+  /// The texts at the ends of a loop follow each other along the flow, as these ends do. So it is clear where they belong.
+  init(of box: LayeredLevel.Box, spacing: SpacingOptions, isVertical: Bool) {
     for (number, loop) in box.loops.enumerated() {
       let share = Double(number + 1) / Double(box.loops.count + 1)
       breadth = Double(number + 2) * spacing.edgeSpacing
       lines.append(Line(edge: loop.edge, halfSpan: box.loopReach * share, reach: breadth))
     }
-    let labels = box.loops.compactMap { loop in loop.text.map { (edge: loop.edge, extent: $0) } }
-    guard !labels.isEmpty else { return }
+    let loops = zip(box.loops, lines).filter { !$0.0.texts.all.isEmpty }
+    guard !loops.isEmpty else { return }
 
     breadth += spacing.edgeSpacing / 2
-    if stacksAlong {
-      depth = labels.reduce(0) { $0 + $1.extent.depth }
-      var along = -depth / 2
-      for (edge, extent) in labels {
-        texts.append(Text(edge: edge, place: .init(across: breadth + extent.breadth / 2, along: along + extent.depth / 2)))
-        along += extent.depth
-      }
-      breadth += labels.map(\.extent.breadth).max() ?? 0
+    if isVertical {
+      addColumn(of: loops.map(\.0), space: spacing.edgeSpacing)
     } else {
-      depth = labels.map(\.extent.depth).max() ?? 0
-      for (edge, extent) in labels {
-        texts.append(Text(edge: edge, place: .init(across: breadth + extent.breadth / 2, along: 0)))
-        breadth += extent.breadth
+      for (loop, line) in loops {
+        if !texts.isEmpty { breadth += spacing.edgeSpacing }
+        addRows(of: loop, halfSpan: line.halfSpan, space: spacing.edgeSpacing)
       }
     }
+  }
+
+  /// All texts one below the other, beside the loops.
+  /// - Parameter space: between the texts of two loops
+  private mutating func addColumn(of loops: [LayeredLevel.Loop], space: Double) {
+    let all = loops.flatMap(\.texts.all)
+    depth = all.reduce(Double(loops.count - 1) * space) { $0 + $1.depth }
+    var along = -depth / 2
+    for loop in loops {
+      texts[loop.edge] = loop.texts.map { text in
+        along += text.depth
+        return .init(across: breadth + text.breadth / 2, along: along - text.depth / 2)
+      }
+      along += space
+    }
+    breadth += all.map(\.breadth).max() ?? 0
+  }
+
+  /// Below the loops, the texts at the ends of one below its ends, and the one in the middle below them.
+  /// - Parameter space: the least one between the two texts at the ends
+  private mutating func addRows(of loop: LayeredLevel.Loop, halfSpan: Double, space: Double) {
+    let ends = [loop.texts.start, loop.texts.end].compactMap { $0 }, height = ends.map(\.breadth).max() ?? 0
+    let half = max(halfSpan, ends.reduce(space) { $0 + $1.depth / 2 } / 2)
+    texts[loop.edge] = LayeredLevel.Texts(
+      start: loop.texts.start.map { .init(across: breadth + $0.breadth / 2, along: -half) },
+      middle: loop.texts.middle.map { .init(across: breadth + height + $0.breadth / 2, along: 0) },
+      end: loop.texts.end.map { .init(across: breadth + $0.breadth / 2, along: half) }
+    )
+    depth = ends.reduce(max(depth, loop.texts.middle?.depth ?? 0)) { max($0, 2 * half + $1.depth) }
+    breadth += height + (loop.texts.middle?.breadth ?? 0)
   }
 }

@@ -426,6 +426,278 @@ final class LayeredPictureTests: XCTestCase {
         }
     }
 
+    // MARK: Texts at the ends
+
+    /// Such as "1" and "0..*". Each one stands beside the line, at its own end.
+    func test_textsAtBothEndsOfAnArrow() {
+        let one = LabelSize(width: 8, height: 15), many = LabelSize(width: 26, height: 15)
+        for direction in [LayoutFlowDirection.topToBottom, .leftToRight, .bottomToTop, .rightToLeft] {
+            for label in [nil, LabelSize(width: 60, height: 15)] {
+                for (start, end) in [(one, many), (one, nil), (nil, many)] {
+                    let picture = draw([box("A"), box("B")], [arrow("A>B", label: label, start: start, end: end)], LayoutOptions(direction: direction))
+                    let name = "\(direction) \(label == nil ? "" : "with a text"), \(start == nil ? "" : "start") \(end == nil ? "" : "end")"
+                    XCTAssertEqual(picture.problems, [], name)
+                    XCTAssertEqual(picture.line("A>B").count, 2, name)
+                    XCTAssertEqual(picture.result.edges[0].texts.count, [start, label, end].count { $0 != nil }, name)
+                    for (size, frame, id) in [(start, picture.result.edges[0].sourceLabel?.frame, "A"), (end, picture.result.edges[0].targetLabel?.frame, "B")] {
+                        XCTAssertEqual(frame?.size, size.map { CGSize(width: $0.width, height: $0.height) }, name)
+                        guard let frame else { continue }
+                        XCTAssertLessThan(frame.distance(to: picture.frame(id)), 6, name)
+                        XCTAssertGreaterThan(frame.distance(to: picture.frame(id == "A" ? "B" : "A")), 20, name)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The flow goes from A to C. The arrow from C to A has its start at the lower box.
+    func test_textsAtTheEndsOfAnArrowBack() {
+        for direction in [LayoutFlowDirection.topToBottom, .leftToRight] {
+            let picture = draw(
+                ["A", "B", "C"].map { box($0) },
+                [arrow("A>B"), arrow("B>C"), arrow("C>A", label: LabelSize(width: 60, height: 15), start: LabelSize(width: 10, height: 15), end: LabelSize(width: 30, height: 15))],
+                LayoutOptions(direction: direction)
+            )
+            XCTAssertEqual(picture.problems, [], "\(direction)")
+            XCTAssertEqual([picture.startText("C>A").width, picture.endText("C>A").width], [10, 30])
+            XCTAssertLessThan(picture.startText("C>A").distance(to: picture.frame("C")), 6, "\(direction)")
+            XCTAssertLessThan(picture.endText("C>A").distance(to: picture.frame("A")), 6, "\(direction)")
+        }
+    }
+
+    func test_textsAtTheEndsOfAnArrowOverSeveralRows() {
+        let picture = draw(
+            ["A", "B", "C", "D"].map { box($0) },
+            [arrow("A>B"), arrow("B>C"), arrow("C>D"), arrow("A>D", label: LabelSize(width: 60, height: 15), start: LabelSize(width: 20, height: 15), end: LabelSize(width: 20, height: 15))]
+        )
+        XCTAssertEqual(picture.problems, [])
+        XCTAssertLessThan(picture.startText("A>D").distance(to: picture.frame("A")), 6)
+        XCTAssertGreaterThan(picture.text("A>D").minY, picture.frame("B").minY)
+        XCTAssertLessThan(picture.endText("A>D").distance(to: picture.frame("D")), 6)
+    }
+
+    /// The lines leave the wide box so far apart that each text stands at the box, beside its own line.
+    func test_textsAtTheEndsOfArrowsAtOneBox() {
+        for direction in [LayoutFlowDirection.topToBottom, .leftToRight] {
+            let picture = draw([box("A", 160, 160), box("B"), box("C"), box("D")], ["B", "C", "D"].map {
+                arrow("A>\($0)", start: LabelSize(width: 20, height: 15), end: LabelSize(width: 20, height: 15))
+            }, LayoutOptions(direction: direction))
+            XCTAssertEqual(picture.problems, [], "\(direction)")
+            for other in ["B", "C", "D"] {
+                XCTAssertLessThan(picture.startText("A>\(other)").distance(to: picture.frame("A")), 6, "\(other) \(direction)")
+                XCTAssertLessThan(picture.endText("A>\(other)").distance(to: picture.frame(other)), 6, "\(other) \(direction)")
+            }
+            // As far to the one side of the middle as to the other
+            let starts = ["B", "C", "D"].map { direction.isVertical ? picture.line("A>\($0)")[0].x : picture.line("A>\($0)")[0].y }
+            let middle = direction.isVertical ? picture.frame("A").midX : picture.frame("A").midY
+            XCTAssertEqual(middle - starts[0], starts[2] - middle, accuracy: 1e-6)
+            XCTAssertGreaterThan(starts[2], middle)
+        }
+    }
+
+    /// A narrow box has no room for the texts of many arrows, so it gets larger. All of them stand right at the box.
+    func test_textsAtTheEndsOfManyArrowsAtASmallBox() {
+        for direction in [LayoutFlowDirection.topToBottom, .rightToLeft] {
+            let picture = draw([box("A", 50, 50), box("B"), box("C"), box("D")], ["B", "C", "D"].flatMap { other in
+                [arrow("A>\(other)", start: LabelSize(width: 30, height: 15), end: LabelSize(width: 20, height: 15)), arrow("\(other)>A", start: LabelSize(width: 8, height: 15))]
+            }, LayoutOptions(direction: direction))
+            XCTAssertEqual(picture.problems, [], "\(direction)")
+            for edge in picture.result.edges {
+                XCTAssertLessThan(picture.startText(edge.id).distance(to: picture.frame(edge.source)), 6, "\(edge.id) \(direction)")
+            }
+        }
+    }
+
+    /// A box gets larger if a side is too short for the texts of its arrows, and only then.
+    func test_boxGrowsForTheTextsOfItsArrows() {
+        let text = LabelSize(width: 20, height: 15)
+        func picture(_ node: LayoutNode, _ direction: LayoutFlowDirection, _ text: LabelSize?) -> CGRect {
+            let others = (1...4).map { box("\($0)") }
+            let picture = draw([node] + others, others.map { arrow("A>\($0.id)", start: text) }, LayoutOptions(direction: direction))
+            XCTAssertEqual(picture.problems, [], "\(node.shape) \(direction)")
+            return picture.frame("A")
+        }
+        // Four times the text with 12 points around it, and 10 points between the lines and at the corners
+        XCTAssertEqual(picture(box("A", 60, 40), .topToBottom, text).size, CGSize(width: 178, height: 40))
+        XCTAssertEqual(picture(box("A", 60, 40), .leftToRight, text).size, CGSize(width: 60, height: 158))
+        XCTAssertEqual(picture(box("A", 200, 40), .topToBottom, text).size, CGSize(width: 200, height: 40))
+        XCTAssertEqual(picture(box("A", 30, 40), .topToBottom, nil).size, CGSize(width: 30, height: 40))
+        XCTAssertEqual(picture(box("A", 0, 40), .topToBottom, text).size, CGSize(width: 178, height: 40))
+        // A circle stays one. A flag has less room beside its notch.
+        let circle = LayoutNode(id: "A", width: 60, height: 60, shape: .circle), flag = LayoutNode(id: "A", width: 60, height: 40, shape: .asymmetric)
+        XCTAssertEqual(picture(circle, .topToBottom, text).size, CGSize(width: 178, height: 178))
+        XCTAssertEqual(picture(flag, .topToBottom, text).width, 178 / 0.7, accuracy: 1e-6)
+    }
+
+    /// Lines with texts at their ends are straight if there is a place for that. The lines beside them make way.
+    func test_linesWithTextsAtTheirEndsAreStraight() {
+        func size(_ width: Double) -> LabelSize { LabelSize(width: width, height: 15) }
+        func check(_ nodes: [LayoutNode], _ arrows: [LayoutEdge], straight: [String], line: UInt = #line) {
+            for direction in [LayoutFlowDirection.topToBottom, .bottomToTop, .leftToRight, .rightToLeft] {
+                // The same picture in each direction
+                let nodes = nodes.map { direction.isVertical ? $0 : box($0.id, $0.height, $0.width) }
+                func turned(_ size: LabelSize?) -> LabelSize? { direction.isVertical ? size : size.map { LabelSize(width: $0.height, height: $0.width) } }
+                let arrows = arrows.map { edge in
+                    var edge = edge
+                    (edge.sourceLabel, edge.label, edge.targetLabel) = (turned(edge.sourceLabel), turned(edge.label), turned(edge.targetLabel))
+                    return edge
+                }
+                let picture = draw(nodes, arrows, LayoutOptions(direction: direction))
+                XCTAssertEqual(picture.problems, [], "\(direction)", line: line)
+                for id in straight { XCTAssertEqual(picture.line(id).count, 2, "\(id) \(direction)", line: line) }
+            }
+        }
+        // The upper end of the second line moves over the lower one.
+        check([box("A", 160, 70), box("B", 130, 60)], [
+            arrow("A>B", id: "1", label: size(60), start: size(7), end: size(22)), arrow("A>B", id: "2", end: size(7))
+        ], straight: ["1", "2"])
+        // The first line makes way for the second one.
+        check([box("A", 180, 40), box("B", 110, 120)], [
+            arrow("A>B", id: "1", start: size(24), end: size(7)), arrow("A>B", id: "2", end: size(24))
+        ], straight: ["1", "2"])
+        // The text in the middle moves too.
+        check([box("A", 50, 130), box("B", 80, 190)], [
+            arrow("A>B", id: "1", start: size(15), end: size(15)), arrow("B>A", id: "2", label: size(15), start: size(15), end: size(15))
+        ], straight: ["1", "2"])
+        // Only the first line can be straight.
+        check([box("A", 170, 170), box("B", 210, 120), box("C", 90, 60)], [
+            arrow("A>B", id: "1", start: size(22), end: size(24)), arrow("A>C", id: "2", from: "diamond")
+        ], straight: ["1"])
+        check([box("A", 130, 130), box("B", 160, 90), box("C", 70, 160)], [
+            arrow("A>B", id: "1", from: "hollow", start: size(15), end: size(15)), arrow("A>C", id: "2", from: "diamond")
+        ], straight: ["1"])
+    }
+
+    /// Where texts are, no line leaves or enters near a corner.
+    func test_linesWithTextsKeepClearOfTheCorners() {
+        for direction in [LayoutFlowDirection.topToBottom, .leftToRight] {
+            for width in [60.0, 130] {
+                let text = LabelSize(width: 7, height: 15), nodes = [box("A", width, 40), box("B", 60, 40), box("C", 60, 40), box("D", 60, 40), box("E", 60, 40)]
+                let arrows = [arrow("A>B", start: text), arrow("A>C", start: text), arrow("A>D", start: text), arrow("C>E"), arrow("E>A"), arrow("B>E", start: text), arrow("B>D")]
+                let picture = draw(nodes, arrows, LayoutOptions(direction: direction)), name = "\(direction) \(width)"
+                XCTAssertEqual(picture.problems, [], name)
+                for (line, id, isStart) in [("A>B", "A", true), ("A>C", "A", true), ("A>D", "A", true), ("E>A", "A", false), ("B>E", "B", true), ("B>D", "B", true)] {
+                    let end = isStart ? picture.line(line).first! : picture.line(line).last!, box = picture.frame(id)
+                    let distance = direction.isVertical ? min(end.x - box.minX, box.maxX - end.x) : min(end.y - box.minY, box.maxY - end.y)
+                    XCTAssertGreaterThanOrEqual(distance, 9.99, "\(line) at \(id), \(name)")
+                }
+            }
+        }
+    }
+
+    /// Lines that would lie on each other make way. A line with a text beside it cannot, because the text would be in its way.
+    func test_linesMakeWayWithoutMeetingATextAtAnEnd() {
+        let text = LabelSize(width: 20, height: 15)
+        let picture = draw(
+            ["A", "B", "C", "D"].map { box($0) },
+            [arrow("A>D"), arrow("D>C", end: text), arrow("A>C"), arrow("C>D"), arrow("C>B"), arrow("B>D", start: text)],
+            LayoutOptions(layeredOptions: LayeredOptions(crossingMinimization: .median))
+        )
+        XCTAssertEqual(picture.problems, [])
+    }
+
+    func test_textsAtTheEndsOfSlantedLines() {
+        let options = LayoutOptions(edgeRouting: .polyline)
+        let text = LabelSize(width: 20, height: 15)
+        let picture = draw(["A", "B", "C"].map { box($0) }, ["B", "C"].map { arrow("A>\($0)", start: text, end: text) }, options)
+        XCTAssertEqual(picture.problems, [])
+        // The lines are upright beside the texts: 27 points at both ends, and 25 for the rest.
+        XCTAssertEqual(picture.frame("B").minY - picture.frame("A").maxY, 79)
+        XCTAssertEqual(picture.line("A>B").map { $0.y.rounded() }, [40, 67, 92, 119])
+    }
+
+    /// A text wider than half of its box stands out on the side. The lines and boxes there keep away from it.
+    func test_wideTextAtTheEndOfAnArrow() {
+        for direction in [LayoutFlowDirection.topToBottom, .leftToRight] {
+            let picture = draw(
+                ["A", "B", "C", "D"].map { box($0, 30, 20) }, ["A>C", "B>D", "B>C"].map { arrow($0, start: LabelSize(width: 90, height: 30)) },
+                LayoutOptions(direction: direction)
+            )
+            XCTAssertEqual(picture.problems, [], "\(direction)")
+            XCTAssertLessThan(picture.startText("A>C").distance(to: picture.frame("A")), 6, "\(direction)")
+            // A single arrow meets the middle of the side. So its box does not have to grow for the text.
+            XCTAssertEqual(picture.frame("A").size, CGSize(width: 30, height: 20), "\(direction)")
+        }
+    }
+
+    func test_textsAtTheEndsOfALoop() {
+        for direction in [LayoutFlowDirection.topToBottom, .leftToRight] {
+            let sizes = [8.0, 60, 30].map { LabelSize(width: $0, height: 15) }
+            let picture = draw(
+                [box("A"), box("B")], [arrow("A>A", label: sizes[1], start: sizes[0], end: sizes[2]), arrow("A>A", id: "again", end: sizes[0]), arrow("A>B")],
+                LayoutOptions(direction: direction)
+            )
+            XCTAssertEqual(picture.problems, [], "\(direction)")
+            XCTAssertEqual([picture.startText("A>A").width, picture.text("A>A").width, picture.endText("A>A").width], [8, 60, 30])
+        }
+    }
+
+    /// The texts of two loops look like one text if nothing is between them.
+    func test_textsOfTwoLoopsStandApart() {
+        let text = LabelSize(width: 30, height: 15)
+        for direction in [LayoutFlowDirection.topToBottom, .leftToRight] {
+            for loops in [
+                [arrow("A>A", id: "1", label: text), arrow("A>A", id: "2", label: text)],
+                [arrow("A>A", id: "1", start: text), arrow("A>A", id: "2", label: text)],
+                [arrow("A>A", id: "1", label: text), arrow("A>A", id: "2", end: text)],
+            ] {
+                let picture = draw([box("A")], loops, LayoutOptions(direction: direction))
+                let texts = picture.result.edges.flatMap { $0.texts.map(\.frame) }
+                guard texts.count == 2 else { return XCTFail("\(texts)") }
+                XCTAssertEqual(texts[0].distance(to: texts[1]), 10, "\(direction)")
+                // The outer loop runs right beside the first text.
+                let line = picture.result.edges[1].segments
+                XCTAssertEqual(line.map { texts[0].distance(to: $0) }.min()!, 5, "\(direction)")
+            }
+        }
+    }
+
+    /// The texts of a loop can stick out beside the box. Other texts still stand right at the box if there is room for them.
+    func test_textsAtTheEndsStandAtABoxWithALoop() {
+        let short = LabelSize(width: 20, height: 15)
+        for direction in [LayoutFlowDirection.topToBottom, .bottomToTop, .leftToRight, .rightToLeft] {
+            for wide in [LabelSize(width: 20, height: 15), LabelSize(width: 200, height: 160)] {
+                let arrows = [arrow("A>A", label: LabelSize(width: 200, height: 160)), arrow("B>A", end: wide), arrow("A>C", start: wide), arrow("A>D", start: short)]
+                let picture = draw(["A", "B", "C", "D"].map { box($0, 80, 60) }, arrows, LayoutOptions(direction: direction))
+                XCTAssertEqual(picture.problems, [], "\(direction)")
+                guard wide == short else { continue }
+                for text in [picture.endText("B>A"), picture.startText("A>C"), picture.startText("A>D")] {
+                    XCTAssertLessThan(text.distance(to: picture.frame("A")), 6, "\(direction)")
+                }
+            }
+        }
+    }
+
+    /// The texts of a loop follow each other along the flow, as its ends do. So it is clear which end each of them belongs to.
+    func test_textsAtTheEndsOfALoopStandAtTheirEnds() {
+        let text = LabelSize(width: 20, height: 15)
+        for direction in [LayoutFlowDirection.topToBottom, .bottomToTop, .leftToRight, .rightToLeft] {
+            func along(_ frame: CGRect) -> Double {
+                (direction.isVertical ? frame.midY : frame.midX) * (direction == .bottomToTop || direction == .rightToLeft ? -1 : 1)
+            }
+            let long = LabelSize(width: 70, height: 15)
+            let loops = ["one", "two"].map { arrow("A>A", id: $0, label: $0 == "one" ? long : nil, start: text, end: text) }
+            let picture = draw([box("A", 90, 60)], loops, LayoutOptions(direction: direction))
+            XCTAssertEqual(picture.problems, [], "\(direction)")
+            let one = [picture.startText("one"), picture.text("one"), picture.endText("one")], two = [picture.startText("two"), picture.endText("two")]
+            for texts in [one, two] {
+                for (text, next) in zip(texts, texts.dropFirst()) { XCTAssertLessThan(along(text) + 14, along(next), "\(direction)") }
+            }
+            if !direction.isVertical {
+                // The row of the ends comes first. It does not get wider than the box because of the text in the middle.
+                XCTAssertEqual([one[0].midY, two[0].midY], [one[2].midY, two[1].midY], "\(direction)")
+                XCTAssertGreaterThanOrEqual(one[1].minY, one[0].maxY, "\(direction)")
+                XCTAssertEqual(picture.result.size.width, picture.frame("A").width, accuracy: 1e-6, "\(direction)")
+                // Each text is where its end is, if there is enough space between the ends.
+                XCTAssertEqual([two[0].midX, two[1].midX], [picture.line("two").first!.x, picture.line("two").last!.x], "\(direction)")
+            }
+            // It is clear too which texts belong together.
+            let (first, second) = (one.dropFirst().reduce(one[0]) { $0.union($1) }, two[0].union(two[1]))
+            XCTAssertGreaterThanOrEqual(first.distance(to: second), 10, "\(direction)")
+            XCTAssertGreaterThan(second.midY * (direction == .bottomToTop ? -1 : 1), first.midY * (direction == .bottomToTop ? -1 : 1), "\(direction)")
+        }
+    }
+
     // MARK: Big graphs
 
     func test_longChainOnASmallStack() {
@@ -455,7 +727,7 @@ final class LayeredPictureTests: XCTestCase {
         for seed in 1...300 {
             var dice = Dice(state: UInt64(seed))
             let nodes = (0..<Int.random(in: 2...14, using: &dice)).map { dice.box("n\($0)") }
-            let arrows = dice.arrows(.random(in: 1...(nodes.count * 2), using: &dice), between: nodes.map(\.id))
+            let arrows = dice.arrows(.random(in: 1...(nodes.count * 2), using: &dice), between: nodes.map(\.id), endTexts: seed % 2 * 30)
             let graph = LayoutGraph(nodes: nodes, edges: arrows, options: dice.options())
             let picture = Picture(graph)
             XCTAssertEqual(picture.problems, [], "seed \(seed), \(graph.options.direction), \(graph.options.edgeRouting)")
