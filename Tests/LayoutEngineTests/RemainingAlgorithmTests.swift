@@ -192,6 +192,107 @@ final class MRTreeAlgorithmTests: XCTestCase {
         XCTAssertEqual(result.nodes[0].x, 0, accuracy: 1e-6)
         XCTAssertEqual(result.nodes[0].y, 0, accuracy: 1e-6)
     }
+
+    // MARK: Graphs that are not trees
+
+    private func tree(_ arrows: [String], _ direction: LayoutFlowDirection = .topToBottom) -> Picture {
+        let ends = Set(arrows.flatMap { $0.split(separator: ">").map(String.init) }).subtracting(["unknown"])
+        return draw(ends.sorted().map { box($0) }, arrows.map { arrow($0) }, LayoutOptions(algorithm: .mrtree, direction: direction))
+    }
+
+    func test_MT06_arrowBackToABoxAbove() {
+        let picture = tree(["A>B", "B>C", "C>B"])
+        XCTAssertEqual(["A", "B", "C"].map { picture.frame($0).minY }, [0, 90, 180])
+        XCTAssertEqual(picture.line("C>B").count, 2)
+    }
+
+    func test_MT07_circleWithoutARoot() {
+        let picture = tree(["A>B", "B>C", "C>A", "X>Y"])
+        XCTAssertEqual(["A", "B", "C"].map { picture.frame($0).minY }, [0, 90, 180])
+        XCTAssertGreaterThanOrEqual(picture.frame("X").minX, picture.frame("A").maxX + 50)
+    }
+
+    func test_MT08_circleHangsBelowARoot() {
+        let picture = tree(["A>B", "B>A", "C>A"])
+        XCTAssertEqual(["C", "A", "B"].map { picture.frame($0).minY }, [0, 90, 180])
+    }
+
+    func test_MT09_boxesOfDifferentSizes() {
+        for direction in [LayoutFlowDirection.topToBottom, .bottomToTop] {
+            let picture = draw([box("A", 200, 100), box("B")], [arrow("A>B")], LayoutOptions(algorithm: .mrtree, direction: direction))
+            let (a, b) = (picture.frame("A"), picture.frame("B"))
+            XCTAssertEqual(a.midX, b.midX, "\(direction)")
+            XCTAssertEqual(direction == .topToBottom ? b.minY - a.maxY : a.minY - b.maxY, 50, "\(direction)")
+        }
+    }
+
+    func test_MT10_boxWithTwoParentsHangsBelowTheFirst() {
+        // An arrow from A to itself changes nothing.
+        let picture = tree(["A>A", "A>C", "B>C", "B>D"])
+        XCTAssertEqual(picture.frame("C").midX, picture.frame("A").midX)
+        XCTAssertEqual(picture.frame("D").midX, picture.frame("B").midX)
+        XCTAssertEqual(picture.line("B>C").count, 4)
+    }
+
+    func test_MT11_shortWayDownCounts() {
+        // C is a child of A, although B reaches it too. Below B, the arrow from A would run behind B.
+        let picture = tree(["A>B", "B>C", "A>C"])
+        XCTAssertEqual(picture.frame("B").minY, picture.frame("C").minY)
+        XCTAssertEqual(picture.line("B>C"), [Point(x: 80, y: 110), Point(x: 130, y: 110)])
+    }
+
+    func test_MT12_arrowsToAnUnknownBoxAndToTheSameBox() {
+        let arrows = [arrow("A>unknown", label: LabelSize(width: 60, height: 16)), arrow("unknown>B"), arrow("A>A"), arrow("A>B")]
+        let picture = draw([box("A"), box("B")], arrows, LayoutOptions(algorithm: .mrtree))
+        XCTAssertEqual(picture.frame("B").minY - picture.frame("A").maxY, 50)
+        XCTAssertEqual(picture.result.edges.map(\.id), arrows.map(\.id))
+        XCTAssertEqual(picture.line("A>unknown"), [])
+        XCTAssertNil(picture.result.edges[0].label)
+    }
+
+    func test_MT13_longChainOnASmallStack() {
+        let count = 10_000
+        let nodes = (0..<count).map { box("\($0)") }, arrows = (1..<count).map { arrow("\($0 - 1)>\($0)") }
+        let graph = LayoutGraph(nodes: nodes, edges: arrows, options: LayoutOptions(algorithm: .mrtree))
+        let done = expectation(description: "layout")
+        let thread = Thread {
+            XCTAssertEqual(LayoutEngine().layout(graph).size.height, Double(count * 90 - 50))
+            done.fulfill()
+        }
+        thread.stackSize = 512 * 1024
+        thread.start()
+        wait(for: [done], timeout: 60)
+    }
+
+    func test_MT14_noBoxesOverlapInAnyDirection() {
+        let arrows = ["A>B", "A>C", "B>D", "C>D", "D>A", "C>E", "X>E", "E>X", "Y>Z", "Z>Y"]
+        for direction in [LayoutFlowDirection.topToBottom, .leftToRight, .bottomToTop, .rightToLeft] {
+            let picture = tree(arrows, direction), ids = ["A", "B", "C", "D", "E", "X", "Y", "Z"]
+            for (number, a) in ids.enumerated() {
+                for b in ids[(number + 1)...] { XCTAssertFalse(picture.frame(a).intersects(picture.frame(b)), "\(direction): \(a) and \(b)") }
+            }
+        }
+    }
+
+    func test_MT15_deepNodesStartANewTree() {
+        let options = LayoutOptions(algorithm: .mrtree, mrtreeOptions: MRTreeOptions(treeLevel: 1))
+        let picture = draw(["A", "B", "C", "D"].map { box($0) }, ["A>B", "B>C", "C>D"].map { arrow($0) }, options)
+        XCTAssertEqual(["A", "B", "C", "D"].map { picture.frame($0).minY }, [0, 90, 0, 90])
+        XCTAssertGreaterThanOrEqual(picture.frame("C").minX, picture.frame("A").maxX + 50)
+    }
+}
+
+// MARK: - All Algorithms
+
+final class AllAlgorithmTests: XCTestCase {
+
+    func test_repeatedIdCountsOnce() {
+        for algorithm in [LayoutAlgorithm.layered, .stress, .force, .mrtree] {
+            let picture = draw([box("A"), box("B"), box("A", 200, 200)], [arrow("A>B")], LayoutOptions(algorithm: algorithm))
+            XCTAssertEqual(picture.result.nodes.map(\.id), ["A", "B"], "\(algorithm)")
+            XCTAssertEqual(picture.frame("A").width, 80, "\(algorithm)")
+        }
+    }
 }
 
 // MARK: - Spore Overlap Tests
@@ -252,5 +353,39 @@ final class SporeOverlapTests: XCTestCase {
         let a = result.nodes.first { $0.id == "A" }!
         let b = result.nodes.first { $0.id == "B" }!
         XCTAssertLessThan(a.x, b.x)
+    }
+
+    func test_SO04_pictureWithoutOverlapsStaysAsItIs() {
+        // The boxes do not start at 0, because an arrow passes on the left.
+        let input = LayoutResult(
+            nodes: [
+                PositionedNode(id: "A", x: 30, y: 10, width: 80, height: 40, shape: .rectangle, children: []),
+                PositionedNode(id: "B", x: 30, y: 100, width: 80, height: 40, shape: .rectangle, children: [])
+            ],
+            edges: [PositionedEdge(id: "A>B", source: "A", target: "B", points: [Point(x: 70, y: 50), Point(x: 70, y: 100)], label: nil)],
+            size: Size(width: 130, height: 150)
+        )
+        XCTAssertEqual(SporeOverlapAlgorithm.process(input, options: .default), input)
+    }
+
+    func test_SO05_arrowsFollowTheirBoxes() {
+        let input = LayoutResult(
+            nodes: [
+                PositionedNode(id: "A", x: 0, y: 0, width: 80, height: 40, shape: .rectangle, children: []),
+                PositionedNode(id: "B", x: 60, y: 0, width: 80, height: 40, shape: .rectangle, children: []),
+                PositionedNode(id: "C", x: 0, y: 200, width: 80, height: 40, shape: .rectangle, children: [])
+            ],
+            edges: [PositionedEdge(
+                id: "A>C", source: "A", target: "C", points: [Point(x: 40, y: 20), Point(x: 40, y: 120), Point(x: 40, y: 220)],
+                label: PositionedLabel(x: 40, y: 120, width: 30, height: 16)
+            )],
+            size: Size(width: 140, height: 240)
+        )
+        let result = SporeOverlapAlgorithm.process(input, options: .default)
+        let (a, c) = (result.nodes[0], result.nodes[2]), edge = result.edges[0]
+        XCTAssertLessThan(a.x, c.x)
+        let middle = Point(x: (a.x + c.x) / 2 + 40, y: 120)
+        XCTAssertEqual(edge.points, [Point(x: a.x + 40, y: a.y + 20), middle, Point(x: c.x + 40, y: c.y + 20)])
+        XCTAssertEqual(edge.label, PositionedLabel(x: middle.x, y: middle.y, width: 30, height: 16))
     }
 }

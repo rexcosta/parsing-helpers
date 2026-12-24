@@ -10,19 +10,12 @@ enum EdgeRouter {
   static func routeOrthogonal(
     source: Point, target: Point, direction: LayoutFlowDirection
   ) -> [Point] {
-    let isVertical = direction == .topToBottom || direction == .bottomToTop
-
-    if isVertical {
+    if abs(source.x - target.x) < 1e-6 || abs(source.y - target.y) < 1e-6 { return [source, target] }
+    if direction.isVertical {
       let midY = (source.y + target.y) / 2
-      if abs(source.x - target.x) < 1e-6 {
-        return [source, target]
-      }
       return [source, Point(x: source.x, y: midY), Point(x: target.x, y: midY), target]
     } else {
       let midX = (source.x + target.x) / 2
-      if abs(source.y - target.y) < 1e-6 {
-        return [source, target]
-      }
       return [source, Point(x: midX, y: source.y), Point(x: midX, y: target.y), target]
     }
   }
