@@ -68,7 +68,7 @@
 | FP-12 | Duplicate node ID redeclarations produce a `deprecated` diagnostic ("Node '<id>' redefined; using last definition") |
 | FP-13 | Node IDs appearing in edges but not explicitly declared are implicitly declared with default shape (`.rectangle`) and the ID as label |
 | FP-71 | A node ID starts with a letter, a digit or `_`, and reaches up to a blank, a bracket, an arrow or `:::`. So `1`, `2.5`, `a.b`, `src/main`, `C++`, `R&D` and `std::string` are IDs. The same goes for the IDs in `class` and `click`, and for the names of classes |
-| FP-14 | `ID@{ shape: name, label: "Text" }` declares a node, also behind a shape in brackets or a `:::className`. An entry ends with a comma or a line break, so the block can go over several lines. If the node is known already, only what the entries name changes. A block without its `}` produces a `syntaxError` |
+| FP-14 | `ID@{ shape: name, label: "Text" }` declares a node, also behind a shape in brackets or a `:::className`. An entry ends with a comma or a line break, so the block can go over several lines. If the node is known already, only what the entries name changes. A block without its `}` produces a `syntaxError` and ends with its line |
 | FP-15 | The entries `shape` and `label` are read. Every other entry produces an `unexpectedToken` warning that quotes it, also those of icons and images, which are not supported yet (FP-16, FP-17) |
 | FP-16 | Icon configuration (`icon`, `form`, `label`, `pos`, `h`) is parsed into an `IconConfig` struct |
 | FP-17 | Image configuration (`img`, `label`, `pos`, `w`, `h`, `constraint`) is parsed into an `ImageConfig` struct |
@@ -93,7 +93,7 @@
 | FP-25 | An edge is recognized when two node references are connected by an arrow token |
 | FP-26 | The edge's `lineStyle`, `startMarker`, `endMarker`, and `minLength` are derived from the arrow token kind and lexeme |
 | FP-27 | Edge labels using pipe syntax `A -->\|label text\| B` are parsed: the label is the content between the two `\|` delimiters |
-| FP-28 | Edge labels using inline syntax `A -- label text --> B` are parsed: the label is the text between `--` and `-->`, without the blanks around it. The same goes for `== label text ==>` and `-. label text .->`, and with a marker at both ends (`<-- label text -->`) |
+| FP-28 | Edge labels using inline syntax `A -- label text --> B` are parsed: the label is the text between `--` and `-->`, without the blanks around it. The same goes for `== label text ==>` and `-. label text .->`, and with a marker at both ends (`<-- label text -->`). A second label in pipes behind it is reported as EH-11 says |
 | FP-29 | Both pipe and inline label syntax produce the same AST structure; the `MermaidLabel` field of the edge is populated identically |
 | FP-30 | Chaining: `A --> B --> C` is parsed as two edges: `A→B` and `B→C`; intermediate nodes are implicitly declared if not already known |
 | FP-31 | Ampersand operator: `A & B --> C & D` is parsed as four edges: `A→C`, `A→D`, `B→C`, `B→D` |
@@ -154,13 +154,13 @@
 |----|----------|
 | FP-57 | `classDef className fill:#f9f,stroke:#333` is parsed into a `StyleDefinition` with class name and property dictionary `{fill: "#f9f", stroke: "#333"}` |
 | FP-58 | `style nodeId fill:#f9f,stroke:#333` is parsed into an `InlineStyle` targeting `nodeId` |
-| FP-59 | `class A,B className` is parsed into a `ClassApplication` targeting nodes `A` and `B` |
+| FP-59 | `class A,B className` is parsed into a `ClassApplication` targeting nodes `A` and `B`. A line without the name of a class, such as `class A,B`, is reported as EH-11 says |
 | FP-60 | `A:::className --> B` attaches `className` to node `A`'s `styleClasses` array. Classes from several places add up. For a subgraph it is a `ClassApplication` |
 | FP-61 | `linkStyle 0 stroke:#ff3,stroke-width:4px` is parsed into a `LinkStyle` targeting edge index 0 |
 | FP-62 | `linkStyle default stroke:#ff3` is parsed into a `LinkStyle` with `target: .defaultStyle` targeting all edges |
 | FP-63 | `linkStyle 0,1,2 stroke:#ff3` is parsed into a `LinkStyle` targeting edges at indices 0, 1, and 2 |
-| FP-64 | `click A "https://example.com" "Tooltip text"` is parsed into a `ClickAction` with URL and tooltip |
-| FP-65 | `click A callback "Tooltip text"` is parsed into a `ClickAction` with callback name and tooltip |
+| FP-64 | `click A "https://example.com" "Tooltip text"` is parsed into a `ClickAction` with URL and tooltip. `href` can stand in front of the URL. A link target such as `_blank` is not supported yet and is reported |
+| FP-65 | `click A callback "Tooltip text"` and `click A call callback() "Tooltip text"` are parsed into a `ClickAction` with callback name and tooltip. Arguments between the parentheses are not supported yet and are reported |
 
 ---
 

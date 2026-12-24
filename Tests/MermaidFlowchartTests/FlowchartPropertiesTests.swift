@@ -45,6 +45,21 @@ final class FlowchartPropertiesTests: XCTestCase {
         XCTAssertTrue(diagnostics.isEmpty)
     }
 
+    /// A missing `}` costs its own line, and not the lines behind it.
+    func test_FP14_blockWithoutItsEnd() {
+        for block in ["a@{ shape: diam", "a@{ shape: diam,", "a@{ shape: diam, x: {"] {
+            for rest in ["b --> c", "b --> c\nd@{ shape: cyl }", "b --> c{c}"] {
+                let (diagram, diagnostics) = parseFlowchart("\(block)\n\(rest)")
+                XCTAssertEqual(diagram?.nodes.first?.shape, .rhombus, block + rest)
+                XCTAssertEqual(diagram?.edges.map(\.to), ["c"], block + rest)
+                XCTAssertEqual(diagnostics.errors.map(\.message), ["The '@{' of 'a' is not closed; expected '}'"], block + rest)
+                XCTAssertEqual(diagnostics.errors.first?.range.start.line, 1, block + rest)
+            }
+        }
+        XCTAssertEqual(nodes("a@{ shape: diam }}\nb"), ["a rhombus", "b"])
+        XCTAssertEqual(nodes("a@{ label: |\n  one\n  two\n}\nb"), ["a: |", "b"])
+    }
+
     /// The entries change only what they name.
     func test_FP14_entriesOfAKnownNode() {
         XCTAssertEqual(nodes("A{a}:::red --> B[b]\nA@{ label: \"new\" }\nB@{ shape: circle }"), ["A rhombus: new", "B circle: b"])
@@ -71,12 +86,5 @@ final class FlowchartPropertiesTests: XCTestCase {
     func test_FP35_nodeWithTheNameOfAnEdge() {
         XCTAssertEqual(nodes("A e1@--> B\ne1 --> C"), ["A", "B", "e1", "C"])
         XCTAssertEqual(arrows("A e1@--> B\nC --> e1@{ animate: true }").count, 1)
-    }
-
-    func test_entriesThatNeverEnd() {
-        let (diagram, diagnostics) = parseFlowchart("A --> B@{ shape: circle\nC --> D")
-        XCTAssertEqual(diagram?.nodes.map(\.id), ["A", "B"])
-        XCTAssertEqual(diagnostics.errors.map(\.message), ["The '@{' of 'B' is not closed; expected '}'"])
-        XCTAssertEqual(diagnostics.errors.first?.range.start.line, 1)
     }
 }

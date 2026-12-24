@@ -497,18 +497,23 @@ private struct FlowchartParserState {
     return (first.shape, label.isEmpty ? nil : label)
   }
 
-  /// `@{ shape: name, label: "Text" }`. A comma or a line break ends an entry.
+  /// `@{ shape: name, label: "Text" }`. A comma or a line break ends an entry. Without a `}` the block ends with its line.
   mutating func parseProperties(ofNode id: String) -> (shape: FlowchartNodeShape?, label: String?) {
     let opening = advance()
     advance() // consume {
     var shape: FlowchartNodeShape?
     var label: String?
 
-    while !isAtEnd, current.kind != .braceClose {
+    // After another `{` the next `}` closes that one
+    let brace = tokens[position...].firstIndex { [.braceOpen, .doubleBraceOpen, .braceClose, .doubleBraceClose].contains($0.kind) }
+    let closing = brace.flatMap { [.braceClose, .doubleBraceClose].contains(tokens[$0].kind) ? $0 : nil }
+    let end = closing ?? tokens[position...].firstIndex { $0.kind == .newline } ?? tokens.count - 1
+
+    while position < end {
       let start = position
-      while !isAtEnd, ![.comma, .newline, .braceClose].contains(current.kind) { advance() }
+      while position < end, ![.comma, .newline].contains(current.kind) { advance() }
       let entry = tokens[start..<position]
-      if current.kind != .braceClose { advance() }
+      if position < end { advance() }
 
       let parts = entry.map(\.lexeme).joined().split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
       switch (parts.first, parts.last) {
@@ -529,7 +534,7 @@ private struct FlowchartParserState {
       }
     }
 
-    if isAtEnd {
+    if closing == nil {
       diagnostics.append(.error(
         "The '@{' of '\(id)' is not closed; expected '}'",
         at: opening.range,
@@ -597,7 +602,10 @@ private struct FlowchartParserState {
       }
     }
 
-    arrow.label = tryParsePipeLabel() ?? arrow.label
+    let pipe = position
+    if let label = tryParsePipeLabel() {
+      if arrow.label == nil { arrow.label = label } else { diagnostics.warnUnrecognized(tokens[pipe..<position]) }
+    }
     return arrow
   }
 
@@ -738,32 +746,18 @@ private struct FlowchartParserState {
     }
   }
 
-  /// Parse `classDef className fill:#f9f,stroke:#333`
+  /// `classDef red fill:#f9f,stroke:#333`
   mutating func parseClassDefStatement() {
-    let startPos = current.range.start
+    let start = position
     advance() // consume 'classDef'
     skipTrivia()
-
-    // Parse class name
-    guard let name = parseName() else {
-      skipToEndOfLine()
-      return
-    }
-    skipTrivia()
-
-    // Parse CSS properties
+    let name = parseName()
     let properties = parseCSSProperties()
-
-    let endPos = position > 0 ? tokens[position - 1].range.end : startPos
-    let range = SourceRange(start: startPos, end: endPos)
-
-    styleDefinitions.append(StyleDefinition(
-      name: name,
-      properties: properties,
-      range: range
-    ))
-
-    skipToEndOfLine()
+    guard let name, !properties.isEmpty else {
+      position = start
+      return skipUnrecognized()
+    }
+    styleDefinitions.append(StyleDefinition(name: name, properties: properties, range: range(from: start)))
   }
 
   /// Parse `style nodeId fill:#f9f,stroke:#333`
@@ -774,66 +768,31 @@ private struct FlowchartParserState {
     skipToEndOfLine()
   }
 
-  /// Parse `class A,B className`
+  /// `class A,B red`
   mutating func parseClassStatement() {
-    let startPos = current.range.start
+    let start = position
     advance() // consume 'class'
     skipTrivia()
-
-    // Parse comma-separated node IDs followed by a space-separated class name.
-    // Format: class nodeId1,nodeId2,...,nodeIdN className
-    // The comma-separated list is the node IDs, and the final identifier (after space) is the class name.
-    var nodeIdList: [String] = []
-
-    // First, consume the comma-separated node IDs
-    while !isAtEnd && !isEndOfStatement() {
+    var nodeIds: [String] = []
+    while let id = parseName() {
+      nodeIds.append(id)
+      guard case .comma = current.kind else { break }
+      advance()
       skipTrivia()
-      if let id = parseName() {
-        nodeIdList.append(id)
-        // Check for comma (no space allowed between IDs in the comma list)
-        if case .comma = current.kind {
-          advance()
-        } else {
-          // No comma -- we may have more identifiers space-separated
-          break
-        }
-      } else {
-        break
-      }
     }
-
-    // Try to consume one more identifier as the class name
     skipTrivia()
-    if !isAtEnd && !isEndOfStatement() {
-      if let className = parseName() {
-        nodeIdList.append(className)
-      }
+    guard let className = parseName() else {
+      position = start
+      return skipUnrecognized()
     }
-
-    // The last identifier we parsed is the class name
-    guard nodeIdList.count >= 2 else {
-      skipToEndOfLine()
-      return
-    }
-
-    let className = nodeIdList.removeLast()
-
-    let endPos = position > 0 ? tokens[position - 1].range.end : startPos
-    let range = SourceRange(start: startPos, end: endPos)
-
-    classApplications.append(ClassApplication(
-      nodeIds: nodeIdList,
-      className: className,
-      range: range
-    ))
-
-    skipToEndOfLine()
+    classApplications.append(ClassApplication(nodeIds: nodeIds, className: className, range: range(from: start)))
+    skipUnrecognized()
   }
 
   /// Parse `linkStyle 0 stroke:#ff3,stroke-width:4px`
   /// Also: `linkStyle default stroke:#ff3` and `linkStyle 0,1,2 stroke:#ff3`
   mutating func parseLinkStyleStatement() {
-    let startPos = current.range.start
+    let start = position
     advance() // consume 'linkStyle'
     skipTrivia()
 
@@ -870,73 +829,26 @@ private struct FlowchartParserState {
     // Parse CSS properties
     let properties = parseCSSProperties()
 
-    let endPos = position > 0 ? tokens[position - 1].range.end : startPos
-    let range = SourceRange(start: startPos, end: endPos)
-
-    // Create a LinkStyle for each target
-    for target in targets {
-      linkStyles.append(LinkStyle(
-        target: target,
-        properties: properties,
-        range: range
-      ))
+    guard !targets.isEmpty, !properties.isEmpty else {
+      position = start
+      return skipUnrecognized()
     }
 
-    skipToEndOfLine()
+    linkStyles += targets.map { LinkStyle(target: $0, properties: properties, range: range(from: start)) }
   }
 
-  /// Parse `click A "https://example.com" "Tooltip text"`
-  /// or `click A callback "Tooltip text"`
+  /// `click A "https://example.com" "Tooltip"` or `click A callback "Tooltip"`
   mutating func parseClickStatement() {
-    let startPos = current.range.start
+    let start = position
     advance() // consume 'click'
     skipTrivia()
-
-    // Parse node ID
-    guard let nodeId = parseName() else {
-      skipToEndOfLine()
-      return
+    guard let nodeId = parseName(), let (action, tooltip, end) = tokens[position...].clickAction else {
+      position = start
+      return skipUnrecognized()
     }
-    skipTrivia()
-
-    // Parse action: either a quoted URL or a callback identifier
-    var action: ClickActionType?
-    var tooltip: String?
-
-    if case .stringLiteral(let text) = current.kind {
-      // URL
-      action = .url(stripQuotes(text))
-      advance()
-      skipTrivia()
-      // Optional tooltip
-      if case .stringLiteral(let ttText) = current.kind {
-        tooltip = stripQuotes(ttText)
-        advance()
-      }
-    } else if let callbackName = parseName() {
-      // Callback
-      action = .callback(callbackName)
-      skipTrivia()
-      // Optional tooltip
-      if case .stringLiteral(let ttText) = current.kind {
-        tooltip = stripQuotes(ttText)
-        advance()
-      }
-    }
-
-    if let action = action {
-      let endPos = position > 0 ? tokens[position - 1].range.end : startPos
-      let range = SourceRange(start: startPos, end: endPos)
-
-      clickActions.append(ClickAction(
-        nodeId: nodeId,
-        action: action,
-        tooltip: tooltip,
-        range: range
-      ))
-    }
-
-    skipToEndOfLine()
+    position = end
+    clickActions.append(ClickAction(nodeId: nodeId, action: action, tooltip: tooltip, range: range(from: start)))
+    skipUnrecognized()
   }
 
   /// Parse CSS property pairs like `fill:#f9f,stroke:#333`.
@@ -1014,6 +926,11 @@ private struct FlowchartParserState {
     default:
       return false
     }
+  }
+
+  /// The source from the token at `start` to here.
+  func range(from start: Int) -> SourceRange {
+    SourceRange(start: tokens[start].range.start, end: tokens[max(start, position - 1)].range.end)
   }
 
   /// Skips the rest of the statement, and warns if that leaves something out.

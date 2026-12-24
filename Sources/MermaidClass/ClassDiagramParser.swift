@@ -241,10 +241,8 @@ private struct ClassParserState {
       parseClassDeclaration()
     case .kwNote:
       parseNote()
-    case .kwClassDef:
-      parseClassDef()
-    case .kwStyle:
-      parseStyleStatement()
+    case .kwClassDef, .kwStyle:
+      parseStyleDefinition()
     case .kwClick:
       parseClick()
     case .kwAccTitle, .kwAccDescr:
@@ -708,112 +706,32 @@ private struct ClassParserState {
 
   // MARK: - Style Parsing (classDef, style, click)
 
-  mutating func parseClassDef() {
-    let startRange = current.range
-    advance() // consume 'classDef'
+  /// `classDef red fill:#f9f,stroke:#333` or `style A fill:#f9f`
+  mutating func parseStyleDefinition() {
+    let start = position
+    advance() // consume 'classDef' or 'style'
     skipTrivia()
-
-    guard let name = consumeName() else {
-      skipToEndOfLine()
-      return
+    let name = consumeName()
+    let properties = parseCSSProperties(consumeRestOfLine())
+    guard let name, !properties.isEmpty else {
+      position = start
+      return skipUnrecognized()
     }
-    skipTrivia()
-
-    let propsText = consumeRestOfLine()
-    let properties = parseCSSProperties(propsText)
-
-    let endRange = position > 0 ? tokens[position - 1].range : startRange
-    let range = SourceRange(start: startRange.start, end: endRange.end)
-
-    styleDefinitions.append(StyleDefinition(
-      name: name,
-      properties: properties,
-      range: range
-    ))
+    styleDefinitions.append(StyleDefinition(name: name, properties: properties, range: range(from: start)))
   }
 
-  mutating func parseStyleStatement() {
-    let startRange = current.range
-    advance() // consume 'style'
-    skipTrivia()
-
-    guard let nodeId = consumeName() else {
-      skipToEndOfLine()
-      return
-    }
-    skipTrivia()
-
-    let propsText = consumeRestOfLine()
-    let properties = parseCSSProperties(propsText)
-
-    let endRange = position > 0 ? tokens[position - 1].range : startRange
-    let range = SourceRange(start: startRange.start, end: endRange.end)
-
-    styleDefinitions.append(StyleDefinition(
-      name: nodeId,
-      properties: properties,
-      range: range
-    ))
-  }
-
+  /// `click A href "https://example.com" "Tooltip"` or `click A call callback() "Tooltip"`
   mutating func parseClick() {
-    let startRange = current.range
+    let start = position
     advance() // consume 'click'
     skipTrivia()
-
-    guard let nodeId = consumeName() else {
-      skipToEndOfLine()
-      return
+    guard let name = consumeName(), let (action, tooltip, end) = tokens[position...].clickAction else {
+      position = start
+      return skipUnrecognized()
     }
-    skipTrivia()
-
-    var action: ClickActionType?
-    var tooltip: String?
-
-    if case .stringLiteral(let str) = current.kind {
-      action = .url(extractStringContent(str))
-      advance()
-      skipTrivia()
-      if case .stringLiteral(let tip) = current.kind {
-        tooltip = extractStringContent(tip)
-        advance()
-      }
-    } else if case .identifier(let callbackName) = current.kind {
-      if callbackName == "href" {
-        advance()
-        skipTrivia()
-        if case .stringLiteral(let str) = current.kind {
-          action = .url(extractStringContent(str))
-          advance()
-          skipTrivia()
-          if case .stringLiteral(let tip) = current.kind {
-            tooltip = extractStringContent(tip)
-            advance()
-          }
-        }
-      } else {
-        action = .callback(callbackName)
-        advance()
-        skipTrivia()
-        if case .stringLiteral(let tip) = current.kind {
-          tooltip = extractStringContent(tip)
-          advance()
-        }
-      }
-    }
-
-    let endRange = position > 0 ? tokens[position - 1].range : startRange
-    let range = SourceRange(start: startRange.start, end: endRange.end)
-
-    if let act = action {
-      clickActions.append(ClickAction(
-        nodeId: nodeId,
-        action: act,
-        tooltip: tooltip,
-        range: range
-      ))
-    }
-    skipToEndOfLine()
+    position = end
+    clickActions.append(ClickAction(nodeId: name, action: action, tooltip: tooltip, range: range(from: start)))
+    skipUnrecognized()
   }
 
   /// `fill:#f9f,stroke:#333`

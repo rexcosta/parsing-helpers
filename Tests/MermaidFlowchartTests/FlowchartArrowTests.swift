@@ -95,4 +95,10 @@ final class FlowchartArrowTests: XCTestCase {
     func test_manyArrowsThatNeverEnd() {
         XCTAssertEqual(arrows("A" + String(repeating: " -- A", count: 50_000)).count, 50_000)
     }
+
+    func test_FP28_twoTextsOnOneArrow() {
+        XCTAssertEqual(arrows("A -- x -->|y| B"), ["A none solid arrow B: x"])
+        XCTAssertEqual(parseFlowchart("A -- x -->|y| B").diagnostics.map(\.message), ["Unrecognized text '|y|' is left out of the diagram"])
+        XCTAssertEqual(arrows("A -- -->|y| B"), ["A none solid arrow B: y"])
+    }
 }

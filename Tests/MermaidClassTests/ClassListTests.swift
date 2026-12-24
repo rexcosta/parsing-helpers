@@ -116,6 +116,25 @@ final class ClassListTests: XCTestCase {
         XCTAssertTrue(parseClassDiagram(statements).diagnostics.isEmpty)
     }
 
+    func test_GP33_click() {
+        for (text, action) in [("href \"u\"", ClickActionType.url("u")), ("\"u\"", .url("u")), ("go", .callback("go")), ("call go()", .callback("go"))] {
+            let (diagram, diagnostics) = parseClassDiagram("click A \(text) \"a tip\"")
+            XCTAssertEqual(diagram?.clickActions.map(\.action), [action], text)
+            XCTAssertEqual(diagram?.clickActions.map(\.tooltip), ["a tip"], text)
+            XCTAssertTrue(diagnostics.isEmpty, text)
+        }
+    }
+
+    func test_EH11_leftoversOfStylesAndClicks() {
+        for (line, text) in [
+            ("classDef", "classDef"), ("classDef red", "classDef red"), ("style", "style"), ("style A", "style A"),
+            ("click", "click"), ("click A", "click A"), ("click A \"u\" \"a tip\" _blank", "_blank"),
+        ] {
+            XCTAssertEqual(classes("\(line)\nX"), [], line)
+            XCTAssertEqual(parseClassDiagram(line).diagnostics.map(\.message), ["Unrecognized text '\(text)' is left out of the diagram"], line)
+        }
+    }
+
     func test_CP30_signsWithoutAName() {
         for (statements, sign) in [("class A {\n+\n}", "+"), ("class A {\n*\n}", "*"), ("A : - $", "- $")] {
             XCTAssertEqual(classes(statements), ["A"], sign)
