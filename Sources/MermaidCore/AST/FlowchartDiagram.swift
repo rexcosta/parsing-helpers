@@ -180,7 +180,7 @@ public enum FlowchartEdgeMarker: String, Sendable, Equatable, Codable {
 public struct FlowchartSubgraph: Sendable, Equatable, Codable {
   /// The subgraph identifier.
   public let id: String
-  /// The display label. Nil if no explicit label.
+  /// The display label. Nil if no explicit label. The title of a Markdown string has its quotes and backticks.
   public let label: String?
   /// Optional direction override for this subgraph.
   public let direction: FlowchartDirection?
