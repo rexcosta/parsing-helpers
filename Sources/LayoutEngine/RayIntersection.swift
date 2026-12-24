@@ -3,67 +3,32 @@ import Foundation
 /// Shared geometry utilities for ray-shape intersection calculations.
 enum RayIntersection {
 
-  /// Intersect a ray from `center` toward `outside` with an axis-aligned bounding box.
-  static func rayAABB(center: Point, hw: Double, hh: Double, outside: Point) -> Point {
-    let dx = outside.x - center.x
+  /// Intersect a ray from `center` toward `outside` with a box whose corners are quarters of an ellipse.
+  static func rayRoundedBox(center: Point, size: Size, radii: Size, outside: Point) -> Point {
+    var dx = outside.x - center.x
     let dy = outside.y - center.y
+    // Without a direction it is the right side.
+    if dx == 0, dy == 0 { dx = 1 }
 
-    guard dx != 0 || dy != 0 else { return center }
-
-    let absDx = abs(dx)
-    let absDy = abs(dy)
-
-    let tX = absDx > 0 ? hw / absDx : Double.infinity
-    let tY = absDy > 0 ? hh / absDy : Double.infinity
-    let t = min(tX, tY)
-
-    return Point(x: center.x + dx * t, y: center.y + dy * t)
-  }
-
-  /// Intersect a ray from `center` toward `outside` with a circle.
-  static func rayCircle(center: Point, radius: Double, outside: Point) -> Point {
-    let dx = outside.x - center.x
-    let dy = outside.y - center.y
-    let dist = (dx * dx + dy * dy).squareRoot()
-
-    guard dist > 0 else { return Point(x: center.x + radius, y: center.y) }
-
-    return Point(
-      x: center.x + dx / dist * radius,
-      y: center.y + dy / dist * radius
-    )
-  }
-
-  /// Intersect a ray from `center` toward `outside` with an ellipse.
-  static func rayEllipse(center: Point, a: Double, b: Double, outside: Point) -> Point {
-    let dx = outside.x - center.x
-    let dy = outside.y - center.y
-
-    guard dx != 0 || dy != 0 else { return Point(x: center.x + a, y: center.y) }
-
-    let denom = (dx * dx) / (a * a) + (dy * dy) / (b * b)
-    let t = 1.0 / denom.squareRoot()
-
-    return Point(x: center.x + dx * t, y: center.y + dy * t)
-  }
-
-  /// Intersect a ray from `center` toward `outside` with a convex polygon.
-  static func rayPolygon(center: Point, vertices: [Point], outside: Point) -> Point {
-    var bestPoint = outside
-    var bestDist = Double.infinity
-
-    for i in 0..<vertices.count {
-      let j = (i + 1) % vertices.count
-      if let p = raySegment(from: center, to: outside, segA: vertices[i], segB: vertices[j]) {
-        let d = center.distance(to: p)
-        if d < bestDist {
-          bestDist = d
-          bestPoint = p
-        }
-      }
+    // Where the ray meets the frame, as a share of its way to the outside point
+    var t = min(dx == 0 ? .infinity : size.width / 2 / abs(dx), dy == 0 ? .infinity : size.height / 2 / abs(dy))
+    // The middle of the ellipse in that corner, from the center
+    let x = size.width / 2 - radii.width, y = size.height / 2 - radii.height
+    if radii.width > 0, abs(dx) * t > x, abs(dy) * t > y {
+      let u = abs(dx) / radii.width, v = abs(dy) / radii.height, a = x / radii.width, b = y / radii.height
+      // |t * (u, v) - (a, b)| = 1, and the ray leaves the ellipse at the larger solution
+      let half = u * a + v * b, square = u * u + v * v
+      t = (half + max(0, half * half - square * (a * a + b * b - 1)).squareRoot()) / square
     }
+    return Point(x: center.x + dx * t, y: center.y + dy * t)
+  }
 
-    return bestPoint
+  /// Intersect a ray from `center` toward `outside` with a polygon around the center. Without a direction or a size, no
+  /// side is in its way.
+  static func rayPolygon(center: Point, vertices: [Point], outside: Point) -> Point? {
+    zip(vertices, vertices.dropFirst() + vertices.prefix(1))
+      .compactMap { raySegment(from: center, to: outside, segA: $0, segB: $1) }
+      .min { center.distance(to: $0) < center.distance(to: $1) }
   }
 
   /// Intersect a ray (from → to) with a line segment (segA → segB).

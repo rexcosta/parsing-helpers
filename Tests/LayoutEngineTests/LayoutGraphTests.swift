@@ -28,6 +28,14 @@ final class LayoutGraphTests: XCTestCase {
 
     // MARK: - LG-04: LayoutNode
 
+    func test_LG21_edgeKindsCodable() throws {
+        let edge = LayoutEdge(id: "e1", source: "A", target: "B", sourceKind: "circle", targetKind: "cross")
+        XCTAssertEqual(try JSONDecoder().decode(LayoutEdge.self, from: JSONEncoder().encode(edge)), edge)
+        // Saved before edges had kinds
+        let old = Data(#"{"id": "e1", "source": "A", "target": "B"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(LayoutEdge.self, from: old), LayoutEdge(id: "e1", source: "A", target: "B"))
+    }
+
     func test_LG04_leafNode() {
         let node = LayoutNode(id: "A", width: 80, height: 40, shape: .rectangle)
         XCTAssertEqual(node.id, "A")

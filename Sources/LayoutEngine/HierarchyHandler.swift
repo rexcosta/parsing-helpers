@@ -131,6 +131,11 @@ struct HierarchyHandler {
       if let spacing = own?.spacing { options.spacing = spacing }
       items[group].options = options
     }
+    if !items[group].options.direction.isVertical {
+      for child in items[group].children where items[child].node.shape == .bar {
+        items[child].size = Size(width: items[child].size.height, height: items[child].size.width)
+      }
+    }
 
     var edges: [InternalEdge] = [], numbers: [Int] = []
     for number in arrowsOfLevel[group] where !arrows[number].pieces.isEmpty {
@@ -155,7 +160,7 @@ struct HierarchyHandler {
     var boxes = children.map { child in
       LayeredLevel.Box(
         extent: direction.extent(items[child].size), layer: items[group].layers[items[child].node.id] ?? 0,
-        reach: reach(of: child, direction: direction)
+        reach: reach(of: child, isLevel: direction.isVertical), loopReach: reach(of: child, isLevel: !direction.isVertical)
       )
     }
     var links: [LayeredLevel.Link] = []
@@ -174,7 +179,8 @@ struct HierarchyHandler {
       links.append(LayeredLevel.Link(
         edge: number, source: arrow.source!, target: arrow.target!,
         from: arrow.isReversed ? to : from, to: arrow.isReversed ? from : to,
-        text: place == arrow.main ? text : nil, isReversed: arrow.isReversed
+        text: place == arrow.main ? text : nil, isReversed: arrow.isReversed,
+        sourceKind: arrow.edge.sourceKind, targetKind: arrow.edge.targetKind
       ))
     }
 
@@ -204,12 +210,15 @@ struct HierarchyHandler {
       : item.inset.y + place - item.size.height / 2
   }
 
-  /// How far from the middle of its side an arrow can meet a box. A circle is not as wide as its frame.
-  private func reach(of item: Int, direction: LayoutFlowDirection) -> Double {
+  /// How far from the middle of a side an arrow can meet a box. A circle is not as wide as its frame, and a flag has a
+  /// notch on the left.
+  private func reach(of item: Int, isLevel: Bool) -> Double {
     let node = items[item].node, size = items[item].size, center = Point(x: 0, y: 0)
-    let outside = direction.isVertical ? Point(x: size.width + 1, y: 0) : Point(x: 0, y: size.height + 1)
-    let border = (customGeometries[node.id] ?? node.shape.geometry).intersect(center: center, size: size, outsidePoint: outside)
-    return min(center.distance(to: border), direction.extent(size).breadth / 2)
+    let geometry = customGeometries[node.id] ?? node.shape.geometry, length = isLevel ? size.width : size.height
+    return [-length, length].reduce(length / 2) { reach, place in
+      let outside = isLevel ? Point(x: place, y: 0) : Point(x: 0, y: place)
+      return min(reach, center.distance(to: geometry.intersect(center: center, size: size, outsidePoint: outside)))
+    }
   }
 
   // MARK: - From the outside in: places

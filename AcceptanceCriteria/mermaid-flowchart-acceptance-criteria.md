@@ -122,7 +122,7 @@
 | ID | Criteria |
 |----|----------|
 | FP-44 | A subgraph block begins with the `subgraph` keyword and ends with `end` |
-| FP-45 | `subgraph title_text` creates a subgraph with the title as both ID and display title. The title reaches to the end of the line, without quotes around it |
+| FP-45 | `subgraph title_text` creates a subgraph with the title as both ID and display title. The title reaches to the end of the line, without quotes around it. Only the display title of a Markdown string, such as `` "`**Two**`" ``, keeps them, like the label of a node |
 | FP-46 | `subgraph id [Title Text]` creates a subgraph with an explicit ID and a separate display title |
 | FP-47 | A `direction` statement inside a subgraph, in any place, overrides the parent's direction for that subgraph only |
 | FP-48 | Subgraphs are nestable to arbitrary depth; the parser recurses to parse inner subgraphs |

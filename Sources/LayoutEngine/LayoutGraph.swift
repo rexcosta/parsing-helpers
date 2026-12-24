@@ -75,11 +75,25 @@ public struct LayoutEdge: Sendable, Equatable, Hashable, Codable {
   public var source: String
   public var target: String
   public var label: LabelSize?
+  /// What the edge looks like at its source, as any name. In the layered layout edges of one kind leave a node together,
+  /// and edges of different kinds side by side. So no head lies on a head of another kind.
+  public var sourceKind: String?
+  /// What the edge looks like at its target, as `sourceKind`.
+  public var targetKind: String?
 
-  public init(id: String, source: String, target: String, label: LabelSize? = nil) {
+  public init(
+    id: String,
+    source: String,
+    target: String,
+    label: LabelSize? = nil,
+    sourceKind: String? = nil,
+    targetKind: String? = nil
+  ) {
     self.id = id
     self.source = source
     self.target = target
     self.label = label
+    self.sourceKind = sourceKind
+    self.targetKind = targetKind
   }
 }

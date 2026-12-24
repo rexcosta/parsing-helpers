@@ -1,4 +1,4 @@
-/// Built-in node shapes matching the 15 flowchart parser shapes.
+/// Built-in node shapes: the 15 shapes of the flowchart parser, and a bar.
 public enum NodeShape: String, Sendable, Equatable, Hashable, Codable {
   case rectangle
   case roundedRect
@@ -15,27 +15,12 @@ public enum NodeShape: String, Sendable, Equatable, Hashable, Codable {
   case cylindrical
   case doubleCircle
   case asymmetric
+  /// A bar across the flow, such as a fork in a state diagram. `width` is how long it is, and `height` how thick. The
+  /// layered layout turns it if the flow around it is horizontal.
+  case bar
 }
 
 extension NodeShape {
   /// Returns the shape geometry implementation for edge intersection calculations.
-  public var geometry: any ShapeGeometry {
-    switch self {
-    case .rectangle:        return RectangleGeometry()
-    case .roundedRect:      return RoundedRectGeometry()
-    case .stadium:          return StadiumGeometry()
-    case .circle:           return CircleGeometry()
-    case .ellipse:          return EllipseGeometry()
-    case .diamond:          return DiamondGeometry()
-    case .hexagon:          return HexagonGeometry()
-    case .parallelogram:    return ParallelogramGeometry(reversed: false)
-    case .parallelogramAlt: return ParallelogramGeometry(reversed: true)
-    case .trapezoid:        return TrapezoidGeometry(inverted: false)
-    case .trapezoidAlt:     return TrapezoidGeometry(inverted: true)
-    case .subroutine:       return RectangleGeometry()
-    case .cylindrical:      return CylindricalGeometry()
-    case .doubleCircle:     return DoubleCircleGeometry()
-    case .asymmetric:       return AsymmetricGeometry()
-    }
-  }
+  public var geometry: any ShapeGeometry { NodeShapeGeometry(shape: self) }
 }

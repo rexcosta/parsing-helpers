@@ -1,212 +1,50 @@
-import Foundation
-
-// MARK: - Rectangle
-
-struct RectangleGeometry: ShapeGeometry {
-  func intersect(center: Point, size: Size, outsidePoint: Point) -> Point {
-    RayIntersection.rayAABB(center: center, hw: size.width / 2, hh: size.height / 2, outside: outsidePoint)
-  }
+/// The outline of a node shape. The layout ends its arrows there, and `DiagramRenderer` draws it.
+package enum ShapeOutline {
+  /// Straight lines between corners. The places are measured from the middle of the shape.
+  case polygon([Point])
+  /// A box around the middle whose corners are quarters of an ellipse. Radii of half the size make a circle or an ellipse.
+  case box(Size, radii: Size)
 }
 
-// MARK: - Circle
-
-struct CircleGeometry: ShapeGeometry {
-  func intersect(center: Point, size: Size, outsidePoint: Point) -> Point {
-    let radius = min(size.width, size.height) / 2
-    return RayIntersection.rayCircle(center: center, radius: radius, outside: outsidePoint)
-  }
-}
-
-// MARK: - Ellipse
-
-struct EllipseGeometry: ShapeGeometry {
-  func intersect(center: Point, size: Size, outsidePoint: Point) -> Point {
-    RayIntersection.rayEllipse(center: center, a: size.width / 2, b: size.height / 2, outside: outsidePoint)
-  }
-}
-
-// MARK: - Diamond
-
-struct DiamondGeometry: ShapeGeometry {
-  func intersect(center: Point, size: Size, outsidePoint: Point) -> Point {
-    let hw = size.width / 2
-    let hh = size.height / 2
-    let vertices = [
-      Point(x: center.x, y: center.y - hh),
-      Point(x: center.x + hw, y: center.y),
-      Point(x: center.x, y: center.y + hh),
-      Point(x: center.x - hw, y: center.y)
-    ]
-    return RayIntersection.rayPolygon(center: center, vertices: vertices, outside: outsidePoint)
-  }
-}
-
-// MARK: - Hexagon
-
-struct HexagonGeometry: ShapeGeometry {
-  func intersect(center: Point, size: Size, outsidePoint: Point) -> Point {
-    let hw = size.width / 2
-    let hh = size.height / 2
-    let indent = hw * 0.25
-    let vertices = [
-      Point(x: center.x - hw + indent, y: center.y - hh),
-      Point(x: center.x + hw - indent, y: center.y - hh),
-      Point(x: center.x + hw, y: center.y),
-      Point(x: center.x + hw - indent, y: center.y + hh),
-      Point(x: center.x - hw + indent, y: center.y + hh),
-      Point(x: center.x - hw, y: center.y)
-    ]
-    return RayIntersection.rayPolygon(center: center, vertices: vertices, outside: outsidePoint)
-  }
-}
-
-// MARK: - Parallelogram
-
-struct ParallelogramGeometry: ShapeGeometry {
-  let reversed: Bool
-
-  func intersect(center: Point, size: Size, outsidePoint: Point) -> Point {
-    let hw = size.width / 2
-    let hh = size.height / 2
-    let skew = hw * 0.2
-    let vertices: [Point]
-    if reversed {
-      vertices = [
-        Point(x: center.x - hw, y: center.y - hh),
-        Point(x: center.x + hw - skew, y: center.y - hh),
-        Point(x: center.x + hw, y: center.y + hh),
-        Point(x: center.x - hw + skew, y: center.y + hh)
-      ]
-    } else {
-      vertices = [
-        Point(x: center.x - hw + skew, y: center.y - hh),
-        Point(x: center.x + hw, y: center.y - hh),
-        Point(x: center.x + hw - skew, y: center.y + hh),
-        Point(x: center.x - hw, y: center.y + hh)
-      ]
+extension NodeShape {
+  /// The outline of a node with this size.
+  package func outline(of size: Size) -> ShapeOutline {
+    let (x, y) = (size.width / 2, size.height / 2)
+    func corners(_ places: (Double, Double)...) -> ShapeOutline { .polygon(places.map { Point(x: $0.0 * x, y: $0.1 * y) }) }
+    func circle(_ radius: Double) -> ShapeOutline {
+      .box(Size(width: 2 * radius, height: 2 * radius), radii: Size(width: radius, height: radius))
     }
-    return RayIntersection.rayPolygon(center: center, vertices: vertices, outside: outsidePoint)
-  }
-}
-
-// MARK: - Trapezoid
-
-struct TrapezoidGeometry: ShapeGeometry {
-  let inverted: Bool
-
-  func intersect(center: Point, size: Size, outsidePoint: Point) -> Point {
-    let hw = size.width / 2
-    let hh = size.height / 2
-    let indent = hw * 0.2
-    let vertices: [Point]
-    if inverted {
-      vertices = [
-        Point(x: center.x - hw, y: center.y - hh),
-        Point(x: center.x + hw, y: center.y - hh),
-        Point(x: center.x + hw - indent, y: center.y + hh),
-        Point(x: center.x - hw + indent, y: center.y + hh)
-      ]
-    } else {
-      vertices = [
-        Point(x: center.x - hw + indent, y: center.y - hh),
-        Point(x: center.x + hw - indent, y: center.y - hh),
-        Point(x: center.x + hw, y: center.y + hh),
-        Point(x: center.x - hw, y: center.y + hh)
-      ]
+    return switch self {
+    case .rectangle, .subroutine, .bar: .box(size, radii: Size(width: 0, height: 0))
+    case .roundedRect: .box(size, radii: Size(width: min(x, y) * 0.2, height: min(x, y) * 0.2))
+    case .stadium: .box(size, radii: Size(width: min(x, y), height: min(x, y)))
+    case .cylindrical: .box(size, radii: Size(width: x, height: y * 0.2))
+    case .ellipse: .box(size, radii: Size(width: x, height: y))
+    case .circle: circle(min(x, y))
+    case .doubleCircle: circle(min(x, y) + 4)
+    case .diamond: corners((0, -1), (1, 0), (0, 1), (-1, 0))
+    case .hexagon: corners((-0.75, -1), (0.75, -1), (1, 0), (0.75, 1), (-0.75, 1), (-1, 0))
+    case .parallelogram: corners((-0.8, -1), (1, -1), (0.8, 1), (-1, 1))
+    case .parallelogramAlt: corners((-1, -1), (0.8, -1), (1, 1), (-0.8, 1))
+    case .trapezoid: corners((-0.8, -1), (0.8, -1), (1, 1), (-1, 1))
+    case .trapezoidAlt: corners((-1, -1), (1, -1), (0.8, 1), (-0.8, 1))
+    case .asymmetric: corners((-1, -1), (1, -1), (1, 1), (-1, 1), (-0.7, 0))
     }
-    return RayIntersection.rayPolygon(center: center, vertices: vertices, outside: outsidePoint)
   }
 }
 
-// MARK: - Stadium (pill shape)
+/// Finds the border of a built-in shape.
+struct NodeShapeGeometry: ShapeGeometry {
+  let shape: NodeShape
 
-struct StadiumGeometry: ShapeGeometry {
   func intersect(center: Point, size: Size, outsidePoint: Point) -> Point {
-    let hw = size.width / 2
-    let hh = size.height / 2
-    let radius = hh
-    let rectHW = hw - radius
-
-    let dx = outsidePoint.x - center.x
-
-    if abs(dx) > rectHW && abs(dx) > 1e-6 {
-      let capCenter = Point(x: center.x + (dx > 0 ? rectHW : -rectHW), y: center.y)
-      return RayIntersection.rayCircle(center: capCenter, radius: radius, outside: outsidePoint)
+    switch shape.outline(of: size) {
+    case .polygon(let corners):
+      let vertices = corners.map { Point(x: center.x + $0.x, y: center.y + $0.y) }
+      return RayIntersection.rayPolygon(center: center, vertices: vertices, outside: outsidePoint)
+        ?? NodeShape.rectangle.geometry.intersect(center: center, size: size, outsidePoint: outsidePoint)
+    case .box(let size, let radii):
+      return RayIntersection.rayRoundedBox(center: center, size: size, radii: radii, outside: outsidePoint)
     }
-
-    return RayIntersection.rayAABB(center: center, hw: hw, hh: hh, outside: outsidePoint)
-  }
-}
-
-// MARK: - Rounded Rectangle
-
-struct RoundedRectGeometry: ShapeGeometry {
-  func intersect(center: Point, size: Size, outsidePoint: Point) -> Point {
-    let hw = size.width / 2
-    let hh = size.height / 2
-    let cornerRadius = min(hw, hh) * 0.2
-
-    let dx = outsidePoint.x - center.x
-    let dy = outsidePoint.y - center.y
-
-    let inCornerX = abs(dx) > (hw - cornerRadius) && abs(dx) > 1e-6
-    let inCornerY = abs(dy) > (hh - cornerRadius) && abs(dy) > 1e-6
-
-    if inCornerX && inCornerY {
-      let cornerCenter = Point(
-        x: center.x + (dx > 0 ? hw - cornerRadius : -(hw - cornerRadius)),
-        y: center.y + (dy > 0 ? hh - cornerRadius : -(hh - cornerRadius))
-      )
-      return RayIntersection.rayCircle(center: cornerCenter, radius: cornerRadius, outside: outsidePoint)
-    }
-
-    return RayIntersection.rayAABB(center: center, hw: hw, hh: hh, outside: outsidePoint)
-  }
-}
-
-// MARK: - Cylindrical (database shape)
-
-struct CylindricalGeometry: ShapeGeometry {
-  func intersect(center: Point, size: Size, outsidePoint: Point) -> Point {
-    let hw = size.width / 2
-    let hh = size.height / 2
-    let ellipseHeight = hh * 0.2
-
-    let dy = outsidePoint.y - center.y
-
-    if abs(dy) > hh - ellipseHeight {
-      let capCenter = Point(x: center.x, y: center.y + (dy > 0 ? hh - ellipseHeight : -(hh - ellipseHeight)))
-      return RayIntersection.rayEllipse(center: capCenter, a: hw, b: ellipseHeight, outside: outsidePoint)
-    }
-
-    return RayIntersection.rayAABB(center: center, hw: hw, hh: hh, outside: outsidePoint)
-  }
-}
-
-// MARK: - Double Circle
-
-struct DoubleCircleGeometry: ShapeGeometry {
-  func intersect(center: Point, size: Size, outsidePoint: Point) -> Point {
-    let innerRadius = min(size.width, size.height) / 2
-    let outerRadius = innerRadius + 4
-    return RayIntersection.rayCircle(center: center, radius: outerRadius, outside: outsidePoint)
-  }
-}
-
-// MARK: - Asymmetric (flag shape)
-
-struct AsymmetricGeometry: ShapeGeometry {
-  func intersect(center: Point, size: Size, outsidePoint: Point) -> Point {
-    let hw = size.width / 2
-    let hh = size.height / 2
-    let notch = hw * 0.3
-    let vertices = [
-      Point(x: center.x - hw, y: center.y - hh),
-      Point(x: center.x + hw, y: center.y - hh),
-      Point(x: center.x + hw - notch, y: center.y),
-      Point(x: center.x + hw, y: center.y + hh),
-      Point(x: center.x - hw, y: center.y + hh)
-    ]
-    return RayIntersection.rayPolygon(center: center, vertices: vertices, outside: outsidePoint)
   }
 }

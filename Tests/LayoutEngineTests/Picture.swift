@@ -15,9 +15,9 @@ func group(
 }
 
 /// An arrow from a text such as "A>B". The text is also its id.
-func arrow(_ text: String, id: String? = nil, label: LabelSize? = nil) -> LayoutEdge {
+func arrow(_ text: String, id: String? = nil, label: LabelSize? = nil, from: String? = nil, to: String? = nil) -> LayoutEdge {
     let ends = text.split(separator: ">").map(String.init)
-    return LayoutEdge(id: id ?? text, source: ends[0], target: ends[1], label: label)
+    return LayoutEdge(id: id ?? text, source: ends[0], target: ends[1], label: label, sourceKind: from, targetKind: to)
 }
 
 func draw(_ nodes: [LayoutNode], _ arrows: [LayoutEdge], _ options: LayoutOptions = .default) -> Picture {
@@ -45,9 +45,20 @@ struct Picture {
     private(set) var groups: [String: [String]] = [:]
     /// All ids in the order of the picture.
     private(set) var ids: [String] = []
+    /// The arrows of the graph by id.
+    private var arrows: [String: LayoutEdge] = [:]
+    /// Whether the graph asks for level and upright lines only.
+    private var isOrthogonal = false
 
     init(_ graph: LayoutGraph) {
         self.init(LayoutEngine().layout(graph))
+        var all = graph.edges, open = graph.nodes
+        while let node = open.popLast() {
+            all += node.edges
+            open += node.children
+        }
+        arrows = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        isOrthogonal = graph.options.edgeRouting == .orthogonal
     }
 
     init(_ result: LayoutResult) {
@@ -83,7 +94,7 @@ struct Picture {
 
     /// Everything that is wrong with the picture, in words.
     var problems: [String] {
-        overlaps + lostLines + crossings + hiddenTexts + sharedLines + outside
+        overlaps + lostLines + slantedLines + crossings + hiddenTexts + sharedLines + outside
     }
 
     /// Boxes on top of each other, and boxes that stick out of their group.
@@ -105,19 +116,27 @@ struct Picture {
         result.edges.compactMap { edge in
             guard let source = boxes[edge.source], let target = boxes[edge.target] else { return nil }
             guard edge.points.count >= 2 else { return "\(edge.id) has no line" }
-            if !source.frame.hasOnBorder(edge.points.first!) { return "\(edge.id) does not start at \(edge.source)" }
-            if !target.frame.hasOnBorder(edge.points.last!) { return "\(edge.id) does not end at \(edge.target)" }
+            if !source.hasOnOutline(edge.points.first!) { return "\(edge.id) does not start at \(edge.source)" }
+            if !target.hasOnOutline(edge.points.last!) { return "\(edge.id) does not end at \(edge.target)" }
             return nil
         }
     }
 
-    /// Arrows that run through a box. Groups around one of its ends do not count.
+    private var slantedLines: [String] {
+        guard isOrthogonal else { return [] }
+        return result.edges.filter { edge in
+            edge.segments.contains { abs($0.from.x - $0.to.x) > 0.01 && abs($0.from.y - $0.to.y) > 0.01 }
+        }.map { "\($0.id) is slanted" }
+    }
+
+    /// Arrows that run through a box. Groups around one of its ends do not count, and neither does the space that an arrow
+    /// passes between the frame and the outline of its own box.
     private var crossings: [String] {
         var found: [String] = []
         for edge in result.edges {
             guard let source = groups[edge.source], let target = groups[edge.target] else { continue }
             let around = Set(source + target)
-            for id in ids where !around.contains(id) {
+            for id in ids where !around.contains(id) && (boxes[id]!.shape == .rectangle || ![edge.source, edge.target].contains(id)) {
                 let frame = frame(id).insetBy(dx: 0.5, dy: 0.5)
                 if edge.segments.contains(where: { frame.isCrossed(by: $0) }) { found.append("\(edge.id) runs through \(id)") }
             }
@@ -141,11 +160,13 @@ struct Picture {
         return found
     }
 
-    /// Two arrows on one line that neither leave the same box nor enter the same box.
+    /// Two arrows on one line that neither leave the same box nor enter the same box, or do not look the same there.
     private var sharedLines: [String] {
         var found: [String] = []
         for (n, a) in result.edges.enumerated() {
-            for b in result.edges[(n + 1)...] where a.source != b.source && a.target != b.target {
+            for b in result.edges[(n + 1)...] {
+                if a.source == b.source, arrows[a.id]?.sourceKind == arrows[b.id]?.sourceKind { continue }
+                if a.target == b.target, arrows[a.id]?.targetKind == arrows[b.id]?.targetKind { continue }
                 if a.segments.contains(where: { s in b.segments.contains { s.shares($0) } }) { found.append("\(a.id) and \(b.id) share a line") }
             }
         }
@@ -194,6 +215,14 @@ struct Segment {
 
 extension PositionedNode {
     var frame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+
+    /// Whether the point is where a line from the middle of the shape leaves it.
+    func hasOnOutline(_ point: Point) -> Bool {
+        let middle = Point(x: frame.midX, y: frame.midY)
+        let beyond = Point(x: middle.x + (point.x - middle.x) * 100, y: middle.y + (point.y - middle.y) * 100)
+        let border = shape.geometry.intersect(center: middle, size: Size(width: width, height: height), outsidePoint: beyond)
+        return border.distance(to: point) < 0.5
+    }
 }
 
 extension PositionedLabel {
@@ -209,11 +238,6 @@ extension CGRect {
     func covers(_ other: CGRect) -> Bool {
         let common = intersection(other)
         return !common.isNull && common.width > 0.01 && common.height > 0.01
-    }
-
-    func hasOnBorder(_ point: Point) -> Bool {
-        let p = CGPoint(x: point.x, y: point.y)
-        return insetBy(dx: -0.5, dy: -0.5).contains(p) && !insetBy(dx: 0.5, dy: 0.5).contains(p)
     }
 
     /// Whether a line passes through the inside (Liang and Barsky).
@@ -235,6 +259,11 @@ extension CGRect {
 }
 
 // MARK: - Random graphs
+
+let allShapes: [NodeShape] = [
+    .rectangle, .roundedRect, .stadium, .circle, .ellipse, .diamond, .hexagon, .parallelogram, .parallelogramAlt,
+    .trapezoid, .trapezoidAlt, .subroutine, .cylindrical, .doubleCircle, .asymmetric, .bar,
+]
 
 /// Random numbers that are the same in each run (SplitMix64).
 struct Dice: RandomNumberGenerator {
@@ -263,16 +292,23 @@ struct Dice: RandomNumberGenerator {
     }
 
     mutating func box(_ id: String) -> LayoutNode {
-        LayoutNode(id: id, width: .random(in: 30...260, using: &self).rounded(), height: .random(in: 30...200, using: &self).rounded(), shape: .rectangle)
+        LayoutNode(
+            id: id, width: .random(in: 30...260, using: &self).rounded(), height: .random(in: 30...200, using: &self).rounded(),
+            shape: allShapes.randomElement(using: &self)!
+        )
     }
 
     mutating func arrows(_ count: Int, between ids: [String], loops: Int = 5) -> [LayoutEdge] {
-        (0..<count).map { n in
+        let kinds: [String?] = chance(50) ? [nil] : [nil, "a", "b"]
+        return (0..<count).map { n in
             let source = ids.randomElement(using: &self)!
             var target = ids.randomElement(using: &self)!
             while target == source && !chance(loops) && ids.count > 1 { target = ids.randomElement(using: &self)! }
             let label = chance(40) ? LabelSize(width: .random(in: 10...180, using: &self).rounded(), height: 16) : nil
-            return LayoutEdge(id: "\(n):\(source)>\(target)", source: source, target: target, label: label)
+            return LayoutEdge(
+                id: "\(n):\(source)>\(target)", source: source, target: target, label: label,
+                sourceKind: kinds.randomElement(using: &self)!, targetKind: kinds.randomElement(using: &self)!
+            )
         }
     }
 }

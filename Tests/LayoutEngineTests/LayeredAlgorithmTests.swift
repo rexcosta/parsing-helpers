@@ -94,7 +94,7 @@ final class CrossingMinimizerTests: XCTestCase {
 final class NodePlacerTests: XCTestCase {
 
     private func places(ofBoxesInLayers layers: [Int], spacing: SpacingOptions = .default) -> [LayeredLevel.Spot] {
-        let boxes = layers.map { LayeredLevel.Box(extent: .init(breadth: 80, depth: 40), layer: $0, reach: 35) }
+        let boxes = layers.map { LayeredLevel.Box(extent: .init(breadth: 80, depth: 40), layer: $0, reach: 35, loopReach: 20) }
         let options = LayoutOptions(spacing: spacing, layeredOptions: LayeredOptions(nodePlacement: .simple))
         return LayeredLevel.layout(boxes: boxes, links: [], options: options).boxes
     }

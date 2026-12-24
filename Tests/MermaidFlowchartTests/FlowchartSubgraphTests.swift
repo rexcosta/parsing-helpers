@@ -55,8 +55,8 @@ final class FlowchartSubgraphTests: XCTestCase {
             ("one", "one", nil), ("My own title", "My own title", nil), ("a-1", "a-1", nil), ("1.2 / x", "1.2 / x", nil),
             ("Backend (Go)", "Backend (Go)", nil), ("end", "end", nil), ("graph", "graph", nil),
             ("id [My title]", "id", "My title"), ("id[Title]", "id", "Title"), ("id [\"A [b]\"]", "id", "\"A [b]\""),
-            ("id [a (b)]", "id", "a (b)"), ("1 [One]", "1", "One"),
-            ("\"In quotes\"", "In quotes", "In quotes"), ("\"`**Bold**`\"", "**Bold**", "**Bold**"),
+            ("id [a (b)]", "id", "a (b)"), ("1 [One]", "1", "One"), ("id [\"`**Bold**`\"]", "id", "\"`**Bold**`\""),
+            ("\"In quotes\"", "In quotes", "In quotes"), ("\"`**Bold**`\"", "**Bold**", "\"`**Bold**`\""),
         ]
         for (text, id, label) in headers {
             let (diagram, diagnostics) = parseFlowchart("subgraph \(text)\nA --> B\nend\nC")

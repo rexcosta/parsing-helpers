@@ -6,19 +6,24 @@ enum NodeDrawing {
 
   static func draw(_ node: PositionedNode, in context: inout GraphicsContext,
                    style: DiagramStyle, labelText: String?) {
-    let shapePath = ShapeDrawing.path(for: node.shape, x: node.x, y: node.y,
-                                      width: node.width, height: node.height)
+    let rect = CGRect(x: node.x, y: node.y, width: node.width, height: node.height)
+    let outline = ShapeDrawing.outline(of: node.shape, in: rect)
 
-    context.fill(shapePath, with: .color(style.resolvedNodeFill(for: node.id)))
-    context.stroke(shapePath, with: .color(style.resolvedNodeStroke(for: node.id)),
-                   lineWidth: style.resolvedNodeStrokeWidth(for: node.id))
+    let details = ShapeDrawing.details(of: node.shape, in: rect)
+
+    context.fill(outline, with: .color(style.resolvedNodeFill(for: node.id)))
+    if node.shape == .doubleCircle, let innerFill = style.nodeStyles[node.id]?.innerFillColor {
+      context.fill(details, with: .color(innerFill))
+    }
+    var strokeStyle = style.nodeStyles[node.id]?.strokePattern?.strokeStyle ?? StrokeStyle()
+    strokeStyle.lineWidth = style.resolvedNodeStrokeWidth(for: node.id)
+    for path in [outline, details] {
+      context.stroke(path, with: .color(style.resolvedNodeStroke(for: node.id)), style: strokeStyle)
+    }
 
     if let text = labelText {
-      let font = Font.system(size: style.nodeFontSize)
-      let resolved = context.resolve(
-        Text(text).font(font).foregroundColor(style.resolvedNodeFontColor(for: node.id))
-      )
-      context.draw(resolved, at: CGPoint(x: node.x + node.width / 2, y: node.y + node.height / 2), anchor: .center)
+      TextDrawing.draw(text, middle: ShapeDrawing.textMiddle(of: node.shape, in: rect), fontSize: style.nodeFontSize,
+                       color: style.resolvedNodeFontColor(for: node.id), in: &context)
     }
   }
 
@@ -34,18 +39,15 @@ enum NodeDrawing {
 
     let strokeColor = style.nodeStyles[node.id]?.strokeColor ?? style.groupStrokeColor
     let strokeWidth = style.nodeStyles[node.id]?.strokeWidth ?? style.groupStrokeWidth
-    var strokeStyle = style.groupStrokePattern.strokeStyle
+    var strokeStyle = (style.nodeStyles[node.id]?.strokePattern ?? style.groupStrokePattern).strokeStyle
     strokeStyle.lineWidth = strokeWidth
     context.stroke(bgPath, with: .color(strokeColor), style: strokeStyle)
 
     // Group label (top-center)
     if let text = labelText {
-      let font = Font.system(size: style.nodeFontSize)
-      let resolved = context.resolve(
-        Text(text).font(font).foregroundColor(style.resolvedNodeFontColor(for: node.id))
-      )
-      let labelY = node.y + style.groupCornerRadius + style.nodeFontSize / 2
-      context.draw(resolved, at: CGPoint(x: node.x + node.width / 2, y: labelY), anchor: .center)
+      let firstLine = CGPoint(x: node.x + node.width / 2, y: node.y + style.groupCornerRadius + style.nodeFontSize / 2)
+      TextDrawing.draw(text, firstLine: firstLine, fontSize: style.nodeFontSize,
+                       color: style.resolvedNodeFontColor(for: node.id), in: &context)
     }
   }
 }

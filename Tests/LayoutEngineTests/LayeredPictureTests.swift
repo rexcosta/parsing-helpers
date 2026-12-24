@@ -140,6 +140,46 @@ final class LayeredPictureTests: XCTestCase {
         XCTAssertEqual(Set(arrows.indices.map { picture.line("\($0)")[1].y }).count, 1)
     }
 
+    // MARK: Arrows of different kinds
+
+    private func distance(_ a: Point, _ b: Point) -> Double { a.distance(to: b) }
+
+    func test_arrowsOfDifferentKindsMeetABoxSideBySide() {
+        for routing in [EdgeRouting.orthogonal, .polyline] {
+            for direction in [LayoutFlowDirection.topToBottom, .leftToRight, .bottomToTop, .rightToLeft] {
+                func picture(_ arrows: [LayoutEdge]) -> Picture {
+                    let picture = draw(["A", "B", "C", "D"].map { box($0, 60, 60) }, arrows, LayoutOptions(direction: direction, edgeRouting: routing))
+                    XCTAssertEqual(picture.problems, [], "\(direction) \(routing)")
+                    return picture
+                }
+                for (first, second) in [(nil, "cross"), ("circle", "cross")] as [(String?, String?)] {
+                    var ends = picture([arrow("A>C", to: first), arrow("B>C", to: second)])
+                    XCTAssertGreaterThan(distance(ends.line("A>C").last!, ends.line("B>C").last!), 6.9, "\(direction) \(routing)")
+                    ends = picture([arrow("A>C", from: first), arrow("A>D", from: second)])
+                    XCTAssertGreaterThan(distance(ends.line("A>C").first!, ends.line("A>D").first!), 6.9, "\(direction) \(routing)")
+                }
+                let same = picture([arrow("A>C", from: "x", to: "cross"), arrow("B>C", to: "cross")])
+                XCTAssertEqual(distance(same.line("A>C").last!, same.line("B>C").last!), 0, accuracy: 1e-6, "\(direction) \(routing)")
+            }
+        }
+    }
+
+    func test_arrowsOfAnotherKindComeInBetween() {
+        let arrows = [arrow("A>D", to: "x"), arrow("B>D", to: "y"), arrow("C>D", to: "x")]
+        let picture = draw(["A", "B", "C", "D"].map { box($0) }, arrows)
+        XCTAssertEqual(picture.problems, [])
+        XCTAssertEqual(picture.crossings(among: arrows.map(\.id)), 0)
+        XCTAssertEqual(Set(arrows.map { picture.line($0.id).last!.x }).count, 3)
+    }
+
+    func test_arrowsBackOfDifferentKinds() {
+        // Both arrows to A point against the flow.
+        let arrows = [arrow("A>B"), arrow("B>C"), arrow("B>D"), arrow("C>A", to: "x"), arrow("D>A", to: "y")]
+        let picture = draw(["A", "B", "C", "D"].map { box($0) }, arrows)
+        XCTAssertEqual(picture.problems, [])
+        XCTAssertGreaterThan(distance(picture.line("C>A").last!, picture.line("D>A").last!), 6.9)
+    }
+
     func test_arrowsLeaveOnBothSidesOfAnArrowBetweenThem() {
         // Two arrows lead to C, and C is in the middle.
         let picture = draw(
@@ -306,6 +346,31 @@ final class LayeredPictureTests: XCTestCase {
                 let end = edge.points.last!
                 XCTAssertEqual(end.distance(to: Point(x: frame.midX, y: frame.midY)), 20, accuracy: 0.01, "\(isCustom) \(edge.id)")
                 XCTAssertEqual(end.x, edge.points[edge.points.count - 2].x, accuracy: 0.01, "\(isCustom) \(edge.id)")
+            }
+        }
+    }
+
+    /// A flag has a notch on the left. A line that comes from below or above must not end there.
+    func test_linesDoNotMeetTheNotchOfAFlag() {
+        let flag = LayoutNode(id: "B", width: 100, height: 60, shape: .asymmetric)
+        let label = LabelSize(width: 90, height: 16)
+        for direction in [.topToBottom, .bottomToTop] as [LayoutFlowDirection] {
+            let picture = draw([box("A"), flag], ["1", "2", "3"].map { arrow("A>B", id: $0, label: label) }, LayoutOptions(direction: direction))
+            for edge in picture.result.edges {
+                let (end, before) = (edge.points.last!, edge.points[edge.points.count - 2])
+                XCTAssertEqual(end.x, before.x, accuracy: 0.01, "\(direction) \(edge.id)")
+                XCTAssertEqual(end.y, direction == .topToBottom ? picture.frame("B").minY : picture.frame("B").maxY, accuracy: 0.01)
+            }
+        }
+    }
+
+    /// Four loops at one box spread over its whole side, but a circle is not as long as its frame.
+    func test_loopsMeetTheShapeInsideItsFrame() {
+        for (shape, width, height) in [(.asymmetric, 100, 60), (.circle, 200, 40), (.circle, 40, 200)] as [(NodeShape, Double, Double)] {
+            for direction in [.topToBottom, .leftToRight] as [LayoutFlowDirection] {
+                let node = LayoutNode(id: "A", width: width, height: height, shape: shape)
+                let picture = draw([node], (1...4).map { arrow("A>A", id: "\($0)") }, LayoutOptions(direction: direction))
+                XCTAssertEqual(picture.problems, [], "\(shape) \(width) \(direction)")
             }
         }
     }

@@ -694,14 +694,14 @@ private struct FlowchartParserState {
     )
   }
 
-  /// `id`, `id [Title]` or `"Title"`. The ID can contain blanks.
+  /// `id`, `id [Title]` or `"Title"`. The ID can contain blanks. A Markdown string stays one in the label.
   mutating func parseSubgraphName(offset: Int) -> (id: String, label: String?) {
     var name = ""
     while !isEndOfHeader, current.kind != .bracketOpen { name += advance().lexeme }
     name = name.trimmingCharacters(in: .whitespaces)
 
     let title = stripQuotes(name)
-    var label = title == name ? nil : title
+    var label = title == name ? nil : name.hasPrefix("\"`") ? name : title
     if case .bracketOpen = current.kind { label = parseShape(ofNode: title).1 }
     return title.isEmpty ? ("subgraph_\(offset)", label ?? "") : (title, label)
   }

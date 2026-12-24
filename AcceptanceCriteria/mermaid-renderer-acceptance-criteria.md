@@ -1,0 +1,64 @@
+# Acceptance Criteria — MermaidRenderer (Swift)
+
+**Platform:** macOS 26+ / iOS 26+, Swift 6.2+, Swift Package Manager
+**Builds on:** MermaidParser (reading), LayoutEngine (places), DiagramRenderer (drawing)
+
+`MermaidRenderer` turns the text of a Mermaid diagram into a finished picture. The words *box*, *arrow* and *group* stand for `PositionedNode`, `PositionedEdge` and a node with children.
+
+---
+
+## 1. API
+
+| ID | Criteria |
+|----|----------|
+| MR-01 | `MermaidRenderer(style:).render(_:)` returns a `MermaidDrawing` for every text. `layout` is nil if there is nothing to draw: an empty text, an unknown type, a diagram without content. `diagnostics` holds all diagnostics of the parser |
+| MR-02 | A diagram that can be read but not drawn has no layout, and one more warning with the code `unsupportedDiagram` at its keyword: `'gantt' cannot be drawn yet` |
+| MR-03 | `MermaidView(_ text:)` and `MermaidView(_ drawing:)` show the picture in its natural size. Without a layout the view takes no space |
+| MR-04 | The same text and style always give the same drawing |
+
+## 2. Texts
+
+What a label says is drawn as plain text. This holds for boxes, arrows, titles and notes.
+
+| ID | Criteria |
+|----|----------|
+| MR-10 | Quotes around the whole label are not drawn. Quotes inside of it are |
+| MR-11 | `<br>`, `<br/>`, `\n` and a line break in the source start a new line. Empty lines at the start and at the end are left out, those in between stay. Several blanks count as one, and blanks at the ends of a line do not count |
+| MR-12 | HTML tags are left out, and `<p>`, `<div>`, `<li>` and other blocks begin a new line. Something that only looks like a tag stays: `List<int>`, `a < b`, and a tag without attributes that the label never closes, such as `Set<S>` |
+| MR-13 | Codes stand for their character: `#lt;`, `#9829;`, `#x2665;`, `&amp;`, `&#38;`. The names are those of HTML 4. An unknown code stays as it is |
+| MR-14 | Icons such as `fa:fa-car` are left out. A label that has nothing else shows their names: `car` |
+| MR-15 | In a Markdown string (between `` "` `` and `` `" ``) the marks of Markdown are left out. Any other label keeps them: `2*3*4` |
+| MR-16 | Time grows linearly with the length of a label |
+| MR-17 | The size of a text is measured with the font that draws it |
+
+## 3. Flowcharts
+
+| ID | Criteria |
+|----|----------|
+| MR-20 | Each of the 15 shapes has its `NodeShape`. A node without brackets is a rectangle |
+| MR-21 | A box is as large as its text needs in this shape: the whole text lies inside of the outline, below the lid of a cylinder and beside the notch of a flag |
+| MR-22 | Boxes have the ID of their node, and groups the ID of their subgraph. A node or subgraph without a label shows its ID. An empty label is no text |
+| MR-23 | The layout gets boxes and groups in the order in which the text uses them first |
+| MR-24 | An arrow has its number in the text as ID, from `0` on, as in `linkStyle` |
+| MR-25 | An arrow has the heads that the text gives it. How an arrowhead looks is up to `DiagramStyle.arrowStyle`. `-.->` is dotted, and `==>` is 2 points thicker than other lines. `~~~` keeps its boxes in order, but it is not drawn. Arrows with different lines or heads do not meet a box at the same place |
+| MR-26 | A subgraph is a group with a title and its direction, inside of other subgraphs too. If an arrow goes through its border, it has the direction around it, as in Mermaid |
+| MR-27 | A node that several subgraphs name is in the one that ends first, as in Mermaid. Subgraphs with the same ID are one group, at the place of the first one |
+| MR-28 | A subgraph without nodes is a box that looks like a group |
+| MR-29 | An arrow from or to a subgraph ends at its border |
+| MR-30 | The direction is the one of the first line: `TB`, `TD`, `BT`, `LR` or `RL` |
+| MR-31 | The title of the frontmatter stands above the picture, in its middle |
+| MR-32 | Around the picture is a margin of 8 points. Nothing is drawn beyond `layout.size`, with lines as thick as in `DiagramStyle.mermaid` |
+| MR-33 | `nodeStyles` and `edgeStyles` of the app are kept. They count more than what the text says. The colours of the text (`classDef`, `style`, `linkStyle`) and `click` are not used yet |
+
+## 4. State Diagrams
+
+| ID | Criteria |
+|----|----------|
+| MR-40 | A state is a box with round corners. It shows its description, or its ID if it has none. Several descriptions are lines of one text. An empty description is no text |
+| MR-41 | `[*]` is a filled circle where a transition starts, and a ring with a filled circle inside where one ends. The diagram, each composite state and each region have at most one of each |
+| MR-42 | A composite state is a group with a title and its direction. If a transition goes through its border, it has the direction around it, as in Mermaid. Without content it is a box that looks like a group |
+| MR-43 | The regions of a composite state are groups with a dashed border and no title, side by side across the flow. An empty region is not drawn |
+| MR-44 | `<<choice>>` is a small rhombus. `<<fork>>` and `<<join>>` are filled bars across the flow. None of them has a text |
+| MR-45 | A note is a box where its state is, with a dotted line without a head: `left of` puts it before the state, and `right of` behind it, in the direction of the flow. A note of `[*]` has no line, because the text does not say which point it means |
+| MR-46 | An ID stands for one state, as in Mermaid. If several lists name it, it is in the composite state or region that names it last, or in the inner one, and it has the descriptions and the content from all of them. The diagram itself counts only if no other list names the state. A state is never inside of itself |
+| MR-47 | A transition has its number in the text as ID, from `0` on, and its label as text. The direction of the diagram is `TB` if the text gives none. The title of the frontmatter stands above the picture |

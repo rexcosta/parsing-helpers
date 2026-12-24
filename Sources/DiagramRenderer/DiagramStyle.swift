@@ -92,12 +92,25 @@ public struct NodeStyleOverride: Sendable, Equatable {
   public var strokeColor: Color?
   public var strokeWidth: Double?
   public var fontColor: Color?
+  /// Nil means a solid line around a box, and `groupStrokePattern` around a group.
+  public var strokePattern: GroupStrokePattern?
+  /// The filling of the inner circle of `.doubleCircle`. Nil means the filling of the box.
+  public var innerFillColor: Color?
 
-  public init(fillColor: Color? = nil, strokeColor: Color? = nil, strokeWidth: Double? = nil, fontColor: Color? = nil) {
+  public init(
+    fillColor: Color? = nil,
+    strokeColor: Color? = nil,
+    strokeWidth: Double? = nil,
+    fontColor: Color? = nil,
+    strokePattern: GroupStrokePattern? = nil,
+    innerFillColor: Color? = nil
+  ) {
     self.fillColor = fillColor
     self.strokeColor = strokeColor
     self.strokeWidth = strokeWidth
     self.fontColor = fontColor
+    self.strokePattern = strokePattern
+    self.innerFillColor = innerFillColor
   }
 }
 
@@ -107,11 +120,20 @@ public struct EdgeStyleOverride: Sendable, Equatable {
   public var strokeWidth: Double?
   public var arrowStyle: ArrowStyle?
   public var sourceArrowStyle: ArrowStyle?
+  /// Nil means a solid line.
+  public var strokePattern: GroupStrokePattern?
 
-  public init(strokeColor: Color? = nil, strokeWidth: Double? = nil, arrowStyle: ArrowStyle? = nil, sourceArrowStyle: ArrowStyle? = nil) {
+  public init(
+    strokeColor: Color? = nil,
+    strokeWidth: Double? = nil,
+    arrowStyle: ArrowStyle? = nil,
+    sourceArrowStyle: ArrowStyle? = nil,
+    strokePattern: GroupStrokePattern? = nil
+  ) {
     self.strokeColor = strokeColor
     self.strokeWidth = strokeWidth
     self.arrowStyle = arrowStyle
     self.sourceArrowStyle = sourceArrowStyle
+    self.strokePattern = strokePattern
   }
 }

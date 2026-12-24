@@ -19,6 +19,8 @@ struct LayeredLevel {
     var layer: Int
     /// How far from the middle of its side an arrow can meet the box.
     var reach: Double
+    /// The same for the side along the flow, where the loops are.
+    var loopReach: Double
     var loops: [Loop] = []
   }
 
@@ -54,10 +56,13 @@ struct LayeredLevel {
     var text: Extent?
     /// Whether the arrow itself points against the flow.
     var isReversed: Bool
+    /// What the arrow looks like at its source and at its target.
+    var sourceKind: String?
+    var targetKind: String?
 
-    /// Whether two arrows may share a line: they leave the same box, or enter the same box.
+    /// Whether two arrows may share a line: they leave the same box, or enter the same box, and look the same there.
     func mayShareLine(with other: Link) -> Bool {
-      source == other.source || target == other.target
+      (source == other.source && sourceKind == other.sourceKind) || (target == other.target && targetKind == other.targetKind)
     }
   }
 
