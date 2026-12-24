@@ -1,0 +1,15 @@
+public enum JsonTokenKind: String, Sendable, Equatable, Hashable, Codable {
+  case leftBrace = "{"
+  case rightBrace = "}"
+  case leftBracket = "["
+  case rightBracket = "]"
+  case colon = ":"
+  case comma = ","
+  case string = "string"
+  case number = "number"
+  case boolTrue = "true"
+  case boolFalse = "false"
+  case null = "null"
+  case eof = "eof"
+  case unknown = "unknown"
+}

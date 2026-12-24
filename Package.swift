@@ -10,16 +10,19 @@ let package = Package(
     ],
     products: [
         .library(name: "ParserCore", targets: ["ParserCore"]),
+        .library(name: "JsonParser", targets: ["JsonParser"]),
     ],
     targets: [
         // MARK: - Library Targets
         .target(name: "ParserCore"),
+        .target(name: "JsonParser", dependencies: ["ParserCore"]),
 
         // MARK: - Test Utility Target
         .target(name: "ParserTestUtilities", dependencies: ["ParserCore"], path: "Tests/ParserTestUtilities"),
 
         // MARK: - Test Targets
         .testTarget(name: "ParserCoreTests", dependencies: ["ParserCore", "ParserTestUtilities"]),
+        .testTarget(name: "JsonParserTests", dependencies: ["JsonParser", "ParserCore", "ParserTestUtilities"], exclude: ["Fixtures"]),
     ],
     swiftLanguageModes: [.v6]
 )
