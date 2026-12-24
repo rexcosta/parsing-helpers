@@ -193,6 +193,21 @@ final class GroupPictureTests: XCTestCase {
         XCTAssertLessThan(picture.frame("A").maxY, picture.frame("B").minY)
     }
 
+    /// `width` is how long a bar is, whatever the direction. What counts is the direction that its group really has.
+    func test_barLiesAcrossTheFlow() {
+        let lying = CGSize(width: 70, height: 10), standing = CGSize(width: 10, height: 70)
+        let bar = LayoutNode(id: "bar", width: 70, height: 10, shape: .bar)
+        let arrows = [arrow("A>bar"), arrow("bar>B"), arrow("bar>C")]
+        for (direction, size) in [(.topToBottom, lying), (.bottomToTop, lying), (.leftToRight, standing), (.rightToLeft, standing)] as [(LayoutFlowDirection, CGSize)] {
+            let picture = draw([box("A"), bar, box("B"), box("C")], arrows, LayoutOptions(direction: direction))
+            XCTAssertEqual(picture.problems, [], "\(direction)")
+            XCTAssertEqual(picture.frame("bar").size, size, "\(direction)")
+        }
+        let own = group("G", options: NodeOptions(direction: .leftToRight), [box("A"), bar, box("B"), box("C")], arrows)
+        XCTAssertEqual(draw([own], []).frame("bar").size, standing)
+        XCTAssertEqual(draw([own, box("X")], [arrow("C>X")]).frame("bar").size, lying)
+    }
+
     func test_repeatedIdInAnotherGroupCountsOnce() {
         let picture = draw([group("G", [box("A"), box("B")]), group("H", [box("A"), box("C")])], [arrow("A>C")])
         XCTAssertEqual(picture.ids, ["G", "A", "B", "H", "C"])

@@ -1,7 +1,7 @@
 import SwiftUI
 import LayoutEngine
 
-/// Generates SwiftUI `Path` objects for all 15 node shapes.
+/// Generates SwiftUI `Path` objects for all node shapes.
 enum ShapeDrawing {
 
   /// The closed outline. The layout ends the arrows on it.

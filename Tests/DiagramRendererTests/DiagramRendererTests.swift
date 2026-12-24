@@ -104,7 +104,7 @@ final class DiagramRendererTests: XCTestCase {
             .rectangle, .roundedRect, .stadium, .circle, .ellipse,
             .diamond, .hexagon, .parallelogram, .parallelogramAlt,
             .trapezoid, .trapezoidAlt, .subroutine, .cylindrical,
-            .doubleCircle, .asymmetric
+            .doubleCircle, .asymmetric, .bar
         ]
         for shape in shapes {
             let result = LayoutResult(

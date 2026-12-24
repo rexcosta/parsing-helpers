@@ -6,7 +6,7 @@ final class ShapeGeometryTests: XCTestCase {
     private let accuracy = 1e-6
     private let shapes: [NodeShape] = [
         .rectangle, .roundedRect, .stadium, .circle, .ellipse, .diamond, .hexagon, .parallelogram, .parallelogramAlt,
-        .trapezoid, .trapezoidAlt, .subroutine, .cylindrical, .doubleCircle, .asymmetric,
+        .trapezoid, .trapezoidAlt, .subroutine, .cylindrical, .doubleCircle, .asymmetric, .bar,
     ]
 
     // MARK: - SG-01: Rectangle

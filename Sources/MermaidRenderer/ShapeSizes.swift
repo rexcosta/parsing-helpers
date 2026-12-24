@@ -8,7 +8,7 @@ extension NodeShape {
     let x = fontSize * 8 / 7, y = fontSize * 5 / 7
     let height = text.height + 2 * y
     switch self {
-    case .rectangle, .roundedRect:
+    case .rectangle, .roundedRect, .bar:
       return Size(width: text.width + 2 * x, height: height)
     case .subroutine: // a tenth of the width on each side is behind a line
       return Size(width: (text.width + 2 * x) / 0.8, height: height)

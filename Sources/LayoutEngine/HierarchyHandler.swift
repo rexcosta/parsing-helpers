@@ -131,6 +131,11 @@ struct HierarchyHandler {
       if let spacing = own?.spacing { options.spacing = spacing }
       items[group].options = options
     }
+    if !items[group].options.direction.isVertical {
+      for child in items[group].children where items[child].node.shape == .bar {
+        items[child].size = Size(width: items[child].size.height, height: items[child].size.width)
+      }
+    }
 
     var edges: [InternalEdge] = [], numbers: [Int] = []
     for number in arrowsOfLevel[group] where !arrows[number].pieces.isEmpty {
