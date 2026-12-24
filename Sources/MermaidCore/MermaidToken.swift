@@ -34,6 +34,23 @@ public struct MermaidToken: TokenProtocol, Sendable, Equatable, Codable {
   }
 }
 
+package extension MermaidToken {
+  /// An identifier or a keyword.
+  var isWord: Bool {
+    if case .arrow = kind { return false } // `x--x`
+    return lexeme.unicodeScalars.first.map { $0 == "_" || $0.properties.isAlphabetic } ?? false
+  }
+
+  /// Whether this token, directly behind a part of a name, belongs to the name too, as `.` and `1` in `a.1`.
+  var isPartOfName: Bool {
+    switch kind {
+    case .integerLiteral, .floatLiteral, .colorLiteral, .minus, .plus, .asterisk, .hash, .dollar: true
+    case .unknown: lexeme != "<"
+    default: isWord
+    }
+  }
+}
+
 package extension Array where Element == MermaidToken {
   /// These tokens with an `.eof` at the end. The lexer always adds one, but a caller may have left it out. Then a
   /// parser would see the last token again and again, and a loop that waits for the next one would never end.

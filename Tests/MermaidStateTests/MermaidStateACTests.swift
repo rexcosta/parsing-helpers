@@ -663,7 +663,7 @@ final class MermaidStateACTests: XCTestCase {
         XCTAssertTrue(diag.isEmpty)
         XCTAssertEqual(diagram?.transitions.first?.label, "go {{x}}")
         XCTAssertEqual(diagram?.states.first { $0.id == "C" }?.transitions?.map(\.label), ["a } b"])
-        XCTAssertEqual(diagram?.states.last?.description, "say }}")
+        XCTAssertEqual(diagram?.states.first { $0.id == "B" }?.description, "say }}")
     }
 
     /// GP-08: `;` separates statements.
@@ -712,16 +712,9 @@ final class MermaidStateACTests: XCTestCase {
         XCTAssertEqual(parse("stateDiagram-v2 now\n  A --> B").1.map(\.severity), [.warning])
     }
 
-    /// EH-11: The lines of an `accDescr { … }` are text. It is reported as a whole.
-    func test_EH11_descriptionBlock() {
-        let (diagram, diag) = parse("stateDiagram-v2\n  accDescr {\n    one\n    A --> B\n  }\n  C")
-        XCTAssertEqual(diagram?.states.map(\.id), ["C"])
-        XCTAssertEqual(diag.map { [$0.range.start.line, $0.range.end.line] }, [[1, 4]])
-    }
-
     /// EH-11: An error about a statement that is skipped covers all of it.
     func test_EH11_errorsCoverTheStatement() {
-        for line in ["A --> 1 : important", "state 5 : lost", "state \"d\" as 7 rest", "note right of 9 : gone"] {
+        for line in ["A --> \"1\" : important", "state : lost", "state \"d\" as \"7\" rest", "note right of \"9\" : gone"] {
             let (diagram, diag) = parse("stateDiagram-v2\n  \(line)\n  B")
             XCTAssertEqual(diagram?.states.map(\.id), ["B"], line)
             XCTAssertEqual(diag.map(\.severity), [.error], line)

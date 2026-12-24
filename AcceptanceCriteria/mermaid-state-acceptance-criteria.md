@@ -45,10 +45,12 @@
 
 | ID | Criteria |
 |----|----------|
-| STP-15 | State ID `end`: in v2 (brace-delimited composites), `end` is less ambiguous; in v1 (end-delimited), the parser treats `end` at block-terminating position as the terminator; to use `end` as a state ID, capitalize or quote it |
+| STP-15 | State ID `end`: a name like any other in both versions, because a `}` closes a composite state. Only `end note` is a keyword |
 | STP-16 | State ID `state`: when `state` appears followed by `"` or `{`, it is the composite state keyword; otherwise, it is a state ID |
 | STP-17 | State description containing quotes: `state "He said \"hello\"" as s1` — escaped quotes within the description string |
 | STP-18 | Empty description: `state "" as emptyState` is valid; the description is an empty string |
+| STP-59 | Each list of states has a state once, at the place of its first use, with everything that the text says about it. Several descriptions become lines of one description, and several bodies of a composite state add up. The `range` is that of the last statement that says more than the name. The diagram, each composite state and each region have a list of their own, so a state that is named in two of them is in both. A composite state is not its own child, also if a transition or a note inside of it names it |
+| STP-60 | A state ID reaches up to a blank, a `:`, a bracket or an arrow, and may have digits and signs: `1`, `2.5`, `s.1`, `a/b`, `R&D`. Keywords such as `click` are state IDs too, where the text expects one |
 
 ### 9.3 Transition Parsing
 
@@ -129,7 +131,7 @@
 |----|----------|
 | STP-49 | `end note` without matching `note`: produces a `syntaxError` diagnostic; the tokens are skipped |
 | STP-50 | Note body containing the text `end note` as content: in multi-line note mode, `end note` on its own line always terminates the note; to include the literal text, it would need to be on a line with other content |
-| STP-51 | Note referencing nonexistent state: the state is implicitly declared |
+| STP-51 | Note referencing nonexistent state: the state is implicitly declared, in the list of the diagram, composite state or region that the note is in |
 
 ### 9.7 Styling (State Diagram)
 

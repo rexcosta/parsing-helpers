@@ -22,27 +22,23 @@ package extension ArraySlice where Element == MermaidToken {
     return (text, SourceRange(start: self[first].range.start, end: self[last].range.end))
   }
 
-  /// The position after an `accDescr { … }` that starts here. Its lines are text, not statements. Without a `}`
-  /// it reaches to the end.
-  var endOfDescriptionBlock: Int? {
-    guard first?.kind == .kwAccDescr, let brace = dropFirst().firstIndex(where: \.isContent),
-      self[brace].kind == .braceOpen
-    else { return nil }
-    return self[brace...].firstIndex { $0.lexeme.contains("}") }.map { $0 + 1 } ?? endIndex
-  }
-
   /// The text of an `accTitle: …`, `accDescr: …` or `accDescr { … }` that starts here, and the position after it.
+  /// The lines between the braces are text, not statements. Without a `}` they reach to the end.
   var accessibilityStatement: (text: String, end: Int)? {
     guard let keyword = first?.kind, keyword == .kwAccTitle || keyword == .kwAccDescr,
       let mark = dropFirst().firstIndex(where: \.isContent)
     else { return nil }
-    if let end = endOfDescriptionBlock {
+    switch self[mark].kind {
+    case .colon:
+      let end = self[mark...].firstIndex { $0.kind == .newline } ?? endIndex
+      return (self[(mark + 1)..<end].map(\.lexeme).joined().trimmingCharacters(in: .whitespaces), end)
+    case .braceOpen where keyword == .kwAccDescr:
+      let end = self[mark...].firstIndex { $0.lexeme.contains("}") }.map { $0 + 1 } ?? endIndex
       let lines = self[(mark + 1)..<end].map(\.lexeme).joined().prefix { $0 != "}" }.split(whereSeparator: \.isNewline)
       return (lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n"), end)
+    default:
+      return nil
     }
-    guard self[mark].kind == .colon else { return nil }
-    let end = self[mark...].firstIndex { $0.kind == .newline } ?? endIndex
-    return (self[(mark + 1)..<end].map(\.lexeme).joined().trimmingCharacters(in: .whitespaces), end)
   }
 }
 

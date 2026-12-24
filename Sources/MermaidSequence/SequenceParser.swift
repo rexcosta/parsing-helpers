@@ -53,6 +53,9 @@ private struct SequenceParserState {
   /// Whether `autonumber` is enabled.
   var autonumber: Bool = false
 
+  var accessibilityTitle: String?
+  var accessibilityDescription: String?
+
   init(tokens: [MermaidToken], source: String) {
     self.tokens = tokens.endingWithEOF
     self.source = source
@@ -171,7 +174,9 @@ private struct SequenceParserState {
       activationSpans: activationSpans,
       title: title,
       autonumber: autonumber,
-      range: diagramRange
+      range: diagramRange,
+      accessibilityTitle: accessibilityTitle,
+      accessibilityDescription: accessibilityDescription
     )
   }
 
@@ -238,6 +243,9 @@ private struct SequenceParserState {
       parseTitle()
       return true
 
+    case .kwAccTitle, .kwAccDescr:
+      return parseAccessibilityStatement()
+
       // Control flow blocks
     case .kwLoop:
       if let block = parseControlFlowBlock(kind: .loop) {
@@ -301,11 +309,6 @@ private struct SequenceParserState {
         return true
       }
       skipUnrecognized()
-      return true
-
-      // Handle kwTitle in case the lexer emits it (e.g., in other modes)
-    case .kwTitle:
-      parseTitle()
       return true
 
     default:
@@ -463,6 +466,14 @@ private struct SequenceParserState {
   }
 
   // MARK: - Title parsing
+
+  /// `accTitle: …`, `accDescr: …` or `accDescr { … }`
+  mutating func parseAccessibilityStatement() -> Bool {
+    guard let (text, end) = tokens[position...].accessibilityStatement else { return false }
+    if current.kind == .kwAccTitle { accessibilityTitle = text } else { accessibilityDescription = text }
+    position = end
+    return true
+  }
 
   mutating func parseTitle() {
     advance() // consume 'title'
@@ -930,11 +941,7 @@ private struct SequenceParserState {
   /// Skips the rest of the statement, and warns if that leaves something out.
   mutating func skipUnrecognized() {
     let first = position
-    if let end = tokens[first...].endOfDescriptionBlock {
-      position = end
-    } else {
-      skipToEndOfLine()
-    }
+    skipToEndOfLine()
     diagnostics.warnUnrecognized(tokens[first..<position])
   }
 }

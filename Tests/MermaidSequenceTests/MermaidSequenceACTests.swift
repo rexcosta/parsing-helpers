@@ -521,12 +521,14 @@ final class MermaidSequenceACTests: XCTestCase {
         XCTAssertEqual(parse("sequenceDiagram now\n  A->>B: hi").1.map(\.severity), [.warning])
     }
 
-    /// EH-11: The lines of an `accDescr { … }` are text. It is reported as a whole.
-    func test_EH11_descriptionBlock() {
-        let (diagram, diag) = parse("sequenceDiagram\n  accDescr {\n    A->>B: no message\n    loop\n  }\n  A->>B: hi")
+    /// GP-42 to GP-44: The lines of an `accDescr { … }` are text, not messages.
+    func test_GP42_GP44_titleAndDescription() {
+        let (diagram, diag) = parse("sequenceDiagram\n  accTitle: Greeting: hi\n  accDescr {\n    A->>B: no message\n    loop\n  }\n  A->>B: hi")
+        XCTAssertEqual(diagram?.accessibilityTitle, "Greeting: hi")
+        XCTAssertEqual(diagram?.accessibilityDescription, "A->>B: no message\nloop")
         XCTAssertEqual(diagram?.messages.map(\.text), ["hi"])
         XCTAssertEqual(diagram?.blocks.count, 0)
-        XCTAssertEqual(diag.map { [$0.range.start.line, $0.range.end.line] }, [[1, 4]])
+        XCTAssertTrue(diag.isEmpty)
     }
 
     /// EH-11: Comments and directives are no content, and tokens may come without an `.eof`.

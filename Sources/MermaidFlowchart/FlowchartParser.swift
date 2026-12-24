@@ -1070,14 +1070,4 @@ private extension MermaidToken {
     default: false
     }
   }
-
-  /// Whether this token can be a part of a name.
-  var isPartOfName: Bool {
-    switch kind {
-    case .integerLiteral, .floatLiteral, .colorLiteral, .minus, .plus, .asterisk, .hash, .dollar: true
-    case .unknown: lexeme != "<"
-    case .arrow: false
-    default: lexeme.unicodeScalars.first.map { $0 == "_" || $0.properties.isAlphabetic } ?? false // a word, also a keyword
-    }
-  }
 }
