@@ -1,3 +1,4 @@
+import Foundation
 import MermaidCore
 import ParserCore
 
@@ -35,24 +36,24 @@ private struct ClassParserState {
   var diagnostics = DiagnosticCollection()
   let stack = StackLimit()
 
-  /// All known classes keyed by id.
-  var classMap: [String: ClassDefinition] = [:]
-  /// All relationships.
+  /// What the text has said about each class so far, and the names in the order of their first use.
+  var classes: [String: ClassDraft] = [:]
+  var classNames: [String] = []
+  /// The classes of each namespace, and the names in the order in which the blocks end.
+  var namespaces: [String: NamespaceDraft] = [:]
+  var namespaceNames: [String] = []
+  /// The names of the classes in each block that is being read, from the outside to the inside.
+  var openNamespaces: [[String]] = []
   var relationships: [ClassRelationship] = []
-  /// All annotations.
   var annotations: [ClassAnnotation] = []
-  /// All namespaces.
-  var namespaces: [ClassNamespace] = []
-  /// All notes.
+  /// An annotation on a line of its own, for the class on the next line, and where it starts.
+  var pendingAnnotation: (text: String, start: Int)?
   var notes: [ClassNote] = []
-  /// Style definitions.
   var styleDefinitions: [StyleDefinition] = []
-  /// Class applications.
-  var classApplications: [ClassApplication] = []
-  /// Click actions.
   var clickActions: [ClickAction] = []
-  /// Parsed direction.
   var direction: MermaidDirection?
+  var accessibilityTitle: String?
+  var accessibilityDescription: String?
 
   init(tokens: [MermaidToken], source: String) {
     self.tokens = tokens.endingWithEOF
@@ -107,15 +108,30 @@ private struct ClassParserState {
     }
   }
 
+  /// Goes past the next line break or `;`, or up to a `}`, which closes the namespace around the statement.
   mutating func skipToEndOfLine() {
-    while !isAtEnd {
-      if case .newline = current.kind {
-        advance()
-        return
-      }
-      if current.isEOF { return }
-      advance()
+    while !isAtEnd, current.kind != .braceClose {
+      let token = advance()
+      if token.kind == .newline || token.kind == .semicolon { return }
     }
+  }
+
+  /// Skips the rest of the statement, and warns if that leaves something out.
+  mutating func skipUnrecognized() {
+    let first = position
+    skipToEndOfLine()
+    diagnostics.warnUnrecognized(tokens[first..<position])
+  }
+
+  /// Reports an error about everything from `start` to here, which is left out of the diagram.
+  mutating func reportSkipped(from start: Int, _ message: String, code: MermaidDiagnosticCode) {
+    let range = tokens[start..<position].content?.range ?? current.range
+    diagnostics.append(.error(message, at: range, code: code.rawValue))
+  }
+
+  /// The source from the token at `start` to here.
+  func range(from start: Int) -> SourceRange {
+    SourceRange(start: tokens[start].range.start, end: tokens[max(start, position - 1)].range.end)
   }
 
   // MARK: - Top-level Diagram
@@ -168,104 +184,84 @@ private struct ClassParserState {
       return nil
     }
     advance()
-    skipToEndOfLine()
-    skipTriviaAndNewlines()
-
-    // Parse body
-    parseBody(insideNamespace: false, insideClass: false)
+    skipUnrecognized()
+    parseBody(insideNamespace: false)
 
     let endRange = position > 0 ? tokens[position - 1].range : startRange
     let diagramRange = SourceRange(start: startRange.start, end: endRange.end)
 
-    let classes = Array(classMap.values).sorted { $0.range.start.offset < $1.range.start.offset }
-
     return ClassDiagramAST(
       direction: direction,
-      classes: classes,
+      classes: definitions(of: classNames),
       relationships: relationships,
       annotations: annotations,
-      namespaces: namespaces,
+      namespaces: namespaceNames.compactMap { name in
+        namespaces[name].map { ClassNamespace(name: name, classes: definitions(of: $0.classNames), range: $0.range) }
+      },
       notes: notes,
       styleDefinitions: styleDefinitions,
-      classApplications: classApplications,
       clickActions: clickActions,
-      range: diagramRange
+      range: diagramRange,
+      accessibilityTitle: accessibilityTitle,
+      accessibilityDescription: accessibilityDescription
     )
+  }
+
+  func definitions(of names: [String]) -> [ClassDefinition] {
+    names.compactMap { name in classes[name].map { $0.definition(id: name) } }
   }
 
   // MARK: - Body Parsing
 
-  mutating func parseBody(insideNamespace: Bool, insideClass: Bool) {
+  mutating func parseBody(insideNamespace: Bool) {
     while !isAtEnd {
       skipTriviaAndNewlines()
-      if isAtEnd { break }
+      if isAtEnd || (insideNamespace && current.kind == .braceClose) { break }
 
-      // Check for closing brace (terminates namespace or class body)
-      if case .braceClose = current.kind {
-        break
-      }
-
-      // direction keyword
-      if case .kwDirection = current.kind {
-        parseDirection()
-        continue
-      }
-
-      // class keyword -> class declaration
-      if case .kwClass = current.kind {
-        parseClassDeclaration()
-        continue
-      }
-
-      // namespace keyword
       if case .kwNamespace = current.kind {
         parseNamespace()
-        continue
+      } else {
+        parseFlatStatement()
       }
+    }
+  }
 
-      // note keyword
-      if case .kwNote = current.kind {
-        parseNote()
-        continue
-      }
-
-      // classDef keyword
-      if case .kwClassDef = current.kind {
-        parseClassDef()
-        continue
-      }
-
-      // style keyword
-      if case .kwStyle = current.kind {
-        parseStyleStatement()
-        continue
-      }
-
-      // click keyword
-      if case .kwClick = current.kind {
-        parseClick()
-        continue
-      }
-
-      // Annotation: <<text>>
-      if case .chevronOpen = current.kind {
-        parseStandaloneAnnotation()
-        continue
-      }
-
-      // Try relationship or member-via-colon
-      if tryParseRelationshipOrColonMember() {
-        continue
-      }
-
-      // Skip unrecognized tokens
-      skipToEndOfLine()
+  /// Parses a statement that contains no others. Stays out of `parseBody`, which calls itself through
+  /// `parseNamespace`: every byte that those two keep on the stack costs nesting depth.
+  @inline(never)
+  mutating func parseFlatStatement() {
+    switch current.kind {
+    case .braceClose:
+      let start = position
+      advance()
+      reportSkipped(from: start, "'}' closes no namespace", code: .syntaxError)
+    case .kwDirection:
+      parseDirection()
+    case .kwClass:
+      parseClassDeclaration()
+    case .kwNote:
+      parseNote()
+    case .kwClassDef:
+      parseClassDef()
+    case .kwStyle:
+      parseStyleStatement()
+    case .kwClick:
+      parseClick()
+    case .kwAccTitle, .kwAccDescr:
+      guard let (text, end) = tokens[position...].accessibilityStatement else { return skipUnrecognized() }
+      if current.kind == .kwAccTitle { accessibilityTitle = text } else { accessibilityDescription = text }
+      position = end
+    case .chevronOpen:
+      parseStandaloneAnnotation()
+    default:
+      parseRelationshipOrMember()
     }
   }
 
   // MARK: - Direction Parsing
 
   mutating func parseDirection() {
+    let start = position
     advance() // consume 'direction'
     skipTrivia()
 
@@ -287,247 +283,184 @@ private struct ClassParserState {
         ))
       }
       advance()
+    } else {
+      position = start
     }
-    skipToEndOfLine()
+    skipUnrecognized()
   }
 
   // MARK: - Class Declaration
 
   mutating func parseClassDeclaration() {
-    let startRange = current.range
+    let start = position
     advance() // consume 'class'
     skipTrivia()
-
-    // Parse class name
-    guard let className = consumeIdentifierText() else {
-      diagnostics.append(.error(
-        "Expected class name",
-        at: current.range,
-        code: MermaidDiagnosticCode.expectedToken.rawValue
-      ))
+    guard let reference = parseClassReference() else {
       skipToEndOfLine()
-      return
+      return reportSkipped(from: start, "Expected class name", code: .expectedToken)
     }
-    skipTrivia()
+    let name = reference.name
+    keep(reference, isDeclaration: true)
+    if let annotation = pendingAnnotation { annotate(name, with: annotation.text, from: annotation.start) }
+    pendingAnnotation = nil
 
-    // Check for generic: ~T~
-    var generic: String?
-    if case .tilde = current.kind {
-      advance() // skip opening ~
-      var genericText = ""
-      var depth = 1
-      while !isAtEnd {
-        if case .tilde = current.kind {
-          // Check if this is a nested generic or closing tilde
-          // We count tildes — each opens a level, matching close reduces
-          depth -= 1
-          if depth <= 0 {
-            advance()
-            break
-          }
-          genericText += current.lexeme
-          advance()
-          depth += 1 // re-open for nested
-        } else if case .newline = current.kind {
-          break
-        } else if current.isEOF {
-          break
-        } else {
-          genericText += current.lexeme
-          advance()
-        }
-      }
-      generic = genericText.trimmingCharacters(in: .whitespaces)
-      if generic?.isEmpty == true { generic = nil }
-      skipTrivia()
-    }
-
-    // Check for display label: ["Display Label"]
-    var label: String?
-    if case .bracketOpen = current.kind {
-      advance() // consume [
-      if case .stringLiteral(let str) = current.kind {
-        label = extractStringContent(str)
-        advance()
-      }
-      if case .bracketClose = current.kind {
-        advance() // consume ]
-      }
-      skipTrivia()
-    }
-
-    // Check for style class via :::
-    var styleClasses: [String] = []
-    if case .colon = current.kind,
-       peek(ahead: 1)?.kind == .some(.colon),
-       peek(ahead: 2)?.kind == .some(.colon) {
-      advance(); advance(); advance() // consume :::
-      skipTrivia()
-      if let sc = consumeIdentifierText() {
-        styleClasses.append(sc)
-      }
-      skipTrivia()
-    }
-
-    // Check for annotation inside class body or inline annotation
-    var classAnnotation: String?
-    var members: [ClassMember] = []
-
-    // Check for body { ... }
     if case .braceOpen = current.kind {
-      advance() // consume {
+      parseClassBody(of: name, from: start)
+    } else {
+      skipUnrecognized()
+    }
+    let range = range(from: start)
+    classes[name]?.declare(at: range)
+  }
+
+  /// The members and annotations between the braces.
+  mutating func parseClassBody(of name: String, from start: Int) {
+    advance() // consume {
+    while true {
       skipTriviaAndNewlines()
-
-      // Parse annotation at top of body
-      if case .chevronOpen = current.kind {
-        classAnnotation = parseAnnotationText()
-        skipTriviaAndNewlines()
+      switch current.kind {
+      case .eof:
+        diagnostics.append(.error(
+          "Unclosed body of class '\(name)' started at line \(tokens[start].range.start.line + 1); insert '}' to close it",
+          at: tokens[start].range,
+          code: MermaidDiagnosticCode.unclosedBlock.rawValue
+        ))
+        return
+      case .braceClose:
+        advance()
+        return
+      case .chevronOpen:
+        let annotation = position
+        annotate(name, with: parseAnnotationText(), from: annotation)
+      default:
+        if let member = parseMember(endsAtSemicolon: false) { classes[name]?.members.append(member) }
       }
+    }
+  }
 
-      // Parse members
-      while !isAtEnd {
-        skipTriviaAndNewlines()
-        if isAtEnd { break }
+  // MARK: - Names
 
-        if case .braceClose = current.kind {
+  mutating func parseClassReference() -> ClassReference? {
+    let start = position
+    guard let name = consumeName() else { return nil }
+    let generic = parseGeneric()
+    let label = parseLabel()
+    let styleClasses = parseStyleClasses()
+    let reference = ClassReference(name: name, generic: generic, label: label, styleClasses: styleClasses, range: range(from: start))
+    skipTrivia()
+    return reference
+  }
+
+  /// Adds the class to the diagram, with what stands beside its name. Only for a statement that is understood.
+  /// The namespace around the statement has the classes that it declares, and those that it names first.
+  mutating func keep(_ reference: ClassReference, isDeclaration: Bool = false) {
+    let isNew = classes[reference.name] == nil
+    if isNew { classNames.append(reference.name) }
+    if isNew || isDeclaration, let innermost = openNamespaces.indices.last { openNamespaces[innermost].append(reference.name) }
+    classes[reference.name, default: ClassDraft(range: reference.range)].add(reference)
+  }
+
+  /// A class name reaches up to a blank, a bracket, a `:` or an arrow: `A`, `1`, `a-b` or `a.b`. Between backticks
+  /// it can be any text.
+  mutating func consumeName() -> String? {
+    switch current.kind {
+    case .identifier(let name) where current.lexeme.hasPrefix("`"):
+      advance()
+      return name
+    case .integerLiteral, .floatLiteral, .text:
+      break
+    default:
+      if !current.isWord { return nil }
+    }
+    var name = advance().lexeme
+    while current.isPartOfName { name += advance().lexeme }
+    return name
+  }
+
+  /// `~T~` after a name. The type reaches up to the last `~` in front of a bracket, a `:`, a text or an arrow.
+  mutating func parseGeneric() -> String? {
+    guard case .tilde = current.kind else { return nil }
+    let rest = tokens[position...].prefix { token in
+      switch token.kind {
+      case .newline, .semicolon, .braceOpen, .bracketOpen, .colon, .stringLiteral, .eof: false
+      default: token.kind.relationship == nil
+      }
+    }
+    guard let end = rest.lastIndex(where: { $0.kind == .tilde }), end > position else { return nil }
+    let type = resolveTildeGenerics(tokens[(position + 1)..<end].map(\.lexeme).joined()).trimmingCharacters(in: .whitespaces)
+    position = end + 1
+    return type.isEmpty ? nil : type
+  }
+
+  /// `["label"]` after a name.
+  mutating func parseLabel() -> String? {
+    let start = position
+    skipTrivia()
+    if case .bracketOpen = current.kind {
+      advance()
+      skipTrivia()
+      if case .stringLiteral(let text) = current.kind {
+        advance()
+        skipTrivia()
+        if case .bracketClose = current.kind {
           advance()
-          break
-        }
-
-        // Try to parse annotation inside body
-        if case .chevronOpen = current.kind {
-          classAnnotation = parseAnnotationText()
-          skipTriviaAndNewlines()
-          continue
-        }
-
-        if let member = parseMember() {
-          members.append(member)
-        } else {
-          // Error recovery: skip bad line
-          diagnostics.append(.error(
-            "Invalid class member syntax",
-            at: current.range,
-            code: MermaidDiagnosticCode.syntaxError.rawValue
-          ))
-          skipToEndOfLine()
+          return extractStringContent(text)
         }
       }
-    } else {
-      // No body -- just a declaration
-      skipToEndOfLine()
     }
+    position = start
+    return nil
+  }
 
-    let endRange = position > 0 ? tokens[position - 1].range : startRange
-    let range = SourceRange(start: startRange.start, end: endRange.end)
-
-    if let existing = classMap[className] {
-      // Merge members
-      let merged = ClassDefinition(
-        id: className,
-        label: label ?? existing.label,
-        generic: generic ?? existing.generic,
-        members: existing.members + members,
-        annotation: classAnnotation ?? existing.annotation,
-        styleClasses: existing.styleClasses + styleClasses,
-        range: existing.range
-      )
-      classMap[className] = merged
-    } else {
-      let classDef = ClassDefinition(
-        id: className,
-        label: label,
-        generic: generic,
-        members: members,
-        annotation: classAnnotation,
-        styleClasses: styleClasses,
-        range: range
-      )
-      classMap[className] = classDef
-    }
-
-    // If we have an annotation, also add to annotations list
-    if let ann = classAnnotation {
-      let annRange = range
-      annotations.append(ClassAnnotation(
-        className: className,
-        annotation: ann,
-        range: annRange
-      ))
+  /// Any number of `:::name` after a name.
+  mutating func parseStyleClasses() -> [String] {
+    var names: [String] = []
+    while true {
+      let start = position
+      skipTrivia()
+      guard (0..<3).allSatisfy({ peek(ahead: $0)?.kind == .colon }) else {
+        position = start
+        return names
+      }
+      position += 3
+      skipTrivia()
+      guard let name = consumeName() else {
+        position = start
+        return names
+      }
+      names.append(name)
     }
   }
 
   // MARK: - Member Parsing
 
-  mutating func parseMember() -> ClassMember? {
-    let startRange = current.range
-    var visibility: ClassVisibility?
+  /// `+int x`, `#run(int a)* String` or `name$`, up to the end of the line. Nil if there is no name.
+  mutating func parseMember(endsAtSemicolon: Bool) -> ClassMember? {
+    let start = position
     var isStatic = false
     var isAbstract = false
 
-    // Parse visibility prefix
-    switch current.kind {
-    case .plus:
-      visibility = .public
-      advance()
-    case .minus:
-      visibility = .private
-      advance()
-    case .hash:
-      visibility = .protected
-      advance()
-    case .tilde:
-      visibility = .packagePrivate
-      advance()
-    default:
-      break
-    }
-
-    skipTrivia()
-
-    // Collect the rest of the line as member text
     var memberText = ""
-    while !isAtEnd {
-      if case .newline = current.kind { break }
-      if case .braceClose = current.kind { break }
-      if current.isEOF { break }
-      memberText += current.lexeme
-      advance()
+    while !isAtEnd, current.kind != .newline, current.kind != .braceClose, !(endsAtSemicolon && current.kind == .semicolon) {
+      memberText += advance().lexeme
     }
-
     memberText = memberText.trimmingCharacters(in: .whitespaces)
+    guard let first = memberText.first else { return nil }
 
-    if memberText.isEmpty && visibility == nil {
-      return nil
-    }
+    // The sign comes from the text: the lexer reads the `#d` of `#deposit()` as a colour
+    let visibility = ClassVisibility(rawValue: String(first))
+    if visibility != nil { memberText = memberText.dropFirst().trimmingCharacters(in: .whitespaces) }
 
     // Resolve tilde-based generic syntax to angle brackets
     memberText = resolveTildeGenerics(memberText)
 
-    // Extract classifiers ($, *) from the text
+    // `$` and `*` can stand at both ends
     func extractClassifiers(_ text: inout String) {
-      var changed = true
-      while changed {
-        changed = false
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasSuffix("$") {
-          isStatic = true
-          text = String(trimmed.dropLast()).trimmingCharacters(in: .whitespaces)
-          changed = true
-        } else if trimmed.hasSuffix("*") {
-          isAbstract = true
-          text = String(trimmed.dropLast()).trimmingCharacters(in: .whitespaces)
-          changed = true
-        } else if trimmed.hasPrefix("$") {
-          isStatic = true
-          text = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
-          changed = true
-        } else if trimmed.hasPrefix("*") {
-          isAbstract = true
-          text = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
-          changed = true
-        }
-      }
+      func isSign(_ character: Character) -> Bool { character == "$" || character == "*" || character == " " }
+      let signs = text.prefix(while: isSign) + String(text.reversed().prefix(while: isSign))
+      isStatic = signs.contains("$")
+      isAbstract = signs.contains("*")
+      text = text.trimmingCharacters(in: CharacterSet(charactersIn: "$* "))
     }
 
     let isMethod: Bool
@@ -544,6 +477,7 @@ private struct ClassParserState {
 
       // Extract classifiers from the after-paren portion
       extractClassifiers(&afterParen)
+      if afterParen.hasPrefix(":") { afterParen = afterParen.dropFirst().trimmingCharacters(in: .whitespaces) }
 
       name = beforeParen.trimmingCharacters(in: .whitespaces)
       parameters = parseMethodParameters(paramStr)
@@ -553,30 +487,14 @@ private struct ClassParserState {
       // Check suffix classifiers on the whole text
       extractClassifiers(&memberText)
 
-      // Parse field: Type name OR just name
-      let parts = memberText.split(separator: " ", maxSplits: 1).map(String.init)
-      if parts.count == 2 {
-        type = parts[0]
-        name = parts[1]
-      } else if parts.count == 1 {
-        name = parts[0]
-        type = nil
-      } else {
-        name = memberText
-        type = nil
-      }
+      (type, name) = splitTypeAndName(memberText)
     }
 
-    if name.isEmpty && (visibility != nil || !memberText.isEmpty) {
-      name = memberText
-    }
-
-    guard !name.isEmpty || visibility != nil else {
+    if name.isEmpty { name = memberText }
+    guard !name.isEmpty else {
+      diagnostics.warnUnrecognized(tokens[start..<position])
       return nil
     }
-
-    let endRange = position > 0 ? tokens[position - 1].range : startRange
-    let range = SourceRange(start: startRange.start, end: endRange.end)
 
     return ClassMember(
       name: name,
@@ -586,7 +504,7 @@ private struct ClassParserState {
       isAbstract: isAbstract,
       isMethod: isMethod,
       parameters: parameters,
-      range: range
+      range: range(from: start)
     )
   }
 
@@ -604,16 +522,24 @@ private struct ClassParserState {
       let p = param.trimmingCharacters(in: .whitespaces)
       if p.isEmpty { return nil }
 
-      // Try "Type name" pattern
-      let parts = p.split(separator: " ", maxSplits: 1).map(String.init)
-      if parts.count == 2 {
-        return MethodParameter(name: parts[1], type: parts[0])
-      } else {
-        // Single token - treat as name with no explicit type
-        return MethodParameter(name: parts[0], type: "")
-      }
+      let (type, name) = splitTypeAndName(p)
+      return MethodParameter(name: name, type: type ?? "")
     }
     return result.isEmpty ? nil : result
+  }
+
+  /// Splits `Map<K, V> name` at the first blank that is not in angle brackets. Without one the text is a name.
+  func splitTypeAndName(_ text: String) -> (type: String?, name: String) {
+    var depth = 0
+    for index in text.indices {
+      switch text[index] {
+      case "<": depth += 1
+      case ">": depth -= 1
+      case " " where depth <= 0: return (String(text[..<index]), text[index...].trimmingCharacters(in: .whitespaces))
+      default: break
+      }
+    }
+    return (nil, text)
   }
 
   /// Split parameter string by commas, respecting nested angle/tilde brackets.
@@ -644,137 +570,82 @@ private struct ClassParserState {
     return result
   }
 
-  /// Replace `~...~` generic syntax with `<...>` angle bracket syntax.
+  /// Writes `List~List~int~~` as `List<List<int>>`. A `~` opens a type if a letter or digit follows, and else closes
+  /// one. If only as many are left as are open, each of them closes one.
   func resolveTildeGenerics(_ text: String) -> String {
-    var result = ""
-    var chars = Array(text)
-    var i = 0
-
-    while i < chars.count {
-      if chars[i] == "~" {
-        // Find matching closing ~
-        var depth = 1
-        var j = i + 1
-        while j < chars.count {
-          if chars[j] == "~" {
-            depth -= 1
-            if depth == 0 {
-              break
-            }
-            depth += 1
-          }
-          j += 1
-        }
-        if j < chars.count && depth == 0 {
-          let inner = String(chars[(i + 1)..<j])
-          result += "<" + resolveTildeGenerics(inner) + ">"
-          i = j + 1
-        } else {
-          result.append(chars[i])
-          i += 1
-        }
+    var parts = text.split(separator: "~", omittingEmptySubsequences: false)
+    var result = String(parts.removeFirst())
+    var open = 0
+    for (index, part) in parts.enumerated() {
+      let left = parts.count - index // this `~` and those behind it
+      let opensType = left > open + 1 && part.first.map { $0.isLetter || $0.isNumber || $0 == "_" } ?? false
+      if opensType {
+        open += 1
+        result += "<"
+      } else if open > 0 {
+        open -= 1
+        result += ">"
       } else {
-        result.append(chars[i])
-        i += 1
+        result += "~"
       }
+      result += part
     }
-
     return result
   }
 
   // MARK: - Annotation Parsing
 
-  mutating func parseAnnotationText() -> String? {
-    guard case .chevronOpen = current.kind else { return nil }
+  /// The text of `<<text>>`.
+  mutating func parseAnnotationText() -> String {
     advance() // consume <<
-    skipTrivia()
-
     var text = ""
-    while !isAtEnd {
-      if case .chevronClose = current.kind {
-        advance()
-        break
-      }
-      if case .newline = current.kind { break }
-      if current.isEOF { break }
-      text += current.lexeme
-      advance()
-    }
-
+    while !isAtEnd, current.kind != .chevronClose, current.kind != .newline { text += advance().lexeme }
+    if case .chevronClose = current.kind { advance() }
     return text.trimmingCharacters(in: .whitespaces)
   }
 
+  mutating func annotate(_ name: String, with text: String, from start: Int) {
+    classes[name]?.annotation = text
+    annotations.append(ClassAnnotation(className: name, annotation: text, range: range(from: start)))
+  }
+
+  /// `<<interface>> Shape`, or `<<interface>>` on the line before `class Shape`.
   mutating func parseStandaloneAnnotation() {
-    let startRange = current.range
-    guard let text = parseAnnotationText() else {
-      skipToEndOfLine()
-      return
+    let start = position
+    let text = parseAnnotationText()
+    let end = position
+    skipTrivia()
+    if current.kind != .kwClass, let reference = parseClassReference() {
+      keep(reference)
+      annotate(reference.name, with: text, from: start)
+      return skipUnrecognized()
     }
 
     skipTriviaAndNewlines()
-
-    let endRange = position > 0 ? tokens[position - 1].range : startRange
-    let range = SourceRange(start: startRange.start, end: endRange.end)
-
-    // Check if next statement is a class
     if case .kwClass = current.kind {
-      // Will be handled when class is parsed
+      pendingAnnotation = (text, start)
     } else {
       diagnostics.append(.warning(
         "Annotation has no associated class",
-        at: range,
+        at: tokens[start..<end].content?.range ?? current.range,
         code: MermaidDiagnosticCode.syntaxError.rawValue
       ))
     }
-
-    // Store as standalone annotation with empty className (will be resolved)
-    annotations.append(ClassAnnotation(
-      className: "",
-      annotation: text,
-      range: range
-    ))
   }
 
   // MARK: - Namespace Parsing
 
   mutating func parseNamespace() {
-    let startRange = current.range
+    let start = position
     advance() // consume 'namespace'
-    skipTrivia()
-
-    // Parse namespace name
-    var namespaceName = ""
-    while !isAtEnd {
-      if case .braceOpen = current.kind { break }
-      if case .newline = current.kind { break }
-      if current.isEOF { break }
-      if case .whitespace = current.kind {
-        // Check if next non-whitespace is brace
-        let saved = position
-        skipTrivia()
-        if case .braceOpen = current.kind {
-          break
-        }
-        // Not brace, include the dot or other separator in the name
-        position = saved
-        advance()
-        continue
-      }
-      namespaceName += current.lexeme
-      advance()
+    var name = ""
+    while !isAtEnd, current.kind != .braceOpen, current.kind != .newline {
+      let token = advance()
+      if token.isContent { name += token.lexeme }
     }
 
-    namespaceName = namespaceName.trimmingCharacters(in: .whitespaces)
-    skipTrivia()
-
-    // Expect opening brace
     guard case .braceOpen = current.kind else {
-      diagnostics.append(.error(
-        "Expected '{' after namespace name",
-        at: current.range,
-        code: MermaidDiagnosticCode.expectedToken.rawValue
-      ))
-      skipToEndOfLine()
+      reportSkipped(from: start, "Expected '{' after namespace name", code: .expectedToken)
       return
     }
     guard !stack.isReached else {
@@ -784,15 +655,9 @@ private struct ClassParserState {
       return
     }
     advance() // consume {
-    skipTriviaAndNewlines()
 
-    // Record which classes existed before parsing the namespace body
-    let classesBefore = Set(classMap.keys)
-
-    // Parse body (classes within namespace)
-    parseBody(insideNamespace: true, insideClass: false)
-
-    // Consume closing brace
+    openNamespaces.append([])
+    parseBody(insideNamespace: true)
     if case .braceClose = current.kind {
       advance()
     } else {
@@ -802,63 +667,48 @@ private struct ClassParserState {
         code: MermaidDiagnosticCode.unclosedBlock.rawValue
       ))
     }
+    closeNamespace(name, from: start)
+  }
 
-    let endRange = position > 0 ? tokens[position - 1].range : startRange
-    let nsRange = SourceRange(start: startRange.start, end: endRange.end)
-
-    // Collect classes that were added during namespace body parsing
-    let namespaceClasses = classMap.values
-      .filter { !classesBefore.contains($0.id) }
-      .sorted { $0.range.start.offset < $1.range.start.offset }
-
-    namespaces.append(ClassNamespace(
-      name: namespaceName,
-      classes: namespaceClasses,
-      range: nsRange
-    ))
+  /// A namespace has the classes that are declared in it, or named in it for the first time. The namespaces around it
+  /// have them too.
+  @inline(never)
+  mutating func closeNamespace(_ name: String, from start: Int) {
+    let names = openNamespaces.removeLast()
+    if let outer = openNamespaces.indices.last { openNamespaces[outer] += names }
+    if namespaces[name] == nil { namespaceNames.append(name) }
+    let range = range(from: start)
+    namespaces[name, default: NamespaceDraft(range: range)].add(names, range: range)
   }
 
   // MARK: - Note Parsing
 
   mutating func parseNote() {
-    let startRange = current.range
+    let start = position
     advance() // consume 'note'
     skipTrivia()
 
-    var forClass: String?
-
-    // Check for "for ClassName"
-    if case .identifier(let ident) = current.kind, ident == "for" {
-      advance() // consume 'for'
+    var reference: ClassReference?
+    if current.kind == .identifier("for") {
+      advance()
       skipTrivia()
-      forClass = consumeIdentifierText()
-      skipTrivia()
-
-      // Ensure referenced class exists
-      if let fc = forClass {
-        ensureClass(fc, at: current.range)
-      }
+      reference = parseClassReference()
     }
 
-    // Parse note text -- should be a string literal
-    var noteText = ""
+    let text: String
     if case .stringLiteral(let str) = current.kind {
-      noteText = extractStringContent(str)
+      text = extractStringContent(str)
       advance()
     } else {
-      // Consume rest of line as note text
-      noteText = consumeRestOfLine()
+      text = consumeRestOfLine(isLabel: true)
     }
-
-    let endRange = position > 0 ? tokens[position - 1].range : startRange
-    let range = SourceRange(start: startRange.start, end: endRange.end)
-
-    notes.append(ClassNote(
-      text: noteText,
-      forClass: forClass,
-      range: range
-    ))
-    skipToEndOfLine()
+    if text.isEmpty {
+      position = start
+    } else {
+      if let reference { keep(reference) }
+      notes.append(ClassNote(text: text, forClass: reference?.name, range: range(from: start)))
+    }
+    skipUnrecognized()
   }
 
   // MARK: - Style Parsing (classDef, style, click)
@@ -868,7 +718,7 @@ private struct ClassParserState {
     advance() // consume 'classDef'
     skipTrivia()
 
-    guard let name = consumeIdentifierText() else {
+    guard let name = consumeName() else {
       skipToEndOfLine()
       return
     }
@@ -892,7 +742,7 @@ private struct ClassParserState {
     advance() // consume 'style'
     skipTrivia()
 
-    guard let nodeId = consumeIdentifierText() else {
+    guard let nodeId = consumeName() else {
       skipToEndOfLine()
       return
     }
@@ -916,7 +766,7 @@ private struct ClassParserState {
     advance() // consume 'click'
     skipTrivia()
 
-    guard let nodeId = consumeIdentifierText() else {
+    guard let nodeId = consumeName() else {
       skipToEndOfLine()
       return
     }
@@ -971,6 +821,7 @@ private struct ClassParserState {
     skipToEndOfLine()
   }
 
+  /// `fill:#f9f,stroke:#333`
   func parseCSSProperties(_ text: String) -> [String: String] {
     var props: [String: String] = [:]
     let pairs = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -985,231 +836,96 @@ private struct ClassParserState {
 
   // MARK: - Relationship or Colon-Member Parsing
 
-  @discardableResult
-  mutating func tryParseRelationshipOrColonMember() -> Bool {
-    // Save position for backtracking
-    let savedPosition = position
-
-    // Try to parse an identifier (left side)
-    guard let leftName = consumeIdentifierText() else {
-      return false
-    }
-    skipTrivia()
-
-    // Check for colon syntax (member definition): ClassName : member
-    if case .colon = current.kind {
-      advance() // consume :
-      skipTrivia()
-
-      // Parse member
-      if let member = parseMember() {
-        ensureClass(leftName, at: tokens[savedPosition].range)
-        if let existing = classMap[leftName] {
-          let updated = ClassDefinition(
-            id: existing.id,
-            label: existing.label,
-            generic: existing.generic,
-            members: existing.members + [member],
-            annotation: existing.annotation,
-            styleClasses: existing.styleClasses,
-            range: existing.range
-          )
-          classMap[leftName] = updated
-        }
-        return true
-      }
+  /// `A "1" --> "2" B : text` or `A : +int x`
+  mutating func parseRelationshipOrMember() {
+    let start = position
+    if current.kind.relationship != nil {
       skipToEndOfLine()
-      return true
+      return reportSkipped(from: start, "Expected class name before relationship arrow", code: .syntaxError)
     }
+    guard let from = parseClassReference() else { return skipUnrecognized() }
 
-    // Check for cardinality before arrow: ClassName "1" --> "*" OtherClass
-    var fromCardinality: String?
-    if case .stringLiteral(let str) = current.kind {
-      fromCardinality = extractStringContent(str)
+    if case .colon = current.kind {
       advance()
       skipTrivia()
+      keep(from)
+      if case .chevronOpen = current.kind {
+        annotate(from.name, with: parseAnnotationText(), from: start)
+      } else if let member = parseMember(endsAtSemicolon: true) {
+        classes[from.name]?.members.append(member)
+      }
+      return skipUnrecognized()
     }
 
-    // Check for relationship arrow
-    if let (relType, relDir, arrowRange) = tryConsumeRelationshipArrow() {
-      skipTrivia()
-
-      // Check for cardinality after arrow
-      var toCardinality: String?
-      if case .stringLiteral(let str) = current.kind {
-        toCardinality = extractStringContent(str)
-        advance()
-        skipTrivia()
-      }
-
-      // Parse right side identifier
-      guard let rightName = consumeIdentifierText() else {
-        diagnostics.append(.error(
-          "Expected class name after relationship arrow",
-          at: arrowRange,
-          code: MermaidDiagnosticCode.syntaxError.rawValue
-        ))
-        skipToEndOfLine()
-        return true
-      }
-      skipTrivia()
-
-      // Check for label
-      var label: String?
-      if case .colon = current.kind {
-        advance() // consume :
-        skipTrivia()
-        label = consumeRestOfLine()
-      }
-
-      let startPos = tokens[savedPosition].range.start
-      let endPos = position > 0 ? tokens[position - 1].range.end : startPos
-      let range = SourceRange(start: startPos, end: endPos)
-
-      // Ensure both classes exist
-      ensureClass(leftName, at: tokens[savedPosition].range)
-      ensureClass(rightName, at: range)
-
-      let relationship = ClassRelationship(
-        from: leftName,
-        to: rightName,
-        type: relType,
-        direction: relDir,
-        label: label?.trimmingCharacters(in: .whitespaces),
-        fromCardinality: fromCardinality,
-        toCardinality: toCardinality,
-        range: range
-      )
-      relationships.append(relationship)
+    let fromCardinality = parseCardinality()
+    guard let (type, marker) = current.kind.relationship else {
+      position = start
+      return skipUnrecognized()
+    }
+    let arrow = advance()
+    skipTrivia()
+    let toCardinality = parseCardinality()
+    guard let to = parseClassReference() else {
       skipToEndOfLine()
-      return true
+      return reportSkipped(from: start, "Expected class name after relationship arrow", code: .syntaxError)
+    }
+    keep(from)
+    keep(to)
+
+    var label: String?
+    if case .colon = current.kind {
+      advance()
+      label = consumeRestOfLine(isLabel: true)
     }
 
-    // If we had a cardinality but no arrow, backtrack
-    if fromCardinality != nil {
-      position = savedPosition
-      skipToEndOfLine()
-      return true
-    }
-
-    // Not a relationship -- backtrack
-    position = savedPosition
-    skipToEndOfLine()
-    return true // consumed the line even if not understood
+    let isDashed = !arrow.lexeme.contains("--")
+    let ends = arrow.lexeme.components(separatedBy: isDashed ? ".." : "--").map(ClassRelationshipMarker.init(symbol:))
+    let direction: RelationshipDirection =
+      switch (ends[0] == marker, ends[1] == marker) {
+      case (true, true) where marker != .none: .bidirectional
+      case (true, false): .rightToLeft
+      default: .leftToRight
+      }
+    relationships.append(ClassRelationship(
+      from: from.name,
+      to: to.name,
+      type: type,
+      direction: direction,
+      startMarker: ends[0],
+      endMarker: ends[1],
+      isDashed: isDashed,
+      label: label,
+      fromCardinality: fromCardinality,
+      toCardinality: toCardinality,
+      range: range(from: start)
+    ))
+    skipUnrecognized()
   }
 
-  // MARK: - Relationship Arrow Parsing
-
-  mutating func tryConsumeRelationshipArrow() -> (ClassRelationshipType, RelationshipDirection, SourceRange)? {
-    let arrowRange = current.range
-    let lexeme = current.lexeme
-    let isBidirectional = lexeme.hasPrefix("<") && lexeme.hasSuffix(">")
-
-    switch current.kind {
-    case .classArrowInherit:
-      advance()
-      let dir: RelationshipDirection
-      if isBidirectional {
-        dir = .bidirectional
-      } else if lexeme.hasPrefix("<") {
-        dir = .rightToLeft
-      } else {
-        dir = .leftToRight
-      }
-      return (.inheritance, dir, arrowRange)
-    case .classArrowComposition:
-      advance()
-      let dir: RelationshipDirection = lexeme.hasPrefix("*") ? .rightToLeft : .leftToRight
-      return (.composition, dir, arrowRange)
-    case .classArrowAggregation:
-      advance()
-      let dir: RelationshipDirection = lexeme.hasPrefix("o") ? .rightToLeft : .leftToRight
-      return (.aggregation, dir, arrowRange)
-    case .classArrowAssociation:
-      advance()
-      let dir: RelationshipDirection
-      if lexeme.hasPrefix("<") && lexeme.hasSuffix(">") {
-        dir = .bidirectional
-      } else if lexeme.hasPrefix("<") {
-        dir = .rightToLeft
-      } else {
-        dir = .leftToRight
-      }
-      return (.association, dir, arrowRange)
-    case .classArrowLink:
-      advance()
-      return (.link, .leftToRight, arrowRange)
-    case .classArrowDependency:
-      advance()
-      let dir: RelationshipDirection
-      if lexeme.hasPrefix("<") && lexeme.hasSuffix(">") {
-        dir = .bidirectional
-      } else if lexeme.hasPrefix("<") {
-        dir = .rightToLeft
-      } else {
-        dir = .leftToRight
-      }
-      return (.dependency, dir, arrowRange)
-    case .classArrowRealization:
-      advance()
-      let dir: RelationshipDirection
-      if isBidirectional {
-        dir = .bidirectional
-      } else if lexeme.hasPrefix("<") {
-        dir = .rightToLeft
-      } else {
-        dir = .leftToRight
-      }
-      return (.realization, dir, arrowRange)
-    case .classArrowDashedLink:
-      advance()
-      return (.dashed, .leftToRight, arrowRange)
-    case .classLollipopLeft:
-      advance()
-      return (.lollipop, .rightToLeft, arrowRange)
-    case .classLollipopRight:
-      advance()
-      return (.lollipop, .leftToRight, arrowRange)
-    default:
-      return nil
-    }
+  /// `"1"` or `"0..*"` beside an arrow.
+  mutating func parseCardinality() -> String? {
+    guard case .stringLiteral(let text) = current.kind else { return nil }
+    advance()
+    skipTrivia()
+    return extractStringContent(text)
   }
 
   // MARK: - Helpers
 
-  mutating func consumeIdentifierText() -> String? {
-    switch current.kind {
-    case .identifier(let text):
-      advance()
-      return text
-    case .text(let text):
-      advance()
-      return text
-    default:
-      return nil
-    }
-  }
-
-  mutating func consumeRestOfLine() -> String {
+  /// The text up to the end of the line or up to a `;`. In a label the `;` of an entity code such as `#lt;` ends nothing.
+  mutating func consumeRestOfLine(isLabel: Bool = false) -> String {
     var text = ""
-    while !isAtEnd {
-      if case .newline = current.kind { break }
-      if current.isEOF { break }
-      text += current.lexeme
-      advance()
+    while !isAtEnd, current.kind != .newline {
+      if current.kind == .semicolon, !(isLabel && endsWithEntityName(text)) { break }
+      text += advance().lexeme
     }
     return text.trimmingCharacters(in: .whitespaces)
   }
 
-  mutating func ensureClass(_ name: String, at range: SourceRange) {
-    if classMap[name] == nil {
-      classMap[name] = ClassDefinition(
-        id: name,
-        members: [],
-        annotation: nil,
-        range: range
-      )
-    }
+  /// Whether `text` ends like `a #lt`.
+  func endsWithEntityName(_ text: String) -> Bool {
+    let name = text.reversed().prefix { $0.isLetter || $0.isNumber }
+    return !name.isEmpty && text.dropLast(name.count).last == "#"
   }
 
   /// Extract content from a string literal (removing surrounding quotes).
@@ -1218,5 +934,99 @@ private struct ClassParserState {
     if result.hasPrefix("\"") { result = String(result.dropFirst()) }
     if result.hasSuffix("\"") { result = String(result.dropLast()) }
     return result
+  }
+}
+
+// MARK: - Drafts
+
+/// A class as a statement names it: `A`, `A~T~`, `A["label"]` or `A:::red`.
+private struct ClassReference {
+  let name: String
+  let generic: String?
+  let label: String?
+  let styleClasses: [String]
+  let range: SourceRange
+}
+
+/// What the text has said about a class so far.
+private struct ClassDraft {
+  var label: String?
+  var generic: String?
+  var members: [ClassMember] = []
+  var annotation: String?
+  var styleClasses: [String] = []
+  /// The `class` statement, or else the first use.
+  var range: SourceRange
+  var isDeclared = false
+
+  init(range: SourceRange) {
+    self.range = range
+  }
+
+  mutating func add(_ reference: ClassReference) {
+    generic = reference.generic ?? generic
+    label = reference.label ?? label
+    for name in reference.styleClasses where !styleClasses.contains(name) { styleClasses.append(name) }
+  }
+
+  mutating func declare(at range: SourceRange) {
+    if !isDeclared { self.range = range }
+    isDeclared = true
+  }
+
+  func definition(id: String) -> ClassDefinition {
+    ClassDefinition(
+      id: id, label: label, generic: generic, members: members, annotation: annotation, styleClasses: styleClasses, range: range
+    )
+  }
+}
+
+/// The classes of a namespace, each once, from all of its blocks. The range is that of the last block.
+private struct NamespaceDraft {
+  private(set) var classNames: [String] = []
+  private(set) var range: SourceRange
+  private var known: Set<String> = []
+
+  init(range: SourceRange) {
+    self.range = range
+  }
+
+  mutating func add(_ names: [String], range: SourceRange) {
+    self.range = range
+    for name in names where known.insert(name).inserted { classNames.append(name) }
+  }
+}
+
+// MARK: - Arrows
+
+private extension MermaidTokenKind {
+  /// The relationship that an arrow stands for, and the marker that tells so. Nil for any other token.
+  var relationship: (type: ClassRelationshipType, marker: ClassRelationshipMarker)? {
+    switch self {
+    case .classArrowInherit: (.inheritance, .hollowTriangle)
+    case .classArrowRealization: (.realization, .hollowTriangle)
+    case .classArrowComposition: (.composition, .filledDiamond)
+    case .classArrowAggregation: (.aggregation, .hollowDiamond)
+    case .classLollipopLeft, .classLollipopRight: (.lollipop, .circle)
+    case .classArrowAssociation: (.association, .arrow)
+    case .classArrowDependency: (.dependency, .arrow)
+    case .classArrowLink: (.link, .none)
+    case .classArrowDashedLink: (.dashed, .none)
+    default: nil
+    }
+  }
+}
+
+private extension ClassRelationshipMarker {
+  /// What stands on one side of the line in an arrow.
+  init(symbol: String) {
+    switch symbol {
+    case "<|", "|>": self = .hollowTriangle
+    case "*": self = .filledDiamond
+    case "o": self = .hollowDiamond
+    case "()": self = .circle
+    case "<", ">": self = .arrow
+    default: self = .none
+    }
   }
 }

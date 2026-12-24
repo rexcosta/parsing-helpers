@@ -836,6 +836,26 @@ struct MermaidLexerACTests {
     #expect(arrow != nil)
   }
 
+  @Test("LX-62: A relation is one token with its heads. The kind follows from the most telling head", arguments: [
+    ("<--", MermaidTokenKind.classArrowAssociation), ("<-->", .classArrowAssociation), ("<..>", .classArrowDependency),
+    ("<|--|>", .classArrowInherit), ("<|..*", .classArrowRealization), ("*-->", .classArrowComposition), ("..*", .classArrowComposition),
+    ("--o", .classArrowAggregation), ("o..>", .classArrowAggregation), ("()..", .classLollipopLeft), ("..()", .classLollipopRight),
+    ("--", .classArrowLink), ("..", .classArrowDashedLink),
+  ])
+  func lx62_classRelations(arrow: String, kind: MermaidTokenKind) {
+    let tokens = tokenize("classDiagram\nA \(arrow) B").filter { $0.lexeme == arrow }
+    #expect(tokens.map(\.kind) == [kind])
+  }
+
+  @Test("LX-86: A name between backticks is one identifier in a class diagram")
+  func lx86_backticks() {
+    let names = tokenize("classDiagram\n`A b!` --> `C`").filter { $0.lexeme.contains("`") }
+    #expect(names.map(\.lexeme) == ["`A b!`", "`C`"])
+    #expect(names.map(\.kind) == [.identifier("A b!"), .identifier("C")])
+    #expect(tokenize("classDiagram\n`A\n`").filter { $0.lexeme.contains("`") }.map(\.kind) == [.unknown("`"), .unknown("`")])
+    #expect(tokenize("flowchart LR\n`A`").contains { $0.kind == .unknown("`") })
+  }
+
   // MARK: - State diagram arrow
 
   @Test("LX-10: --> in state diagram is stateArrow")

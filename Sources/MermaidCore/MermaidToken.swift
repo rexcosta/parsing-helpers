@@ -37,8 +37,13 @@ public struct MermaidToken: TokenProtocol, Sendable, Equatable, Codable {
 package extension MermaidToken {
   /// An identifier or a keyword.
   var isWord: Bool {
-    if case .arrow = kind { return false } // `x--x`
-    return lexeme.unicodeScalars.first.map { $0 == "_" || $0.properties.isAlphabetic } ?? false
+    switch kind {
+    case .arrow, .classArrowInherit, .classArrowRealization, .classArrowComposition, .classArrowAggregation,
+      .erCardZeroOrOneRight, .erCardZeroOrMoreRight:
+      false // `x--x`, `o--`, `o{`
+    default:
+      lexeme.unicodeScalars.first?.isIdentifierStart ?? false
+    }
   }
 
   /// Whether this token, directly behind a part of a name, belongs to the name too, as `.` and `1` in `a.1`.

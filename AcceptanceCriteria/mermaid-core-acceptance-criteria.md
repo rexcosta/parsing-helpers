@@ -429,7 +429,7 @@ Half-arrow tokens:
 | `classLollipopLeft` | `()--` | Lollipop interface (left) |
 | `classLollipopRight` | `--()` | Lollipop interface (right) |
 
-All arrows also recognized in reverse direction (e.g., `--\|>` for inheritance right-to-left).
+A token has the heads at both ends, in any combination (e.g., `--\|>`, `*-->`, `<..>`). Its kind follows from the most telling head (see CP-63).
 
 | ID | Criteria |
 |----|----------|
@@ -610,6 +610,7 @@ Text alias tokens for cardinality:
 | LX-60 | In `flowchart` mode: `\|` is `pipe`, `{` is `braceOpen`, `-->` is `arrowSolid`, `--` within body is part of edge syntax |
 | LX-61 | In `sequence` mode: `-->` is `seqArrowDotted`, `->>` is `seqArrowSolidFilled`, `+`/`-` after actor name are activation/deactivation shorthand |
 | LX-62 | In `classDiagram` mode: `-->` is `classArrowAssociation`, `<\|--` is `classArrowInherit`, `~` is generic delimiter, `..` is dashed link |
+| LX-86 | In `classDiagram` mode, a text between two backticks on one line is an `identifier` token without the backticks. The lexeme has them |
 | LX-63 | In `stateDiagram` mode: `-->` is `stateArrow`, `--` inside `{}` composite is `kwConcurrentSeparator`, `[*]` is a start/end state marker |
 | LX-64 | In `erDiagram` mode: `\|o`, `\|\|`, `}o`, `}\|` and their mirrors are cardinality tokens; `--` is `erIdentifying`; `..` is `erNonIdentifying` |
 | LX-65 | The mode switch occurs at the newline (or semicolon) following the diagram declaration; direction modifiers on the same line as the declaration are parsed in neutral mode |
@@ -810,7 +811,7 @@ The parser is error-tolerant by design. It collects all diagnostics and produces
 |----|----------|
 | EH-09 | **Panic-mode recovery**: on a syntax error within a statement, the parser skips tokens until it reaches a synchronization point (newline, semicolon, `end`, or closing brace), records the skipped range in the diagnostic, and resumes parsing |
 | EH-10 | **Block-level recovery**: on an unclosed block construct (`subgraph`, `loop`, `alt`, `opt`, `par`, `critical`, `break`, `state {`, `namespace {`), the parser implicitly inserts the missing terminator at end of input or at the next block-level keyword that is inconsistent with nesting; a `syntaxError` diagnostic is emitted identifying the unclosed block and its start position |
-| EH-11 | **Statement-level recovery**: on a malformed statement that cannot be parsed as any valid construct, the parser skips to the next newline or semicolon, records the skipped text in the diagnostic, and continues. Flowcharts, sequence and state diagrams report it as an `unexpectedToken` warning that quotes the text, also for Mermaid syntax they do not support yet. A statement they do not know adds nothing to the diagram, and a multi-line note is left out as a whole. An error about a skipped statement covers all of it |
+| EH-11 | **Statement-level recovery**: on a malformed statement that cannot be parsed as any valid construct, the parser skips to the next newline or semicolon, records the skipped text in the diagnostic, and continues. Flowcharts, sequence, class and state diagrams report it as an `unexpectedToken` warning that quotes the text, also for Mermaid syntax they do not support yet. A statement they do not know adds nothing to the diagram, and a multi-line note is left out as a whole. An error about a skipped statement covers all of it |
 | EH-12 | **Missing-reference recovery**: on a reference to an undeclared node, participant, state, or entity, the parser creates an implicit declaration with default properties; no diagnostic is emitted (implicit declaration is standard Mermaid behavior) |
 | EH-13 | Skipped content (from panic-mode or statement-level recovery) is recorded in the diagnostic's `sourceLineContent` field for debugging |
 
@@ -1380,7 +1381,6 @@ erDiagram
 | AC-GAP-023 | **No `clickActions` on StateDiagram in v1** — Field reserved in type but always empty | Click handling for states deferred to P2 |
 | AC-GAP-024 | **No styling fields on ERDiagram in v1** — `styleDefinitions`, `classApplications` fields not present | ER styling support deferred to P2 |
 | AC-GAP-025 | **No `callback` (legacy click) in class diagrams** — Legacy callback keyword syntax not parsed | Modern `click` with URL/callback supported |
-| AC-GAP-026 | **No backtick class names** — `` `ClassName` `` syntax not recognized | Confirmed in jison `bqstring` state; deferred as edge case |
 | AC-GAP-027 | **No `hide empty description` in state diagrams** — Rendering directive not parsed | Rendering concern; no AST impact beyond a boolean flag |
 | AC-GAP-028 | **No `scale N width` in state diagrams** — Scale directive not parsed | Rendering concern; no AST impact |
 | AC-GAP-029 | **No `DECIMAL_NUM` entity names in ER** — Numeric-format entity names (e.g., `1.5`) not recognized | Rare edge case |

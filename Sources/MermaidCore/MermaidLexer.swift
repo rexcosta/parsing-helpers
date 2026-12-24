@@ -264,6 +264,9 @@ private struct Scanner {
     if ch.isIdentifierStart {
       return scanIdentifierOrKeyword()
     }
+    if ch == "`", mode == .classDiagram, let token = scanBacktickName() {
+      return token
+    }
 
     // Unknown character
     let startPos = currentPosition
@@ -519,7 +522,7 @@ private struct Scanner {
     case .sequence:
       return trySequenceArrow(ch)
     case .classDiagram:
-      return tryClassDiagramArrow(ch)
+      return tryClassDiagramArrow()
     case .stateDiagram:
       return tryStateDiagramArrow(ch)
     case .erDiagram:
@@ -690,55 +693,41 @@ private struct Scanner {
 
   // MARK: Class diagram arrows
 
-  mutating func tryClassDiagramArrow(_ ch: Unicode.Scalar) -> MermaidToken? {
-    if ch == "<" && peek(ahead: 1) == "|" && peek(ahead: 2) == "-" && peek(ahead: 3) == "-" {
-      return scanFixedArrow("<|--", kind: .classArrowInherit)
+  /// A relation with its heads. The line between them is `--` or `..`. The kind follows from the most telling head.
+  mutating func tryClassDiagramArrow() -> MermaidToken? {
+    var rest = scalars[index...]
+    func skip(_ texts: String...) -> String? {
+      guard let text = texts.first(where: { rest.starts(with: $0.unicodeScalars) }) else { return nil }
+      rest = rest.dropFirst(text.unicodeScalars.count)
+      return text
     }
-    if ch == "*" && peek(ahead: 1) == "-" && peek(ahead: 2) == "-" {
-      return scanFixedArrow("*--", kind: .classArrowComposition)
+
+    let start = skip("<|", "<", "*", "o", "()")
+    guard let line = skip("--", "..") else { return nil }
+    let afterLine = rest
+    var end = skip("|>", ">", "*", "o", "()")
+    if end == "o", rest.first?.isIdentifierContinue == true { // the first letter of a name
+      rest = afterLine
+      end = nil
     }
-    if ch == "o" && peek(ahead: 1) == "-" && peek(ahead: 2) == "-" {
-      return scanFixedArrow("o--", kind: .classArrowAggregation)
-    }
-    if ch == "(" && peek(ahead: 1) == ")" && peek(ahead: 2) == "-" && peek(ahead: 3) == "-" {
-      return scanFixedArrow("()--", kind: .classLollipopLeft)
-    }
-    if ch == "-" {
-      if peek(ahead: 1) == "-" {
-        // Check for --() lollipop right
-        if peek(ahead: 2) == "(" && peek(ahead: 3) == ")" {
-          return scanFixedArrow("--()", kind: .classLollipopRight)
-        }
-        // Check for --|> inheritance right
-        if peek(ahead: 2) == "|" && peek(ahead: 3) == ">" {
-          return scanFixedArrow("--|>", kind: .classArrowInherit)
-        }
-        if peek(ahead: 2) == ">" {
-          return scanFixedArrow("-->", kind: .classArrowAssociation)
-        }
-        // Just --
-        let startPos = currentPosition
-        advance(); advance()
-        return MermaidToken(kind: .classArrowLink, lexeme: "--", range: SourceRange(start: startPos, end: currentPosition))
+
+    let heads = [start, end]
+    let isDashed = line == ".."
+    let kind: MermaidTokenKind =
+      if heads.contains("<|") || heads.contains("|>") {
+        isDashed ? .classArrowRealization : .classArrowInherit
+      } else if heads.contains("*") {
+        .classArrowComposition
+      } else if heads.contains("o") {
+        .classArrowAggregation
+      } else if heads.contains("()") {
+        start == "()" ? .classLollipopLeft : .classLollipopRight
+      } else if heads.contains("<") || heads.contains(">") {
+        isDashed ? .classArrowDependency : .classArrowAssociation
+      } else {
+        isDashed ? .classArrowDashedLink : .classArrowLink
       }
-      return nil
-    }
-    if ch == "." {
-      if peek(ahead: 1) == "." {
-        if peek(ahead: 2) == "|" && peek(ahead: 3) == ">" {
-          return scanFixedArrow("..|>", kind: .classArrowRealization)
-        }
-        if peek(ahead: 2) == ">" {
-          return scanFixedArrow("..>", kind: .classArrowDependency)
-        }
-        // Just ..
-        let startPos = currentPosition
-        advance(); advance()
-        return MermaidToken(kind: .classArrowDashedLink, lexeme: "..", range: SourceRange(start: startPos, end: currentPosition))
-      }
-      return nil
-    }
-    return nil
+    return scanText(upTo: rest.startIndex) { _ in kind }
   }
 
   // MARK: State diagram arrows
@@ -1138,6 +1127,13 @@ private struct Scanner {
 
     let kind = resolveKeyword(lexeme)
     return MermaidToken(kind: kind, lexeme: lexeme, range: SourceRange(start: startPos, end: currentPosition))
+  }
+
+  /// A class name between backticks, which can hold any text. Nil if no second backtick is on the line.
+  mutating func scanBacktickName() -> MermaidToken? {
+    let name = scalars[index...].dropFirst().prefix { $0 != "`" && $0 != "\n" && $0 != "\r" }
+    guard !name.isEmpty, name.endIndex < scalars.endIndex, scalars[name.endIndex] == "`" else { return nil }
+    return scanText(upTo: scalars.index(after: name.endIndex)) { _ in .identifier(String(name)) }
   }
 
   // MARK: - Arrow lookahead
