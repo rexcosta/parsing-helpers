@@ -49,3 +49,16 @@ What a label says is drawn as plain text. This holds for boxes, arrows, titles a
 | MR-31 | The title of the frontmatter stands above the picture, in its middle |
 | MR-32 | Nothing is drawn beyond `layout.size`, with lines as thick as in `DiagramStyle.mermaid` |
 | MR-33 | `nodeStyles` and `edgeStyles` of the app are kept. They count more than what the text says. The colours of the text (`classDef`, `style`, `linkStyle`) and `click` are not used yet |
+
+## 4. State Diagrams
+
+| ID | Criteria |
+|----|----------|
+| MR-40 | A state is a box with round corners. It shows its description, or its ID if it has none. Several descriptions are lines of one text. An empty description is no text |
+| MR-41 | `[*]` is a filled circle where a transition starts, and a ring with a filled circle inside where one ends. The diagram, each composite state and each region have at most one of each |
+| MR-42 | A composite state is a group with a title and its direction. If a transition goes through its border, it has the direction around it, as in Mermaid. Without content it is a box that looks like a group |
+| MR-43 | The regions of a composite state are groups with a dashed border and no title, side by side across the flow. An empty region is not drawn |
+| MR-44 | `<<choice>>` is a small rhombus. `<<fork>>` and `<<join>>` are filled bars across the flow. None of them has a text |
+| MR-45 | A note is a box where its state is, with a dotted line without a head: `left of` puts it before the state, and `right of` behind it, in the direction of the flow. A note of `[*]` has no line, because the text does not say which point it means |
+| MR-46 | An ID stands for one state, as in Mermaid. If several lists name it, it is in the composite state or region that names it last, or in the inner one, and it has the descriptions and the content from all of them. The diagram itself counts only if no other list names the state. A state is never inside of itself |
+| MR-47 | A transition has its number in the text as ID, from `0` on, and its label as text. The direction of the diagram is `TB` if the text gives none. The title of the frontmatter stands above the picture |

@@ -29,29 +29,37 @@ struct DrawingGraph {
   // MARK: - Parts
 
   /// A box around a text.
-  mutating func box(_ id: String, text: String, shape: NodeShape) -> LayoutNode {
-    let size = shape.size(around: keep(text, of: id), fontSize: style.nodeFontSize)
+  mutating func box(_ id: String, text: String, shape: NodeShape, look: NodeStyleOverride? = nil) -> LayoutNode {
+    let size = shape.size(around: keep(text, look, of: id), fontSize: style.nodeFontSize)
     return LayoutNode(id: id, width: size.width, height: size.height, shape: shape)
   }
 
+  /// A small sign without a text. Its size is in font sizes.
+  mutating func sign(_ id: String, shape: NodeShape, width: Double, height: Double, look: NodeStyleOverride? = nil) -> LayoutNode {
+    _ = keep("", look, of: id)
+    return LayoutNode(id: id, width: width * style.nodeFontSize, height: height * style.nodeFontSize, shape: shape)
+  }
+
   /// A frame around boxes, with a title. Without boxes it is a box that looks like a frame.
-  mutating func group(_ id: String, title: String, direction: LayoutFlowDirection?, children: [LayoutNode]) -> LayoutNode {
+  mutating func group(
+    _ id: String, title: String, direction: LayoutFlowDirection?, children: [LayoutNode], strokePattern: GroupStrokePattern? = nil
+  ) -> LayoutNode {
     guard !children.isEmpty else {
-      nodeStyles[id] = NodeStyleOverride(
+      return box(id, text: title, shape: .roundedRect, look: NodeStyleOverride(
         fillColor: style.groupFillColor, strokeColor: style.groupStrokeColor, strokeWidth: style.groupStrokeWidth,
-        strokePattern: style.groupStrokePattern
-      )
-      return box(id, text: title, shape: .roundedRect)
+        strokePattern: strokePattern ?? style.groupStrokePattern
+      ))
     }
-    let size = keep(title, of: id)
+    let size = keep(title, strokePattern.map { NodeStyleOverride(strokePattern: $0) }, of: id)
     return LayoutNode(
       id: id, width: 0, height: 0, shape: .rectangle, label: LabelSize(width: size.width, height: size.height), children: children,
       options: NodeOptions(direction: direction, spacing: .default)
     )
   }
 
-  private mutating func keep(_ text: String, of id: String) -> Size {
+  private mutating func keep(_ text: String, _ look: NodeStyleOverride?, of id: String) -> Size {
     nodeIDs.insert(id)
+    nodeStyles[id] = look
     if !text.isEmpty { nodeLabels[id] = text }
     return TextSize.of(text, fontSize: style.nodeFontSize)
   }

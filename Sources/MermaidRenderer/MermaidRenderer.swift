@@ -27,7 +27,9 @@ public struct MermaidRenderer: Sendable {
     switch result.diagram {
     case .flowchart(let diagram):
       return DrawingGraph(diagram, style: style).drawing(diagnostics: result.diagnostics)
-    case nil, .state:
+    case .state(let diagram):
+      return DrawingGraph(diagram, style: style).drawing(diagnostics: result.diagnostics)
+    case nil:
       break
     case .sequence, .classDiagram, .erDiagram, .gitgraph, .timeline, .gantt:
       drawing.diagnostics.append(Self.notDrawn(result.tokens))
