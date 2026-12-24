@@ -92,6 +92,39 @@ struct MermaidLexerACTests {
     #expect((arrowToken?.lexeme.count ?? 0) > 3)
   }
 
+  @Test("LX-04, LX-54 to LX-57: an arrow is one token with its heads and its whole line", arguments: [
+    "-->", "---", "--o", "--x", "<-->", "<---", "o--o", "x--x",
+    "-.->", "-.-", "-.-o", "-.-x", "<-.->", "o-.-o", "x-.-x",
+    "==>", "===", "==o", "==x", "<==>", "o==o", "x==x",
+    "~~~", "---->", "----", "<---->", "-..->", "-...-", "====>", "====", "~~~~~",
+  ])
+  func lx57_arrowsWithHeads(arrow: String) {
+    #expect(kinds("flowchart\nA \(arrow) B")[2...] == [
+      .identifier("A"), .whitespace(" "), .arrow(arrow), .whitespace(" "), .identifier("B"), .eof,
+    ])
+    #expect(kinds("flowchart\nA[a]\(arrow)|t|B").contains(.arrow(arrow)))
+  }
+
+  @Test("LX-60: the two halves of an arrow with a text", arguments: [
+    ("--", "-->"), ("<--", "-->"), ("o--", "--o"), ("x--", "--x"), ("--", "---"),
+    ("==", "==>"), ("<==", "==>"), ("o==", "==o"), ("x==", "==x"), ("==", "==="),
+    ("-.", ".->"), ("<-.", ".->"), ("o-.", ".-o"), ("x-.", ".-x"), ("-.", ".-"), ("-.", "..->"), ("-.", "-.->"),
+  ])
+  func lx60_halvesOfAnArrow(open: String, close: String) {
+    for source in ["A \(open) yes \(close) B", "A \(open)yes\(close)B"] {
+      let arrows = kinds("flowchart\n\(source)").filter { if case .arrow = $0 { true } else { false } }
+      #expect(arrows == [.arrow(open), .arrow(close)], "\(source)")
+    }
+  }
+
+  @Test("LX-52: `o` and `x` are names where a node stands", arguments: [
+    "o-->x", "x==>o", "o-.->x", "A-->o-->x", "A & o-->x", "A;x-->o", "A-->|t|x-->o",
+  ])
+  func lx52_circleAndCrossAsNames(source: String) {
+    let tokens = kinds("flowchart\n\(source)")
+    #expect(tokens.contains(.identifier("o")) && tokens.contains(.identifier("x")))
+  }
+
   // MARK: - LX-06: Context-sensitive arrow tokenization
 
   @Test("LX-06: --> in sequence mode produces seqArrowDotted, not flowchart arrow")
@@ -302,6 +335,7 @@ struct MermaidLexerACTests {
     "---", "---\r\n\r\n---\r\n", "---\u{301}\n---\n",
     "%%{", "%%{}%%", "%%{a}%%\u{301}x", "%%{\n%%{\n}%%", "  %%{ a\n b }%% c",
     String(repeating: "%%{ a\n", count: 100_000),
+    "flowchart\no--o x==x<-.->.-.-->~~~~ -.o=x (-a.-) <= <- .. -. o-", "flowchart\n" + String(repeating: "o--", count: 100_000),
   ])
   func lx27_lossless(source: String) {
     #expect(tokenize(source).map(\.lexeme).joined() == source)

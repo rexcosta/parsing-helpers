@@ -358,11 +358,13 @@ Note: In gantt mode, keywords are case-insensitive. Task tags (`done`, `active`,
 | `arrowThick` | `==>` | Thick line, arrowhead |
 | `arrowThickOpen` | `===` | Thick line, no arrowhead |
 | `arrowInvisible` | `~~~` | Invisible link |
-| `arrowCircleEnd` | `--o` | Solid line, circle end |
-| `arrowCrossEnd` | `--x` | Solid line, cross end |
-| `arrowBidiCircle` | `o--o` | Bidirectional circles |
-| `arrowBidiCross` | `x--x` | Bidirectional crosses |
-| `arrowBidi` | `<-->` | Bidirectional arrowheads |
+| `arrowCircleEnd` | `--o`, `-.-o`, `==o` | Circle end |
+| `arrowCrossEnd` | `--x`, `-.-x`, `==x` | Cross end |
+| `arrowBidiCircle` | `o--o`, `o-.-o`, `o==o` | Bidirectional circles |
+| `arrowBidiCross` | `x--x`, `x-.-x`, `x==x` | Bidirectional crosses |
+| `arrowBidi` | `<-->`, `<-.->`, `<==>` | Bidirectional arrowheads |
+| `arrowTextOpen` | `--`, `-.`, `==` | First half of an arrow with a text inside, also with `<`, `o` or `x` before it |
+| `arrowTextClose` | `.->`, `.-` | Second half of a dotted one without its first dash. All other arrows close as they are |
 
 Extended length variants (`--->`, `---->`, `---->`, `-..->`, etc.) are recognized as the same token kind with an additional `minLength` property derivable from the lexeme length.
 
@@ -587,7 +589,7 @@ Text alias tokens for cardinality:
 | LX-49 | Identifiers are case-sensitive; `MyNode` and `mynode` are distinct identifiers |
 | LX-50 | An identifier that matches a context-sensitive keyword is tokenized as that keyword, not as an identifier |
 | LX-51 | `end` is tokenized as `kwEnd` in block-terminating contexts; `End`, `END`, or `"end"` (quoted) are tokenized as identifiers |
-| LX-52 | Single-character identifiers `o` and `x` are valid identifiers when not in an edge-marker position; context determines whether they are identifiers or part of an edge token |
+| LX-52 | Single-character identifiers `o` and `x` are valid identifiers when not in an edge-marker position; context determines whether they are identifiers or part of an edge token. At the start of a statement and after an arrow, a `&` or a `\|`, they are identifiers: `o-->x` |
 | LX-53 | An identifier consisting solely of hyphens (e.g., `--`) is not valid; hyphens must be mixed with letters/digits/underscores |
 
 ### 4.6 Arrow and Edge Tokenization Strategy

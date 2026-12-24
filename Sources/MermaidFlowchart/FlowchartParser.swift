@@ -37,6 +37,9 @@ private struct FlowchartParserState {
   // Flat collection of all nodes keyed by ID.
   var allNodes: [String: FlowchartNode] = [:]
 
+  /// Where the last search for the end of an arrow text stopped without a result, for each kind of line.
+  var noArrowEndBefore: [FlowchartEdgeStyle: Int] = [:]
+
   // Collected styling/interaction statements.
   var styleDefinitions: [StyleDefinition] = []
   var classApplications: [ClassApplication] = []
@@ -291,7 +294,7 @@ private struct FlowchartParserState {
       skipTrivia()
       if isAtEnd || isEndOfStatement() { break }
 
-      guard let (style, label, arrowRange) = tryParseArrow() else {
+      guard let arrow = tryParseArrow() else {
         // Not an arrow — done with this statement
         break
       }
@@ -304,7 +307,7 @@ private struct FlowchartParserState {
         // Dangling arrow
         diagnostics.append(.error(
           "Expected target node after arrow",
-          at: arrowRange,
+          at: arrow.range,
           code: MermaidDiagnosticCode.syntaxError.rawValue
         ))
         break
@@ -324,8 +327,10 @@ private struct FlowchartParserState {
           let edge = FlowchartEdge(
             from: left.id,
             to: right.id,
-            label: label,
-            style: style,
+            label: arrow.label,
+            style: arrow.style,
+            startMarker: arrow.startMarker,
+            endMarker: arrow.endMarker,
             range: edgeRange
           )
           edges.append(edge)
@@ -514,21 +519,70 @@ private struct FlowchartParserState {
 
   // MARK: - Arrow parsing
 
-  mutating func tryParseArrow() -> (FlowchartEdgeStyle, String?, SourceRange)? {
-    guard !isAtEnd else { return nil }
+  struct Arrow {
+    let style: FlowchartEdgeStyle
+    var startMarker: FlowchartEdgeMarker
+    var endMarker: FlowchartEdgeMarker
+    /// True for `--`, `==` and `-.`: a text comes next, and then a second arrow that ends it.
+    let opensText: Bool
+    var label: String?
+    var range: SourceRange
 
-    // Check for arrow token
-    if case .arrow(let lexeme) = current.kind {
-      let arrowRange = current.range
-      let style = classifyArrowStyle(lexeme)
-      advance()
+    init?(_ token: MermaidToken) {
+      guard case .arrow(let lexeme) = token.kind else { return nil }
+      func marker(_ head: Character?) -> FlowchartEdgeMarker {
+        switch head {
+        case "<", ">": .arrow
+        case "o": .circle
+        case "x": .cross
+        default: .none
+        }
+      }
+      style = lexeme.contains(".") ? .dotted : lexeme.contains("=") ? .thick : lexeme.contains("~") ? .invisible : .solid
+      startMarker = marker(lexeme.first)
+      endMarker = marker(lexeme.last)
+      let line = startMarker == .none ? lexeme[...] : lexeme.dropFirst()
+      opensText = line == "--" || line == "==" || line.last == "."
+      range = token.range
+    }
+  }
 
-      // Check for pipe-delimited label: |label|
-      let label = tryParsePipeLabel()
+  /// An arrow with its text, which stands inside of it or behind it: `-- text -->` or `-->|text|`.
+  mutating func tryParseArrow() -> Arrow? {
+    guard var arrow = Arrow(current) else { return nil }
+    let opening = advance()
 
-      return (style, label, arrowRange)
+    if arrow.opensText {
+      if let end = endOfArrowText(arrow.style), let closing = Arrow(tokens[end]) {
+        let text = tokens[position..<end].map(\.lexeme).joined().trimmingCharacters(in: .whitespaces)
+        arrow.label = text.isEmpty ? nil : text
+        if arrow.startMarker == .none { arrow.startMarker = closing.startMarker }
+        arrow.endMarker = closing.endMarker
+        arrow.range = SourceRange(start: opening.range.start, end: closing.range.end)
+        position = end + 1
+      } else {
+        let missing = arrow.style == .thick ? "==>" : arrow.style == .dotted ? ".->" : "-->"
+        diagnostics.append(.error(
+          "'\(opening.lexeme)' starts an arrow with a text, but no '\(missing)' ends it",
+          at: opening.range,
+          code: MermaidDiagnosticCode.syntaxError.rawValue
+        ))
+      }
     }
 
+    arrow.label = tryParsePipeLabel() ?? arrow.label
+    return arrow
+  }
+
+  /// The position of the next complete arrow of this kind on the line. Everything before it is text.
+  mutating func endOfArrowText(_ style: FlowchartEdgeStyle) -> Int? {
+    guard position >= noArrowEndBefore[style, default: 0] else { return nil }
+    var next = position
+    while next < tokens.count, tokens[next].kind != .newline {
+      if let arrow = Arrow(tokens[next]), arrow.style == style, !arrow.opensText { return next }
+      next += 1
+    }
+    noArrowEndBefore[style] = next
     return nil
   }
 
@@ -542,7 +596,7 @@ private struct FlowchartParserState {
       if case .pipe = current.kind {
         advance() // consume closing |
         skipTrivia()
-        return labelParts.joined()
+        return labelParts.joined().trimmingCharacters(in: .whitespaces)
       }
       if case .newline = current.kind { break }
       labelParts.append(current.lexeme)
@@ -550,23 +604,6 @@ private struct FlowchartParserState {
     }
 
     return labelParts.isEmpty ? nil : labelParts.joined()
-  }
-
-  func classifyArrowStyle(_ lexeme: String) -> FlowchartEdgeStyle {
-    // Dotted: contains . (e.g., -.->, -.-, -..->, etc.)
-    if lexeme.contains(".") {
-      return .dotted
-    }
-    // Thick: starts with = (e.g., ==>, ===, ===>)
-    if lexeme.hasPrefix("=") || lexeme.contains("=") {
-      return .thick
-    }
-    // Invisible: ~~~
-    if lexeme.hasPrefix("~") {
-      return .invisible
-    }
-    // Default: solid (-->, --->, --o, --x, <-->, o--o, x--x, etc.)
-    return .solid
   }
 
   // MARK: - Subgraph parsing

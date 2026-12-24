@@ -123,14 +123,28 @@ public struct FlowchartEdge: Sendable, Equatable, Codable {
   public let label: String?
   /// The visual style of the edge.
   public let style: FlowchartEdgeStyle
+  /// What the edge has at its source node, for example an arrowhead in `<-->`.
+  public let startMarker: FlowchartEdgeMarker
+  /// What the edge has at its target node, for example an arrowhead in `-->`.
+  public let endMarker: FlowchartEdgeMarker
   /// The source range of the edge declaration.
   public let range: SourceRange
 
-  public init(from: String, to: String, label: String?, style: FlowchartEdgeStyle, range: SourceRange) {
+  public init(
+    from: String,
+    to: String,
+    label: String?,
+    style: FlowchartEdgeStyle,
+    startMarker: FlowchartEdgeMarker = .none,
+    endMarker: FlowchartEdgeMarker = .arrow,
+    range: SourceRange
+  ) {
     self.from = from
     self.to = to
     self.label = label
     self.style = style
+    self.startMarker = startMarker
+    self.endMarker = endMarker
     self.range = range
   }
 }
@@ -141,6 +155,18 @@ public enum FlowchartEdgeStyle: String, Sendable, Equatable, Codable {
   case dotted
   case thick
   case invisible
+}
+
+/// What a flowchart edge has at one of its ends.
+public enum FlowchartEdgeMarker: String, Sendable, Equatable, Codable {
+  /// Nothing, as at both ends of `---`.
+  case none
+  /// An arrowhead: `<` or `>`.
+  case arrow
+  /// A circle: `o`.
+  case circle
+  /// A cross: `x`.
+  case cross
 }
 
 /// A subgraph grouping in a flowchart.

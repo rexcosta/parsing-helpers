@@ -92,7 +92,7 @@
 | FP-25 | An edge is recognized when two node references are connected by an arrow token |
 | FP-26 | The edge's `lineStyle`, `startMarker`, `endMarker`, and `minLength` are derived from the arrow token kind and lexeme |
 | FP-27 | Edge labels using pipe syntax `A -->\|label text\| B` are parsed: the label is the content between the two `\|` delimiters |
-| FP-28 | Edge labels using inline syntax `A -- label text --> B` are parsed: the label is the text between `--` and `-->` |
+| FP-28 | Edge labels using inline syntax `A -- label text --> B` are parsed: the label is the text between `--` and `-->`, without the blanks around it. The same goes for `== label text ==>` and `-. label text .->`, and with a marker at both ends (`<-- label text -->`) |
 | FP-29 | Both pipe and inline label syntax produce the same AST structure; the `MermaidLabel` field of the edge is populated identically |
 | FP-30 | Chaining: `A --> B --> C` is parsed as two edges: `A→B` and `B→C`; intermediate nodes are implicitly declared if not already known |
 | FP-31 | Ampersand operator: `A & B --> C & D` is parsed as four edges: `A→C`, `A→D`, `B→C`, `B→D` |
@@ -113,6 +113,8 @@
 | FP-41 | Very long chains (100+ nodes): `A --> B --> C --> ... --> Z` are parsed correctly; each segment produces one edge |
 | FP-42 | Mixed arrow types in a chain: `A --> B -.-> C ==> D` produces three edges, each with its own line style and markers |
 | FP-43 | Edge between node and subgraph: `A --> subgraphId` produces an edge where the target is the subgraph's ID |
+| FP-69 | Only a complete arrow of the same line style ends an inline label. Everything before it on the line is part of the label, also `;`, `end`, brackets and other arrows: in `A -- a ==> b --> B` it is `a ==> b` |
+| FP-70 | An inline label that no arrow ends, as in `A -- B`, produces a `syntaxError`. The edge goes to the next node, without a label |
 
 ### 6.4 Subgraph Parsing
 
