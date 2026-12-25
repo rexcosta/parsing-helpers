@@ -251,6 +251,8 @@ The lexer is the first stage of the pipeline. It converts raw Mermaid text into 
 
 #### Keyword Tokens — Sequence Diagram
 
+Capital letters make no difference in these keywords (SP-78).
+
 | Token Kind | Lexeme | Context |
 |---|---|---|
 | `kwParticipant` | `participant` | Participant declaration |
@@ -273,7 +275,7 @@ The lexer is the first stage of the pipeline. It converts raw Mermaid text into 
 | `kwAlt` | `alt` | Alternative block |
 | `kwElse` | `else` | Alternative branch |
 | `kwOpt` | `opt` | Optional block |
-| `kwPar` | `par` | Parallel block |
+| `kwPar` | `par`, `par_over` | Parallel block |
 | `kwAnd` | `and` | Parallel branch |
 | `kwCritical` | `critical` | Critical block |
 | `kwOption` | `option` | Critical fallback branch |
@@ -588,7 +590,7 @@ Text alias tokens for cardinality:
 | LX-48 | Valid identifier characters are: Unicode letters (category L), Unicode digits (category N), underscore (`_`), and hyphen (`-`) |
 | LX-49 | Identifiers are case-sensitive; `MyNode` and `mynode` are distinct identifiers |
 | LX-50 | An identifier that matches a context-sensitive keyword is tokenized as that keyword, not as an identifier |
-| LX-51 | `end` is tokenized as `kwEnd` in block-terminating contexts; `End`, `END`, or `"end"` (quoted) are tokenized as identifiers |
+| LX-51 | `end` is tokenized as `kwEnd` in block-terminating contexts; `End`, `END`, or `"end"` (quoted) are tokenized as identifiers. In sequence diagrams, `End` and `END` are `kwEnd` too (SP-78) |
 | LX-52 | Single-character identifiers `o` and `x` are valid identifiers when not in an edge-marker position; context determines whether they are identifiers or part of an edge token. At the start of a statement and after an arrow, a `&` or a `\|`, they are identifiers: `o-->x` |
 | LX-53 | An identifier consisting solely of hyphens (e.g., `--`) is not valid; hyphens must be mixed with letters/digits/underscores |
 
@@ -616,7 +618,7 @@ Text alias tokens for cardinality:
 | LX-65 | The mode switch occurs at the newline (or semicolon) following the diagram declaration; direction modifiers on the same line as the declaration are parsed in neutral mode |
 | LX-66 | If no valid diagram declaration is found, the lexer remains in `neutral` mode and tokenizes the remaining input as identifiers, structural tokens, and unknowns |
 | LX-67a | Direction modifiers `TB`, `TD`, `BT`, `RL`, `LR` are tokenized as `identifier` tokens in all modes. The parser recognizes them by lexeme value comparison. They are NOT keyword tokens |
-| LX-67b | `kwNoteLC` token (lexeme `note`, lowercase) is added for state diagram mode. `kwNote` (lexeme `Note`, capital) remains for sequence diagram mode |
+| LX-67b | `kwNoteLC` token (lexeme `note`, lowercase) is added for state diagram mode. `kwNote` remains for sequence diagram mode, with the lexeme `Note` or `note` (SP-78) |
 | LX-79 | `accTitle`, `accDescr`, and `accDescr {` are recognized as keyword tokens in all diagram-specific modes. They are shared accessibility keywords, not diagram-specific |
 | LX-80 | `accTitle` and `accDescr` (single-line) are followed by `:` and a text value extending to end of line. `accDescr {` opens a multi-line block closed by `}` on its own line |
 | LX-81 | `(-` and `-)` are recognized as `ellipseOpen` and `ellipseClose` tokens in flowchart mode, forming the ellipse node shape syntax `(-text-)` |
@@ -715,8 +717,8 @@ These rules apply across **all** diagram types. The parser consumes the token st
 | ID | Criteria |
 |----|----------|
 | GP-22 | All diagram declaration keywords are case-sensitive and must match exactly as specified: `flowchart`, `graph`, `sequenceDiagram`, `classDiagram`, `classDiagram-v2`, `stateDiagram-v2`, `stateDiagram`, `erDiagram`, `gitGraph`, `timeline`, `gantt` |
-| GP-23 | Block keywords are case-sensitive: `subgraph`, `end`, `loop`, `alt`, `else`, `opt`, `par`, `and`, `critical`, `option`, `break`, `state`, `namespace` |
-| GP-24 | The `Note` keyword in sequence diagrams is case-sensitive: `Note` (capital N) is required |
+| GP-23 | Block keywords are case-sensitive: `subgraph`, `end`, `state`, `namespace`. In sequence diagrams they are not, as in Mermaid (SP-78): `loop`, `alt`, `else`, `opt`, `par`, `and`, `critical`, `option`, `break`, `end` |
+| GP-24 | In sequence diagrams, `Note` and `note` are the same keyword (SP-78) |
 | GP-25 | Node IDs, participant names, class names, state IDs, and entity names are case-sensitive |
 | GP-26 | Direction modifiers (`TB`, `TD`, `BT`, `RL`, `LR`) are not case-sensitive (GP-20) |
 
@@ -901,7 +903,7 @@ The following table defines how the parser resolves syntactic ambiguities. These
 | `>` as arrow component vs. shape delimiter | Flowchart | After `--`, `..`, `==` → arrow component. After node ID + `[` or `(` → not relevant. As `>text]` → asymmetric shape delimiter |
 | `%%{` as directive vs. comment | All | `%%{` specifically (percent-percent-brace) → directive opening. `%%` followed by any other character → line comment |
 | `class` as CSS application vs. class keyword | Context-dependent | In flowchart: `class` followed by node IDs + class name → CSS class application. In class diagram: `class` followed by identifier → class declaration |
-| `note` / `Note` as keyword vs. identifier | Sequence, State | In sequence: `Note` (capital N) followed by `right of`, `left of`, or `over` → note keyword. In state: `note` followed by `right of` or `left of` → note keyword. Otherwise → identifier |
+| `note` / `Note` as keyword vs. identifier | Sequence, State | In sequence: `Note` or `note` followed by `right of`, `left of`, or `over` → note keyword. In state: `note` followed by `right of` or `left of` → note keyword. Otherwise → identifier |
 | `state` as keyword vs. state ID | State diagram | Followed by `"` (description) or identifier + `{` (composite) or identifier + `<<` (pseudo-state) → keyword. Otherwise → state ID |
 | `participant` as keyword vs. participant name | Sequence | At statement start → keyword. In message `from`/`to` position → participant reference |
 | `direction` as keyword vs. identifier | All directed diagrams | Followed by `TB`, `TD`, `BT`, `RL`, `LR` → direction keyword. Otherwise → identifier |
@@ -1370,10 +1372,9 @@ erDiagram
 | AC-GAP-011 | **No `[|key:value|label]` VERTEX_WITH_PROPS syntax** — Flowchart property-carrying nodes not parsed | Niche feature; consumers can use `@{...}` extended shape syntax instead |
 | AC-GAP-012 | **No `linkStyle N interpolate curveType` clause** — Interpolation method on edges not parsed | Rendering concern primarily; raw CSS fallback via properties dict |
 | AC-GAP-013 | **No `BR` direction modifier** — Bottom-right direction not recognized | Rare direction; `TB`, `BT`, `LR`, `RL` cover standard use |
-| AC-GAP-014 | **No `par_over` sequence block kind** — Parallel-over variant not parsed | Uncommon variant of `par` |
+| AC-GAP-014 | **No `par_over` sequence block kind** — It is read as `par` | Mermaid draws its branches at one height; here they stand one below the other |
 | AC-GAP-015 | **No `properties`/`details` sequence statements** — Structured data attachments to participants not parsed | Rarely used in practice |
 | AC-GAP-016 | **No floating state notes** — `note "text" as stateId` syntax not supported | Only positioned notes (`note right of`/`note left of`) supported |
-| AC-GAP-017 | **No `title`/`legacy_title` keyword in sequence diagrams** — Inline title statement not parsed as keyword | Title from frontmatter is supported; inline `title` keyword deferred |
 | AC-GAP-018 | **No `click` statements in state diagrams** — Click actions on states not parsed | State click confirmed in Mermaid `stateDb.ts` but deferred to P2 |
 | AC-GAP-019 | **No `MD_PARENT` (`u`) ER cardinality marker** — Undirected parent marker not recognized | Rare ER extension |
 | AC-GAP-020 | **No `:::` style on ER entities** — ER entity styling via style separator not parsed | ER styling confirmed in `erDb.ts` (addClass, setClass, addCssStyles) but deferred to P2 |
@@ -1385,7 +1386,7 @@ erDiagram
 | AC-GAP-028 | **No `scale N width` in state diagrams** — Scale directive not parsed | Rendering concern; no AST impact |
 | AC-GAP-031 | **No mixed `.-`/`-.` ER identification lines** — Only `--` (identifying) and `..` (non-identifying) recognized | Hybrid identification markers deferred |
 | AC-GAP-032 | **No `+`/`-` activation on non-standard arrow types** — Activation shorthand only confirmed on standard arrows | Edge case with cross/async/half-arrow types |
-| AC-GAP-033 | **No dual `()` central connection** — `->()` supported but `()` prefix and dual `()..()` deferred | Uncommon variant |
+| AC-GAP-033 | **No `()` central connection** — `()` beside a sequence arrow is left out with a warning (SP-25) | The line ends as others do |
 | AC-GAP-034 | **No `[*]` inside class bodies** — Star-bracket notation inside class member blocks not handled | Edge case; no standard meaning in class diagrams |
 | AC-GAP-035 | **No nested `{` inside class bodies** — Brace nesting beyond one level not parsed | Complex member types deferred |
 | AC-GAP-036 | **No COMPOSIT_STATE vs ID disambiguation for state names with colons** — State IDs containing colons may conflict with description syntax | Requires careful lookahead in state lexer |
@@ -1430,7 +1431,7 @@ erDiagram
 |------|------------|
 | `DirectiveType` | Enum: `.initialize` (raw value `"init"`) |
 | `LinkStyleTarget` | Enum: `.index(Int)`, `.defaultStyle` |
-| `AutonumberConfig` | `enabled: Bool`, `start: Int?` (nil = use default 1), `step: Int?` (nil = use default 1). Canonical struct definition in Updated Structs section |
+| `MermaidAutonumber` | `isEnabled: Bool`, `start: Int?` (nil = the count goes on), `step: Int?` (nil = 1 behind a new start), `range: SourceRange`. Canonical struct definition in Updated Structs section |
 
 ```swift
 public enum DirectiveType: String, Sendable, Equatable {
@@ -1442,8 +1443,8 @@ public enum LinkStyleTarget: Sendable, Equatable {
     case defaultStyle
 }
 
-// AutonumberConfig — canonical definition is in the Updated Structs section below.
-// `start` and `step` are Int? (nil when `autonumber` is used without arguments; default 1).
+// MermaidAutonumber — canonical definition is in the Updated Structs section below.
+// `start` and `step` are Int? (nil when `autonumber` is used without arguments).
 // See SP-66, SP-76a for usage.
 ```
 
@@ -1475,7 +1476,7 @@ public enum LinkStyleTarget: Sendable, Equatable {
 - **CP-32 (Relationship count):** CORRECTED — "All **9** relationship arrow types" (not 8). The `RelationshipType` enum has 9 cases: `.inheritance`, `.composition`, `.aggregation`, `.association`, `.link`, `.dependency`, `.realization`, `.dashedLink`, `.lollipop`.
 - **LX-24 / Ambiguity table (`---` characterization):** CORRECTED — `---` is the STANDARD solid open edge (no arrowhead, `minLength: 1`), NOT an "extended" edge. An "extended" edge would be `----` (four dashes, `minLength: 2`). The ambiguity table entry is updated: "`---` after diagram declaration → standard solid open edge (flowchart)."
 - **`semanticError` severity:** RESOLVED — The `semanticError` diagnostic category severity is changed from `warning` to `error`. Semantic errors (e.g., `[*] --> [*]` direct start-to-end transition, `deactivate` without matching `activate`) set `isValid = false`. The categories table is updated accordingly.
-- **`Note` keyword case:** CLARIFIED — The lexer has TWO keyword tokens for notes: `kwNote` (lexeme `Note`, used in sequence diagrams) and `kwNoteLC` (lexeme `note`, used in state diagrams). In sequence diagram mode, only `kwNote` (capital N) is recognized. In state diagram mode, only `kwNoteLC` (lowercase n) is recognized. These are context-sensitive per the diagram mode.
+- **`Note` keyword case:** CLARIFIED — The lexer has TWO keyword tokens for notes: `kwNote` (lexeme `Note`, used in sequence diagrams) and `kwNoteLC` (lexeme `note`, used in state diagrams). In sequence diagram mode, only `kwNote` is recognized, also with a lowercase n (SP-78). In state diagram mode, only `kwNoteLC` (lowercase n) is recognized. These are context-sensitive per the diagram mode.
 - **TC-FC-03 (Extended shape alias):** CLARIFIED — `diamond` is NOT a valid extended shape alias. The test case should use a valid alias from the canonical list. Valid aliases include: `proc` → `rect`, `pill` → `stadium`, `db` → `cyl`, `diam` → `diamond` (the canonical name IS `diam`, and `diamond` is the resolved name — the alias direction was stated backwards in the test).
 - **FP-31 / FlowchartEdge sources/targets:** RESOLVED — Ampersand-expanded edges are ALWAYS materialized as individual `FlowchartEdge` nodes. `A & B --> C & D` produces exactly four edge nodes, each with `source: String` and `target: String` (single values, not arrays). The `FlowchartEdge` field types are changed from `sources: [String]` to `source: String` and from `targets: [String]` to `target: String`.
 - **`deprecated` diagnostic severity:** KEPT AS `info` — Duplicate node/participant redeclarations (FP-12, SP-16) produce `deprecated` diagnostics at `info` severity. This is correct — these are informational notices, not warnings. `isValid` remains `true`.
@@ -1591,7 +1592,7 @@ public struct SequenceDiagram: Sendable, Equatable, Codable {
     public let notes: [Note]
     public let controlFlowBlocks: [ControlFlowBlock]
     public let activationSpans: [ActivationSpan]  // ADDED — was homeless
-    public let autonumber: AutonumberConfig?       // UPDATED from Bool
+    public let autonumbers: [MermaidAutonumber]    // UPDATED from Bool
     public let title: String?
     public let accessibilityTitle: String?      // ADDED — from accTitle statement
     public let accessibilityDescription: String? // ADDED — from accDescr statement
@@ -1601,10 +1602,12 @@ public struct SequenceDiagram: Sendable, Equatable, Codable {
     // because Mermaid sequence diagrams do not support classDef/style constructs.
 }
 
-public struct AutonumberConfig: Sendable, Equatable, Codable {
-    public let enabled: Bool
-    public let start: Int?                     // Optional start number (default: 1)
+/// One `autonumber` statement. It counts for the messages behind it
+public struct MermaidAutonumber: Sendable, Equatable, Codable {
+    public let isEnabled: Bool
+    public let start: Int?                     // The number of the next message
     public let step: Int?                      // Optional step increment (default: 1)
+    public let range: SourceRange
 }
 
 /// Typed YAML value replacing [String: Any] for Codable compliance
@@ -1843,13 +1846,13 @@ A `ClassAnnotation` that appears with no following class declaration produces a 
 
 **LX-NEW-01:** Direction modifiers `TB`, `TD`, `BT`, `RL`, `LR` are tokenized as `identifier` tokens in all modes. The parser recognizes them by lexeme value comparison. They are NOT keyword tokens.
 
-**LX-NEW-02:** `kwNoteLC` token (lexeme `note`, lowercase) is added for state diagram mode. `kwNote` (lexeme `Note`, capital) remains for sequence diagram mode.
+**LX-NEW-02:** `kwNoteLC` token (lexeme `note`, lowercase) is added for state diagram mode. `kwNote` (lexeme `Note` or `note`) remains for sequence diagram mode.
 
 **AST-NEW-01:** `ClassDefinition.generic` field — `class List~T~` produces `ClassDefinition(id: "List", generic: Generic(parameter: "T"))`.
 
 **AST-NEW-02:** `SequenceDiagram.activationSpans` field — `activate Alice` / `deactivate Alice` produces an `ActivationSpan(participant: "Alice", startMessage: ..., endMessage: ...)`.
 
-**AST-NEW-03:** `autonumber 10 5` produces `AutonumberConfig(enabled: true, start: 10, step: 5)`.
+**AST-NEW-03:** `autonumber 10 5` produces `MermaidAutonumber(isEnabled: true, start: 10, step: 5)`.
 
 **AST-NEW-04:** `ControlFlowSection.elements` preserves interleaving order — a loop containing `Alice->>Bob: msg1`, `Note right of Bob: info`, `Bob->>Alice: msg2` produces `elements: [.message(msg1), .note(info), .message(msg2)]` in order.
 
@@ -1871,8 +1874,8 @@ A `ClassAnnotation` that appears with no following class declaration produces a 
 **RQ-4: Should `StateDefinition` use `nil` vs `[]` distinction?**
 **Decision:** Keep the distinction. `nil` = "field not applicable" (simple state), `[]` = "field applicable but currently empty" (composite state with no children yet). This carries genuine semantic information that `StateType` alone does not make redundant. Optional collections encode correctly as `null` vs `[]` in `Codable` JSON.
 
-**RQ-5: Should `autonumber off` be `AutonumberConfig(enabled: false)` or `nil`?**
-**Decision:** `AutonumberConfig(enabled: false, start: nil, step: nil)`. This distinguishes three states: (a) `nil` = never mentioned, (b) `enabled: true` = active with parameters, (c) `enabled: false` = explicitly disabled. The distinction matters for linters and diff tools that detect intentional `off` directives. Matches the pattern of explicit boolean flags elsewhere in the AST.
+**RQ-5: Should `autonumber off` be in the AST or not?**
+**Decision:** `MermaidAutonumber(isEnabled: false, start: nil, step: nil)`. This distinguishes three states: (a) no statement = never mentioned, (b) `isEnabled: true` = active with parameters, (c) `isEnabled: false` = explicitly disabled. There is one for each statement, because each one counts only for the messages behind it. The distinction matters for linters and diff tools that detect intentional `off` directives. Matches the pattern of explicit boolean flags elsewhere in the AST.
 
 **RQ-6: Should half-arrow tokens be in P1?**
 **Decision:** Exclude from P1, defer to P2. Half-arrows are rarely used in practice. Declare the token kinds in the `MermaidTokenKind` enum from day one (to avoid a breaking enum change later), but the lexer emits them as `unknown` tokens with a `.warning` diagnostic in P1. The `MessageEndMarker` enum already has all half-arrow cases, so P2 requires no breaking AST changes.

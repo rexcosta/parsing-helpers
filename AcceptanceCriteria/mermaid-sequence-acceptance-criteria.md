@@ -10,10 +10,10 @@
 
 | AST Type | Fields | Purpose |
 |---|---|---|
-| `SequenceDiagram` | `participants: [Participant]`, `messages: [Message]`, `controlFlowBlocks: [ControlFlowBlock]`, `notes: [Note]`, `activationSpans: [ActivationSpan]`, `rects: [RectBlock]`, `boxes: [BoxGroup]`, `links: [ActorLink]`, `autonumber: AutonumberConfig?`, `title: String?`, `accessibilityTitle: String?`, `accessibilityDescription: String?`, `frontmatter: FrontmatterConfig?`, `directives: [Directive]`, `range: SourceRange` | Root AST node |
+| `SequenceDiagram` | `participants: [Participant]`, `messages: [Message]`, `controlFlowBlocks: [ControlFlowBlock]`, `notes: [Note]`, `activationSpans: [ActivationSpan]`, `rects: [RectBlock]`, `boxes: [BoxGroup]`, `links: [ActorLink]`, `autonumbers: [MermaidAutonumber]`, `title: String?`, `accessibilityTitle: String?`, `accessibilityDescription: String?`, `frontmatter: FrontmatterConfig?`, `directives: [Directive]`, `range: SourceRange` | Root AST node |
 | `Participant` | `id: String`, `alias: String?`, `type: ParticipantType`, `isCreated: Bool`, `isDestroyed: Bool`, `createdAtMessage: Int?`, `destroyedAtMessage: Int?`, `range: SourceRange` | Participant/actor declaration |
 | `ParticipantType` | enum: `.participant`, `.actor`, `.boundary`, `.control`, `.entity`, `.database`, `.collections`, `.queue` | Participant visual type |
-| `Message` | `from: String`, `to: String`, `arrowType: ArrowType`, `text: MermaidLabel`, `activateTarget: Bool`, `deactivateSource: Bool`, `wrap: Bool`, `isCentralLifeline: Bool`, `range: SourceRange` | Message between participants. `+` activates **target**; `-` deactivates **source** (per jison). `wrap` from `wrap:/nowrap:` prefix or diagram-level autoWrap |
+| `Message` | `from: String`, `to: String`, `arrowType: ArrowType`, `text: MermaidLabel`, `activateTarget: Bool`, `deactivateSource: Bool`, `range: SourceRange` | Message between participants. `+` activates **target**; `-` deactivates **source** (per jison) |
 | `ArrowType` | `lineStyle: MessageLineStyle`, `endMarker: MessageEndMarker`, `direction: MessageDirection` | Arrow classification |
 | `MessageLineStyle` | enum: `.solid`, `.dotted` | Message line style |
 | `MessageEndMarker` | enum: `.none`, `.arrowFilled`, `.cross`, `.openArrow`, `.halfArrowTop`, `.halfArrowBottom`, `.stickTop`, `.stickBottom` | Message end marker |
@@ -23,7 +23,7 @@
 | `ControlFlowSection` | `label: MermaidLabel?`, `elements: [SequenceElement]` | Section within fragment (single polymorphic array preserves interleaving order) |
 | `Note` | `position: NotePosition`, `actors: [String]`, `text: MermaidLabel`, `range: SourceRange` | Note annotation |
 | `NotePosition` | enum: `.rightOf`, `.leftOf`, `.over` | Note placement |
-| `ActivationSpan` | `actor: String`, `startMessageIndex: Int`, `endMessageIndex: Int` | Activation bar span |
+| `ActivationSpan` | `participant: String`, `isStart: Bool`, `range: SourceRange` | An `activate` or a `deactivate` statement |
 | `RectBlock` | `color: String`, `children: [SequenceElement]`, `range: SourceRange` | Background rectangle |
 | `BoxGroup` | `name: MermaidLabel?`, `color: String?`, `participants: [String]`, `range: SourceRange` | Participant grouping |
 | `ActorLink` | `actor: String`, `entries: [LinkEntry]`, `range: SourceRange` | Actor URL links |
@@ -55,8 +55,8 @@
 
 | ID | Criteria |
 |----|----------|
-| SP-14 | Participant name containing spaces: must use alias syntax (`participant A as "Alice Smith"`) or quote the name; bare multi-word names are not valid |
-| SP-15 | Participant name matching a keyword (`Note`, `loop`, `end`, `alt`): treated as a participant name when in participant declaration position; in message position, context determines interpretation |
+| SP-14 | A participant name goes up to an arrow, a colon, a comma or the end of the statement, as in Mermaid. So it can contain spaces and signs: `Web Browser->>api.example.com: go`. Quotes around the whole name are not part of it |
+| SP-15 | Participant name matching a keyword (`Note`, `loop`, `end`, `alt`): treated as a participant name in a declaration, and before and after an arrow. A keyword that takes a text (`loop`, `else`, `title`, …) is a name only if the arrow follows it at once: `loop->>B: x` is a message, and `loop A->>B fails` is a loop. An alias can contain an arrow too |
 | SP-16 | Duplicate `participant` declarations for the same ID: second declaration is ignored; a `duplicateParticipant` warning is emitted |
 | SP-17 | `destroy` for an undeclared participant: the parser implicitly declares the participant, marks it destroyed, and emits a `warning` diagnostic |
 | SP-18 | `create` for an already-existing participant: the parser emits a `semanticError` diagnostic ("Participant '<id>' already exists before 'create' directive") |
@@ -71,7 +71,7 @@
 | SP-22 | The arrow token determines `lineStyle`, `endMarker`, and `direction` in the `ArrowType` struct |
 | SP-23 | Message text follows the first colon (`:`) on the line; all remaining text to end of line is the message content |
 | SP-24 | `<br>` and `<br/>` in message text are parsed as line break markers in the `MermaidLabel` structure |
-| SP-25 | Appending `()` to an arrow token (e.g., `->()`) sets `isCentralLifeline: true` on the message |
+| SP-25 | `()` beside an arrow, as in `Alice->>()John` and `Alice()->>John`, is no part of the name. Mermaid ends the line on the lifeline itself there. This is not supported yet: a warning names the `()`. A participant that is there already can have such a name: `participant main()` |
 
 #### Arrow Type Mapping
 
@@ -112,7 +112,7 @@ Half-arrow mapping:
 | ID | Criteria |
 |----|----------|
 | SP-26 | All 10 standard arrow types are correctly mapped to their `ArrowType` representation |
-| SP-27 | All 16 half-arrow types are correctly mapped to their `ArrowType` representation. Note: Half-arrow tokens are deferred to P2; in P1 they emit `.unknown` with `.warning` diagnostic (see AC-GAP-010) |
+| SP-27 | All 16 half-arrow types are correctly mapped to their `ArrowType` representation. Note: Half-arrow tokens are deferred to P2; in P1 they emit `.unknown` tokens, and the message is left out with a warning (see AC-GAP-010) |
 | SP-28 | Unrecognized arrow syntax produces a `syntaxError` diagnostic; the parser falls back to solid/none/forward |
 
 #### Message Parsing Edge Cases
@@ -130,8 +130,8 @@ Half-arrow mapping:
 
 | ID | Criteria |
 |----|----------|
-| SP-35 | `activate Alice` creates an activation start marker at the current message position |
-| SP-36 | `deactivate Alice` creates an activation end marker at the current message position |
+| SP-35 | `activate Alice` creates an activation start marker at the current message position: an `ActivationSpan` with `isStart: true`. Its `range` gives the place |
+| SP-36 | `deactivate Alice` creates an activation end marker at the current message position: an `ActivationSpan` with `isStart: false` |
 | SP-37 | Shorthand `+` suffix on target (e.g., `->>+Bob`) is equivalent to `activate Bob` after the message |
 | SP-38 | Shorthand `-` suffix on target (e.g., `Alice->>-Bob: Bye`) is equivalent to `deactivate Alice` after the message — the **source** (sender) actor is deactivated, not the target. This matches the Mermaid jison grammar where `-` shorthand uses `$1.actor` (source) for `ACTIVE_END` |
 | SP-39 | Multiple concurrent activations on the same actor are stacked; each `activate` pushes, each `deactivate` pops |
@@ -145,7 +145,7 @@ Half-arrow mapping:
 | SP-42 | `loop [label] ... end` is parsed into a `ControlFlowBlock` with kind `.loop` and a single section containing the enclosed messages |
 | SP-43 | `alt [label] ... else [label] ... end` is parsed into a `ControlFlowBlock` with kind `.alt` and two or more sections (one per `alt`/`else` branch) |
 | SP-44 | `opt [label] ... end` is parsed into a `ControlFlowBlock` with kind `.opt` and a single section |
-| SP-45 | `par [label] ... and [label] ... end` is parsed into a `ControlFlowBlock` with kind `.par` and two or more sections (one per `par`/`and` branch) |
+| SP-45 | `par [label] ... and [label] ... end` is parsed into a `ControlFlowBlock` with kind `.par` and two or more sections (one per `par`/`and` branch). `par_over` is read as `par` (AC-GAP-014) |
 | SP-46 | `critical [label] ... option [label] ... end` is parsed into a `ControlFlowBlock` with kind `.critical` and sections for the main body and each `option` fallback |
 | SP-47 | `break [label] ... end` is parsed into a `ControlFlowBlock` with kind `.break` and a single section |
 | SP-48 | Control flow blocks are nestable to arbitrary depth; the parser recurses to parse inner blocks |
@@ -169,8 +169,8 @@ Half-arrow mapping:
 
 | ID | Criteria |
 |----|----------|
-| SP-58 | `Note right of Alice: text` is parsed into a `Note` with position `.rightOf`, actors `["Alice"]`, and text content |
-| SP-59 | `Note left of Bob: text` is parsed into a `Note` with position `.leftOf`, actors `["Bob"]`, and text content |
+| SP-58 | `Note right of Alice: text` is parsed into a `Note` with position `.rightOf`, actors `["Alice"]`, and text content. The word `of` can be missing |
+| SP-59 | `Note left of Bob: text` is parsed into a `Note` with position `.leftOf`, actors `["Bob"]`, and text content. The word `of` can be missing |
 | SP-60 | `Note over Alice: text` is parsed into a `Note` with position `.over` and actors `["Alice"]` |
 | SP-61 | `Note over Alice,Bob: text` is parsed into a `Note` with position `.over` and actors `["Alice", "Bob"]` spanning between them |
 | SP-62 | Note text supports `<br>` and `<br/>` for line breaks within the label |
@@ -187,25 +187,31 @@ Half-arrow mapping:
 
 | ID | Criteria |
 |----|----------|
-| SP-66 | `autonumber` sets the `autonumber` field to `AutonumberConfig(enabled: true, start: nil, step: nil)` on the root `SequenceDiagram` node; `autonumber <start> <step>` sets `AutonumberConfig(enabled: true, start: <start>, step: <step>)`; `autonumber <start>` (single arg) sets `AutonumberConfig(enabled: true, start: <start>, step: nil)`; `autonumber off` sets `AutonumberConfig(enabled: false, start: nil, step: nil)` (per RQ-5) |
+| SP-66 | Each `autonumber` statement adds a `MermaidAutonumber` to the `autonumbers` of the root `SequenceDiagram` node: `autonumber` one with `isEnabled: true, start: nil, step: nil`; `autonumber <start> <step>` one with `isEnabled: true, start: <start>, step: <step>`; `autonumber <start>` (single arg) one with `isEnabled: true, start: <start>, step: nil`; `autonumber off` one with `isEnabled: false, start: nil, step: nil` (per RQ-5). `SequenceDiagram.autonumber` is true if one of them is enabled |
 | SP-67 | `link actor: label @ url` is parsed into an `ActorLink` with a single `LinkEntry` |
 | SP-68 | `links actor: {"label1": "url1", "label2": "url2"}` is parsed into an `ActorLink` with multiple `LinkEntry` items (JSON object) |
 | SP-69 | `rect rgb(200, 150, 255) ... end` is parsed into a `RectBlock` with the color string and enclosed children |
 | SP-70 | `rect rgba(200, 150, 255, 0.5) ... end` is parsed with rgba color format |
-| SP-71 | `box "Group Name" ... end` is parsed into a `BoxGroup` with name label and participant IDs |
+| SP-71 | `box "Group Name" ... end` is parsed into a `BoxGroup` with name label and participant IDs. Not supported yet: a warning names the `box`, and everything up to its `end` counts as if it stood outside |
 | SP-72 | `box transparent "Name" ... end` — the color `transparent` is stored; named colors are accepted |
 | SP-73 | `box rgb(100,100,100) "Name" ... end` — color comes before name |
 | SP-74 | HTML entity codes in message text are preserved: `#amp;`, `#lt;`, `#gt;`, `#quot;`, numeric entities |
-| SP-74a | Message text prefixed with `wrap:` sets `Message.wrap: true` and strips the prefix from the text; `nowrap:` sets `Message.wrap: false`. If neither prefix is present, `Message.wrap` defaults to the diagram-level `autoWrap` setting (which is `false` unless configured via directive). The `wrap` field controls whether the renderer should wrap long message text |
+| SP-74a | `wrap:` and `nowrap:` in front of the text of a message, a note, a block or an alias are no part of it. They say whether Mermaid breaks a long text into lines, and are not in the AST |
 
 ### 7.8 Sequence Numbers
 
 | ID | Criteria |
 |----|----------|
-| SP-75 | When `autonumber` is active, each message AST node does not carry the number itself; the consumer derives sequence numbers from message order in the AST |
-| SP-76 | The `autonumber` flag is a global property of the diagram, not per-message |
-| SP-76a | `autonumber 10 5` produces `AutonumberConfig(enabled: true, start: 10, step: 5)` |
-| SP-77 | `SequenceDiagram.title` stores the value from a `title` statement (e.g., `title My Diagram`) if present. This is distinct from `FrontmatterConfig.title` which comes from YAML frontmatter |
+| SP-75 | When `autonumber` is active, each message AST node does not carry the number itself; the consumer derives sequence numbers from message order in the AST. Messages without a number count too, as in Mermaid |
+| SP-76 | The `autonumber` statements are a property of the diagram, not of a message. Each one counts for the messages behind it: its `range` gives the place |
+| SP-76a | `autonumber 10 5` produces `MermaidAutonumber(isEnabled: true, start: 10, step: 5)`: the next message has the number 10, and each further one 5 more. Behind a start without a step, each further one has 1 more |
+| SP-77 | `SequenceDiagram.title` stores the value from a `title` statement (e.g., `title My Diagram`) if present. This is distinct from `FrontmatterConfig.title` which comes from YAML frontmatter. The older form `title: My Diagram` gives the same title |
+
+### 7.9 Keywords
+
+| ID | Criteria |
+|----|----------|
+| SP-78 | Capital letters make no difference in keywords, as in Mermaid: `Loop`, `END`, `note right of A`, `participant A As Alice` |
 
 ---
 
@@ -357,7 +363,7 @@ sequenceDiagram
     Bob->>Alice: Second
 ```
 
-**Expected AST:** `autonumber: AutonumberConfig(enabled: true)`. Two messages (sequence numbers derived from order).
+**Expected AST:** `autonumbers: [MermaidAutonumber(isEnabled: true)]`. Two messages (sequence numbers derived from order).
 **Expected Diagnostics:** None
 
 ---

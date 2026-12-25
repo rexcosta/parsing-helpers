@@ -73,7 +73,7 @@ Produce a report in this exact structure:
 - {actionable items}
 
 **Sequence-Specific Pitfalls:**
-- `Note` requires capital N in sequence mode; `note` (lowercase) is for state diagrams
+- Capital letters make no difference in keywords (SP-78): `Note` and `note` are the same
 - Half-arrows deferred to P2 (AC-GAP-010): token kinds declared but emit `.unknown`
 - `ControlFlowSection.elements` must preserve interleaving order of messages, notes, and nested blocks
 - Message text is everything after the FIRST colon — subsequent colons are part of the text
