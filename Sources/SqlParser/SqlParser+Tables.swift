@@ -13,7 +13,7 @@ func parseFromClause(_ state: inout SqlParserState, into node: inout SelectNode)
 
 /// Reads the joins behind a table, and more tables behind commas. A comma binds less than a join, so `b JOIN c` is one table
 /// in `a, b JOIN c`. Only SQLite goes from left to right.
-private func parseJoins(_ state: inout SqlParserState) -> [JoinClause] {
+func parseJoins(_ state: inout SqlParserState) -> [JoinClause] {
   var joins = parseJoinChain(&state)
   while state.currentKind == .comma {
     if isJoin(state, at: 1) { // `FROM a, LEFT JOIN b ON c`
@@ -102,7 +102,11 @@ private extension JoinType {
   var takesCondition: Bool { self != .cross && self != .crossApply && self != .outerApply }
 }
 
-private func hasCondition(_ state: SqlParserState) -> Bool { state.isWord("ON") || state.isWord("USING") }
+/// `INSERT INTO a SELECT * FROM b JOIN c ON CONFLICT DO NOTHING` has no condition.
+private func hasCondition(_ state: SqlParserState) -> Bool {
+  let isConflict = state.isWord("CONFLICT", at: 1) && (state.kind(at: 2) == .leftParen || ["DO", "ON"].contains(state.word(at: 2)))
+  return state.isWord("ON") && !isConflict && !(state.isWord("DUPLICATE", at: 1) && state.isWord("KEY", at: 2)) || state.isWord("USING")
+}
 
 private func parseCondition(_ state: inout SqlParserState) -> JoinCondition {
   if state.skipWord("ON") { return .on(parseExpression(&state)) }
@@ -125,10 +129,18 @@ private extension TableRef {
 
 /// Reads a table, a query or a function, with its alias. Only picks the function for the case at hand, because it is on the
 /// stack once per nesting level.
-private func parseTable(_ state: inout SqlParserState) -> TableRef {
-  if state.dialect == .postgresql { _ = state.skipWord("ONLY") }
+func parseTable(_ state: inout SqlParserState) -> TableRef {
+  state.skipOnly()
   if state.currentKind == .leftParen { return state.isQuery(at: 1) ? parseDerivedTable(&state) : parseJoinedTable(&state) }
   return state.isWord("LATERAL") && isLateral(state) ? parseLateral(&state) : parseNamedTable(&state)
+}
+
+extension SqlParserState {
+  /// Consumes the `ONLY` before a table. In PostgreSQL it leaves out the tables that inherit from this one. If no table follows,
+  /// it is a name.
+  mutating func skipOnly() {
+    if (dialect == .postgresql || dialect == .ansi) && isOperand(at: 1) { _ = skipWord("ONLY") }
+  }
 }
 
 /// Whether the word is no name here: a query or a function follows.
@@ -209,9 +221,9 @@ private let lockHints: Set = [
   "TABLOCK", "TABLOCKX", "READPAST", "NOWAIT",
 ]
 
-private extension SqlParserState {
+extension SqlParserState {
   /// Reads `(a, b)`, `(a int, b text)`, or `(a int '$.b')` behind `OPENJSON`. The path is not in the tree.
-  mutating func readColumnAliases() -> [SqlColumnAlias] {
+  fileprivate mutating func readColumnAliases() -> [SqlColumnAlias] {
     let group = openGroup()
     var columns: [SqlColumnAlias] = []
     repeat {
@@ -227,12 +239,12 @@ private extension SqlParserState {
   }
 
   /// Whether `(NOLOCK)` stands there, and not the arguments of a function.
-  func isLockHint(at offset: Int) -> Bool {
+  fileprivate func isLockHint(at offset: Int) -> Bool {
     kind(at: offset) == .leftParen && lockHints.contains(word(at: offset + 1)) && [.comma, .rightParen].contains(kind(at: offset + 2))
       && [.sqlServer, .ansi].contains(dialect)
   }
 
-  var isLockHint: Bool { isLockHint(at: 0) }
+  fileprivate var isLockHint: Bool { isLockHint(at: 0) }
 
   /// Leaves out hints to the optimizer: `WITH (NOLOCK)`, `USE INDEX (a)`, `INDEXED BY a`.
   mutating func skipTableHints() {

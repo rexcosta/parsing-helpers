@@ -76,8 +76,8 @@ public struct SqlParser: ParserProtocol, Sendable {
 /// What reads a statement, by the word it begins with. A table and no `switch`, because `EXPLAIN` nests statements:
 /// in a debug build, each case of a `switch` takes stack for a statement of its own.
 private let statementParsers: [String: @Sendable (inout SqlParserState) -> SqlStatement?] = [
-  "SELECT": parseSelectStatement, "WITH": parseSelectStatement,
-  "INSERT": parseInsertStatement, "UPDATE": parseUpdateStatement, "DELETE": parseDeleteStatement, "MERGE": parseMergeStatement,
+  "SELECT": parseSelectStatement, "WITH": parseWithStatement,
+  "INSERT": parseInsertStatement, "REPLACE": parseInsertStatement, "UPDATE": parseUpdateStatement, "DELETE": parseDeleteStatement, "MERGE": parseMergeStatement,
   "TRUNCATE": parseTruncateStatement, "CALL": parseCallStatement, "EXEC": parseExecuteStatement, "EXECUTE": parseExecuteStatement,
   "CREATE": parseCreateStatement, "ALTER": parseAlterStatement, "DROP": parseDropStatement,
   "GRANT": parseGrantStatement, "REVOKE": parseRevokeStatement, "DENY": parseDenyStatement,

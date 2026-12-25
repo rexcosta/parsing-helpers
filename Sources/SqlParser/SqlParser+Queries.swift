@@ -66,7 +66,7 @@ private let wordsBehindQuery: Set = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "O
 
 // MARK: - WITH
 
-private func parseWithClause(_ state: inout SqlParserState) -> WithClause {
+func parseWithClause(_ state: inout SqlParserState) -> WithClause {
   let first = state.position
   state.advance()
   let isRecursive = state.isName(at: 1) && state.skipWord("RECURSIVE") // It can be the name of the table too.
@@ -81,8 +81,8 @@ private func parseCommonTable(_ state: inout SqlParserState) -> CommonTableExpre
   let columns = state.currentKind == .leftParen && !state.isQuery(at: 1) ? state.readColumnNames() : nil
   state.expectWord("AS")
   if state.skipWord("NOT") { state.expectWord("MATERIALIZED") } else { _ = state.skipWord("MATERIALIZED") }
-  let group = state.openGroup(), isChange = ["INSERT", "UPDATE", "DELETE", "MERGE"].contains(state.word)
-  let query = (isChange ? parseStatement(&state) : parseSelectStatement(&state)) ?? .empty(state.range(from: state.position))
+  let group = state.openGroup()
+  let query = (state.isChange ? parseStatement(&state) : parseSelectStatement(&state)) ?? .empty(state.range(from: state.position))
   state.closeGroup(group)
   return CommonTableExpression(name: name ?? "", columns: columns, query: query, range: state.range(from: first, hasStart: name != nil))
 }
@@ -192,7 +192,9 @@ private func parseOption(_ state: inout SqlParserState, into node: inout SelectN
     state.advance()
     node.isDistinct = true
   case "ALL": state.advance()
-  case "TOP" where state.isTop: parseTop(&state, into: &node)
+  case "TOP" where state.isTop:
+    (node.limit, node.isLimitPercent) = parseTop(&state)
+    node.isLimitWithTies = state.skipTies()
   case let word where isOption && hints.contains(word) && [.mysql, .ansi].contains(state.dialect): state.advance()
   default: return false
   }
@@ -250,7 +252,7 @@ private func parseStart(_ state: inout SqlParserState) -> SqlExpression? {
 // MARK: - Order and limit
 
 /// Reads what stands behind a query and belongs to it as a whole.
-private func parseEnd(_ state: inout SqlParserState, into node: inout SelectNode) {
+func parseEnd(_ state: inout SqlParserState, into node: inout SelectNode) {
   if state.skipWord("ORDER") {
     node.ordersSiblings = state.skipWord("SIBLINGS")
     state.expectWord("BY")
@@ -259,7 +261,7 @@ private func parseEnd(_ state: inout SqlParserState, into node: inout SelectNode
   while parseLimit(&state, into: &node) {}
   if node.into.isEmpty && state.isWord("INTO") { parseInto(&state, into: &node) } // MySQL
   if state.isWord("FOR") && (state.isWord("XML", at: 1) || state.isWord("JSON", at: 1)) { node.format = readFormat(&state) }
-  if state.skipWord("OPTION") { state.skipGroup() } // Hints to the optimizer in SQL Server
+  state.skipQueryHints()
 }
 
 func parseOrderByList(_ state: inout SqlParserState) -> [OrderByItem] {
@@ -306,28 +308,33 @@ private func parseFetch(_ state: inout SqlParserState, into node: inout SelectNo
   if !node.isLimitWithTies { state.expectWord("ONLY") }
 }
 
-/// Reads `TOP 10 PERCENT WITH TIES`.
-private func parseTop(_ state: inout SqlParserState, into node: inout SelectNode) {
+/// Reads `TOP 10 PERCENT`.
+func parseTop(_ state: inout SqlParserState) -> (SqlExpression, isPercent: Bool) {
   state.advance()
-  node.limit = parseOperand(&state) // and not `10 * a` in `TOP 10 *`
-  node.isLimitPercent = state.skipWord("PERCENT")
-  node.isLimitWithTies = state.skipTies()
+  let limit = parseOperand(&state) // and not `10 * a` in `TOP 10 *`
+  return (limit, state.skipWord("PERCENT"))
 }
 
-private extension SqlParserState {
-  /// Whether `TOP` is no name here. `TOP (10)` can also be a function, but not in SQL Server.
+extension SqlParserState {
+  /// Whether `TOP 10` stands here, and `TOP` is no name. `TOP (10)` can also be a function, but not in SQL Server.
   var isTop: Bool {
     switch kind(at: 1) {
+    case _ where !isWord("TOP"): false
     case .integerLiteral, .decimalLiteral: true
     case .leftParen, .namedParam: dialect == .sqlServer
     default: false
     }
   }
 
-  mutating func skipTies() -> Bool {
+  fileprivate mutating func skipTies() -> Bool {
     guard skipWord("WITH") else { return false }
     expectWord("TIES")
     return true
+  }
+
+  /// Leaves out `OPTION (MAXDOP 1)`: hints to the optimizer in SQL Server.
+  mutating func skipQueryHints() {
+    if skipWord("OPTION") { skipGroup() }
   }
 }
 

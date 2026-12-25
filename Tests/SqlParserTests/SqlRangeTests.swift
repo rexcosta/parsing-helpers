@@ -78,6 +78,36 @@ struct SqlRangeTests {
     #expect(Self.mistakes(source, dialect, atLeast: 8) == [])
   }
 
+  @Test("AC 1.2: each part of a change lies inside of it", arguments: [
+    (SqlDialect.postgresql, "WITH a AS (SELECT 1) INSERT INTO b AS c (d, e) VALUES (1, 2), (3, DEFAULT) ON CONFLICT (f, lower(g)) WHERE h DO UPDATE SET (i, j) = (1, 2), k = 3 WHERE l RETURNING *, m AS n"),
+    (.sqlServer, "INSERT TOP (5) PERCENT INTO a (b) OUTPUT inserted.b AS c, 1 INTO d (e, f) EXEC g @h = 1, 2"),
+    (.mysql, "INSERT IGNORE INTO a VALUES (1, 2) AS b (c, d) ON DUPLICATE KEY UPDATE e = b.c, f = VALUES(g)"), (.mysql, "INSERT INTO a SET b = 1, c = 2"),
+    (.sqlite, "REPLACE INTO a DEFAULT VALUES ON CONFLICT DO NOTHING RETURNING b"), (.oracle, "INSERT INTO a b VALUES (1, 2, 3) RETURNING c, d INTO :e, f"),
+    (.postgresql, "UPDATE a AS b SET (c, d) = (SELECT 1, 2), e[1] = 2 FROM f JOIN g ON h, i WHERE j RETURNING k"), (.sqlServer, "UPDATE TOP (3) a SET @b = c += 1 OUTPUT deleted.d FROM e f WHERE g"),
+    (.mysql, "UPDATE a b JOIN c ON d SET b.e = c.f WHERE g ORDER BY h DESC LIMIT 5"), (.sqlite, "UPDATE OR IGNORE a SET b = 1 WHERE c ORDER BY d LIMIT 5 OFFSET 6"),
+    (.mysql, "DELETE a, b.c FROM a JOIN b USING (d) WHERE e + 1 > 2"), (.postgresql, "DELETE FROM a AS b USING c, d WHERE e RETURNING f + 1 AS g"), (.sqlServer, "DELETE TOP (3) a OUTPUT deleted.* INTO b FROM a JOIN c ON d"),
+    (.sqlServer, "WITH a AS (SELECT 1 b) MERGE TOP (1) INTO c AS d USING a e ON f WHEN MATCHED AND g THEN UPDATE SET h = 1, i = 2 WHEN NOT MATCHED THEN INSERT (j) VALUES (k) WHEN NOT MATCHED BY SOURCE THEN DELETE OUTPUT $action"),
+    (.oracle, "MERGE INTO a b USING (SELECT 1 FROM c) d ON (e) WHEN MATCHED THEN UPDATE SET f = 1 WHERE g DELETE WHERE h WHEN NOT MATCHED THEN INSERT (i) VALUES (j) WHERE k"),
+  ])
+  func changes(dialect: SqlDialect, source: String) {
+    #expect(SqlParser(dialect: dialect).parse(source).diagnostics.errors.map(\.message) == [])
+    #expect(Self.mistakes(source, dialect, atLeast: 4) == [])
+  }
+
+  @Test("AC 1.2: a part of a change that is missing lies inside too", arguments: [
+    "INSERT INTO  ", "INSERT INTO t (  ) VALUES  ", "INSERT INTO t (a,  )  ", "INSERT INTO t  DEFAULT  ", "INSERT INTO t VALUES (1) ON CONFLICT (  ) DO  ", "INSERT INTO t VALUES (1) ON CONFLICT DO UPDATE SET  ",
+    "INSERT INTO t VALUES (1) RETURNING  ", "INSERT INTO t VALUES (1) ON  ", "INSERT INTO t EXEC  ", "INSERT INTO t SET a =  ", "UPDATE  ", "UPDATE t  ", "UPDATE t SET  ", "UPDATE t SET a  ", "UPDATE t SET a =  , (b,  ) =  WHERE  ",
+    "UPDATE t SET a = 1 FROM  ", "UPDATE t JOIN  SET a = 1", "UPDATE t SET a = 1 ORDER BY  LIMIT  ", "DELETE  ", "DELETE FROM  ", "DELETE a,  FROM  ", "DELETE FROM t USING  WHERE  ", "DELETE FROM t RETURNING a,  INTO  ",
+    "MERGE  ", "MERGE INTO t USING  ON  ", "MERGE INTO t USING s ON 1 WHEN  ", "MERGE INTO t USING s ON 1 WHEN MATCHED AND  THEN  ", "MERGE INTO t USING s ON 1 WHEN MATCHED THEN UPDATE SET  ",
+    "MERGE INTO t USING s ON 1 WHEN NOT MATCHED THEN INSERT (  ) VALUES (  )", "WITH a AS (  ) DELETE FROM  ", "WITH a AS (SELECT 1) UPDATE  ", "WITH a AS (SELECT 1) MERGE  ",
+  ])
+  func missingPartsOfChanges(source: String) {
+    for dialect in [SqlDialect.ansi, .mysql, .postgresql, .sqlite, .sqlServer, .oracle] {
+      #expect(Self.mistakes(source, dialect, atLeast: 0) == [])
+      #expect(Self.mistakes(source + ";\n" + source, dialect, atLeast: 0) == [])
+    }
+  }
+
   @Test("AC 1.2: a part that is missing lies inside too", arguments: [
     "SELECT a +  FROM t", "SELECT  FROM t", "SELECT a,  FROM t", "SELECT a FROM  WHERE b", "SELECT f(a,  ) + 1", "SELECT (a,  ), (  )", "SELECT a::  , b[  ]",
     "SELECT a IN (1,  ) AND  ", "SELECT a BETWEEN  AND  ", "SELECT a LIKE  ESCAPE  ", "SELECT a COLLATE  ", "SELECT CASE  WHEN  THEN  ELSE  END", "SELECT CAST(  AS  )",

@@ -223,8 +223,12 @@ struct SqlParserState {
   /// Whether the parenthesis at `opening` has another one that closes it.
   func isClosed(_ opening: Int) -> Bool { items[opening].partner > opening }
 
-  /// Whether a statement can begin with the word there. In `comment.a` it is the name of a table.
-  func isStatementWord(at offset: Int = 0) -> Bool { statementWords.contains(word(at: offset)) && kind(at: offset + 1) != .dot }
+  /// Whether a statement can begin with the word there. In `comment.a` it is the name of a table, and `REPLACE(a, b, c)` is a
+  /// function.
+  func isStatementWord(at offset: Int = 0) -> Bool {
+    guard statementWords.contains(word(at: offset)) else { return false }
+    return isWord("REPLACE", at: offset) ? isWord("INTO", at: offset + 1) : kind(at: offset + 1) != .dot
+  }
 
   /// Whether the next statement begins here, though there is no `;` before it. In the middle of a line, some words need one.
   var isNextStatement: Bool { isStatementWord() && (isFirstInLine() || !["DESC", "START", "WITH"].contains(word)) }
@@ -241,7 +245,7 @@ struct SqlParserState {
   private func beginsStatement(behind firstWord: String) -> Bool {
     let last = items[position - 1]
     guard isStatementWord(), last.token.kind != .comma, !leadingWords.contains(last.word) else { return false }
-    if word == "SET" && ["ALTER", "INSERT", "MERGE", "UPDATE"].contains(firstWord) { return false }
+    if word == "SET" && ["ALTER", "INSERT", "MERGE", "REPLACE", "UPDATE", "WITH"].contains(firstWord) { return false }
     return isFirstInLine() || !ambiguousWords.contains(word)
   }
 

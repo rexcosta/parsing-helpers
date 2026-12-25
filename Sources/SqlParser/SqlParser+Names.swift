@@ -20,6 +20,9 @@ private let clausePairs: [String: Set<String>] = [
   "OUTER": ["APPLY", "JOIN"], "START": ["WITH"], "CONNECT": ["BY"], "USE": ["INDEX", "KEY"], "FORCE": ["INDEX", "KEY"], "IGNORE": ["INDEX", "KEY"], "INDEXED": ["BY"],
 ]
 
+/// The clause words of one dialect
+private let dialectWords: [SqlDialect: Set<String>] = [.sqlServer: ["EXEC", "EXECUTE"]]
+
 /// The same with a `(` as the next token.
 private let groupWords: [SqlDialect: Set<String>] = [
   .mysql: ["PARTITION"], .oracle: ["PARTITION", "PIVOT", "SAMPLE", "UNPIVOT"], .sqlServer: ["OPTION", "PIVOT", "UNPIVOT"],
@@ -62,7 +65,7 @@ extension SqlParserState {
     if word == "WINDOW" { return isWindowClause(at: offset) }
     if clausePairs[word]?.contains(self.word(at: offset + 1)) == true { return true }
     if groupWords[dialect]?.contains(word) == true && kind(at: offset + 1) == .leftParen { return true }
-    return clauseWords.contains(word) || isFirstInLine(at: offset) && isStatementWord(at: offset)
+    return clauseWords.contains(word) || dialectWords[dialect]?.contains(word) == true || isFirstInLine(at: offset) && isStatementWord(at: offset)
   }
 
   /// Whether `WINDOW a AS` stands there. Otherwise `WINDOW` is a name.
@@ -106,11 +109,13 @@ extension SqlParserState {
   }
 
   /// Reads `(a, b)`.
-  mutating func readColumnNames() -> [String] {
+  ///
+  /// - Parameter read: Reads one of the names.
+  mutating func readColumnNames(_ read: (inout SqlParserState) -> String? = { $0.readColumnName() }) -> [String] {
     let group = openGroup()
     var names: [String] = []
     repeat {
-      if let name = readColumnName() { names.append(name) }
+      if let name = read(&self) { names.append(name) }
     } while skip(.comma)
     closeGroup(group)
     return names

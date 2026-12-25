@@ -23,7 +23,7 @@ struct SqlMistakeTests {
     ("UPDATE a b c SET d = 1\nSELECT 2", "ERROR(UPDATE a b c SET d = 1); SELECT 2", "1:12 Expected 'SET' before 'c'"),
     ("SELECT a,\nUPDATE t SET b = 1", "SELECT a, ; UPDATE t SET b = 1", "2:1 Expected an expression before 'UPDATE'"),
     ("SELECT a IN FROM t", "SELECT {a IN ()} FROM t", "1:13 Expected '(' before 'FROM'"),
-    ("WITH a AS (SELECT 1) DELETE FROM t", "WITH a AS (SELECT 1) SELECT ; DELETE FROM t", "1:22 Expected 'SELECT' before 'DELETE'"),
+    ("WITH a AS (SELECT 1) DROP TABLE t", "WITH a AS (SELECT 1) SELECT ; DROP TABLE t", "1:22 Expected 'SELECT' before 'DROP'"),
   ])
   func nextStatement(source: String, tree: String, mistake: String) {
     #expect(read(source) == "\(tree) !! \(mistake)")

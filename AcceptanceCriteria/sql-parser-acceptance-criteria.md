@@ -105,18 +105,19 @@ The lexer MUST produce tokens of the following categories:
 - `FROM` — tables, subqueries, table-valued functions, `LATERAL` (PG), `CROSS APPLY`/`OUTER APPLY` (SQL Server), with an alias and names for the columns (`AS t (a, b)`, `AS t (a int, b text)`)
 - `JOIN` — `INNER`, `LEFT`/`RIGHT`/`FULL OUTER`, `CROSS`, `NATURAL`, `SELF`, with `ON` or `USING`, and in parentheses. In `a JOIN b JOIN c ON x ON y`, the second condition belongs to the first join
 - A comma between tables is a `CROSS JOIN`. It binds less than a join, so `a, b JOIN c ON x` joins `a` with `b JOIN c`. Only in SQLite both go from left to right. A comma before a join (`a, LEFT JOIN b ON x`) is an error, and the join goes on with `a`
-- Hints to the optimizer are read, but are not in the tree: `WITH (NOLOCK)`, `USE INDEX (a)`, `INDEXED BY a`, `INNER HASH JOIN`, `SQL_NO_CACHE`, `OPTION (RECOMPILE)`, `AS MATERIALIZED (...)`, and `ONLY` (PG)
+- Hints to the optimizer are read, but are not in the tree: `WITH (NOLOCK)`, `USE INDEX (a)`, `INDEXED BY a`, `INNER HASH JOIN`, `SQL_NO_CACHE`, `OPTION (RECOMPILE)`, `AS MATERIALIZED (...)`, and `ONLY` in front of a table (ANSI, PG)
 - `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` (with `ASC`/`DESC`/`NULLS FIRST`/`NULLS LAST`)
 - `LIMIT`/`OFFSET` (MySQL, PG, SQLite) in any order, `LIMIT 5, 10` with the offset first, `FETCH FIRST ... ROWS ONLY` (ANSI, Oracle, SQL Server), `TOP`. All of them give the same `limit` and `offset`; `PERCENT` and `WITH TIES` give a flag each
 - `UNION`, `INTERSECT`, `EXCEPT`, `MINUS` (with `ALL`/`DISTINCT`). The operations of a chain are in the order of the text, also where `INTERSECT` binds more. Each part can stand in parentheses: `(SELECT a ORDER BY b LIMIT 1) UNION (SELECT c)`. An order or a limit without them belongs to the whole chain, so before a `UNION` it is an error. In the tree, it is at the last query
 - `VALUES (1, 2), (3, 4)` is a query: as a statement, in `FROM`, in `WITH` and in a chain. In MySQL it is `VALUES ROW(1, 2)`, because `VALUES(a)` is a function there
-- `INSERT INTO ... VALUES`, `INSERT INTO ... SELECT`, `INSERT INTO ... DEFAULT VALUES`
-- `INSERT ... RETURNING` (PostgreSQL, Oracle 12c+, MariaDB) — produces `ReturningClauseNode` child on the `InsertNode`
-- `UPDATE ... SET ... WHERE`, `UPDATE ... JOIN` (MySQL), `UPDATE ... FROM` (PG, SQL Server), `UPDATE ... RETURNING` (PostgreSQL, Oracle 12c+, MariaDB) — produces `ReturningClauseNode` child on the `UpdateNode`
-- `DELETE FROM ... WHERE`, multi-table delete (MySQL)
-- `DELETE ... RETURNING` (PostgreSQL, Oracle 12c+, MariaDB) — produces `ReturningClauseNode` child on the `DeleteNode`
-- `MERGE` / `UPSERT` / `ON CONFLICT` (dialect-specific)
-- `WITH` (Common Table Expressions) — including recursive CTEs, before each query, also one in parentheses. In the place of a query, PostgreSQL allows a change that returns something: `WITH a AS (DELETE FROM b RETURNING *)`
+- `INSERT INTO ...` with `VALUES`, a query, `DEFAULT VALUES`, or `EXEC` (SQL Server). `INSERT INTO a SET b = 1` (MySQL) gives the same tree as `INSERT INTO a (b) VALUES (1)`. MySQL and SQL Server need no `INTO`
+- What to do with a row that is there already: `ON CONFLICT (a) DO UPDATE SET ...` or `DO NOTHING` (PostgreSQL, SQLite) and `ON DUPLICATE KEY UPDATE ...` (MySQL) are the `conflicts` of the `InsertNode`. `INSERT OR IGNORE`, `UPDATE OR REPLACE` (SQLite) and `INSERT IGNORE` (MySQL) are the `orAction` of the node. `REPLACE INTO` is the same as `INSERT OR REPLACE INTO`
+- `UPDATE ... SET ... WHERE`, with other tables behind `FROM` (PostgreSQL, SQL Server, SQLite), or joined before the `SET` (MySQL). `(a, b) = (SELECT 1, 2)` is one `SetClause` with two columns. SQL Server also has `a += 1`
+- `DELETE FROM ... WHERE`, with other tables behind `USING` (PostgreSQL, MySQL) or behind a second `FROM` (`DELETE a FROM b`: SQL Server, MySQL), and with more than one table to delete from (MySQL), which needs the `USING`, or a `FROM` behind these tables: `DELETE FROM a, b USING c`, `DELETE a, b FROM c`. SQL Server and Oracle need no `FROM`
+- An order and a limit behind `UPDATE` and `DELETE` (MySQL, SQLite), and `TOP` (SQL Server)
+- What a change gives back is a `ReturningClauseNode`: `RETURNING a AS b` (PostgreSQL, SQLite, MariaDB), `RETURNING a INTO :b` (Oracle), `OUTPUT inserted.a INTO b (c)` (SQL Server)
+- `MERGE` — a table as in `FROM`, and `WHEN MATCHED`, `WHEN NOT MATCHED`, `WHEN NOT MATCHED BY SOURCE`, each with a condition (`AND ...`, or in Oracle a `WHERE` behind the action) and with `UPDATE`, `INSERT`, `DELETE` or `DO NOTHING`. In Oracle, `DELETE WHERE ...` can follow the `UPDATE`
+- `WITH` (Common Table Expressions) — including recursive CTEs, before each query, also one in parentheses, and before `INSERT`, `UPDATE`, `DELETE` and `MERGE`. In the place of a query, PostgreSQL allows a change that returns something: `WITH a AS (DELETE FROM b RETURNING *)`
 - `TRUNCATE TABLE` — All dialects. Resets table data without logging individual row deletions. Produces `TruncateTableNode`.
 - `CALL procedure(args)` — All dialects (MySQL, PostgreSQL, Oracle, SQL Server as `EXEC`/`EXECUTE`). Produces `CallNode`.
 
@@ -227,7 +228,7 @@ public enum DataType: Sendable, Equatable {
 - A name is a word, or any text in quotes. The tree has it as it is written, but without the quotes: `SELECT Date FROM "My Data"` has the names `Date` and `My Data`. This is so in every dialect, also for a word that is a keyword in some of them
 - Only the names of functions that do not stand in quotes, privileges, and the words of `SHOW` are in capital letters
 - A name can have any number of parts: `db.schema.table`. The tree has them as one text with dots between. A part that has a dot itself stays in quotes (`"a.b".c`), so there is one way to read each name. In an expression, `a.b.c` is `.qualifiedIdentifier("a.b", "c")`
-- These words are names only in quotes: `SELECT`, `FROM`, `WHERE`, `GROUP`, `HAVING`, `ORDER`, `UNION`, `INTERSECT`, `EXCEPT`, `ON`, `AS`, `AND`, `OR`, `IN`, `IS`, `LIKE`, `BETWEEN`, `WHEN`, `THEN`, `ELSE`, `INTO`, `JOIN`, `USING`, `CREATE`, `DROP`, `ALTER`, `INSERT`, `UPDATE`, `DELETE`, `ALL`, `DISTINCT`, `NOT`, `NULL`. Behind a dot or `AS`, and in a list of columns, every word is a name. In SQLite, `like` is one wherever a name or a value is expected: `WHERE like = 1`, `like('a%', b)`
+- These words are names only in quotes: `SELECT`, `FROM`, `WHERE`, `GROUP`, `HAVING`, `ORDER`, `UNION`, `INTERSECT`, `EXCEPT`, `ON`, `AS`, `AND`, `OR`, `IN`, `IS`, `LIKE`, `BETWEEN`, `WHEN`, `THEN`, `ELSE`, `INTO`, `JOIN`, `USING`, `CREATE`, `DROP`, `ALTER`, `INSERT`, `UPDATE`, `DELETE`, `ALL`, `DISTINCT`, `NOT`, `NULL`. Behind a dot or `AS`, and in a list of columns, every word is a name. In SQLite, `like` is one wherever a name or a value is expected: `WHERE like = 1`, `like('a%', b)`. Only PostgreSQL has a table `SET` in `UPDATE set ...` or `VALUES` in `INSERT INTO values ...`; in the other dialects, the name is missing there
 - An alias without `AS` cannot be a word that goes on with the query (`LIMIT`, `LEFT`), or a word that begins a statement if it is the first one in its line
 - Where nothing but a name can stand, a text in quotes is one: `FROM 'users'`. As an alias (`a AS 'x'`) it gives an error in Oracle and PostgreSQL
 - In the place of a table there can also be a variable (`@rows`, SQL Server) or a parameter (`:rows`). The name of a table can lie in another database (`users@remote`, Oracle)
@@ -458,6 +459,8 @@ public struct ExpressionResult: Sendable {
 
 **Queries:** `TABLE a` in the place of `SELECT * FROM a`, `INTO OUTFILE`, `SEARCH` and `CYCLE` behind a table of `WITH`, `GROUP BY a WITH ROLLUP`, `GROUP BY ALL a`, `GROUP BY DISTINCT a`, `ORDER BY a USING <`, `LOCK IN SHARE MODE`, and in Oracle `MODEL` and `WITH FUNCTION` give an error, and the next statement is read.
 
+**Changes:** The same goes for `DELETE a.* FROM b` (MySQL), `RETURNING WITH (OLD AS a)` (PostgreSQL), `SET a.WRITE(...)` (SQL Server), `WHERE CURRENT OF a`, and in Oracle `INSERT ALL`, `LOG ERRORS`, `BULK COLLECT INTO` and a query in the place of the table: `UPDATE (SELECT ...)`.
+
 **Tables:** `JSON_TABLE(... COLUMNS (...))`, `XMLTABLE`, `ROWS FROM (...)`, `TABLESAMPLE`, `SAMPLE (...)`, `PARTITION (...)`, `PARTITION BY (...)` behind a joined table (Oracle), `FOR SYSTEM_TIME` and `AS OF ...` give an error, and the next statement is read.
 
 ## 13. File Reader
@@ -504,6 +507,14 @@ public struct ExpressionResult: Sendable {
 | `SqlDiagnosticCode` | Enum: `unexpectedToken`, `missingToken`, `unterminatedString`, `unterminatedComment`, `unterminatedQuotedIdentifier`, `invalidEscapeSequence`, `invalidNumericLiteral`, `dialectNotSupported`, `deprecatedSyntax`, `nullComparisonWarning`, `implicitCrossJoin`, `incompleteInput`, `duplicateColumn`, `ambiguousColumnReference`, `unknownDialectFeature`, `depthLimitExceeded` |
 | `Severity` | `.error`, `.warning`, `.info` (from ParserCore) |
 | `SqlDialect` | `.ansi`, `.mysql`, `.postgresql`, `.sqlite`, `.sqlServer`, `.oracle` + `MySQLDialectOptions.ansiQuotes: Bool` |
+| `InsertNode` | `withClause`, `orAction`, `limit` and `isLimitPercent` (`TOP`), `table`, `alias`, `columns`, `source: InsertSource`, `rowAlias` and `rowColumns` (`VALUES (1) AS new (a)` in MySQL), `conflicts: [SqlConflictClause]`, `returning`, `range` |
+| `InsertSource` | Enum: `.values`, `.select`, `.defaultValues`, `.execute` (a `call` or an `executeImmediate`) |
+| `SqlConflictClause` | `target: [OrderByItem]`, `targetCondition`, `constraint: String?`, `setClauses` (empty: `DO NOTHING`), `whereClause`, `range` |
+| `UpdateNode` | `withClause`, `orAction`, `table`, `alias`, `setClauses`, `from`, `joins`, `whereClause`, `orderBy`, `limit`, `isLimitPercent`, `offset`, `returning`, `range`. Without a `from`, the `joins` are those of the `table` |
+| `SetClause` | `columns: [String]`, `op: String` (`=`, `:=`, `+=`), `value`, `range`. `column` is the first of the columns |
+| `DeleteNode` | The same as `UpdateNode` without the `setClauses`, and `otherTables: [String]` for `DELETE a, b FROM ...` |
+| `MergeNode` | `withClause`, `limit`, `isLimitPercent`, `targetTable`, `alias`, `sourceTable: TableRef`, `onCondition`, `clauses: [MergeClause]`, `returning`, `range` |
+| `MergeClause` | `match: SqlMergeMatch` (`.matched`, `.notMatched`, `.notMatchedBySource`), `condition`, `action: SqlMergeAction` (`.update`, `.insert`, `.delete`, `.doNothing`), `range` |
 | `Statement` | Enum: selectStatement, insertStatement, updateStatement, deleteStatement, mergeStatement, createTableStatement, truncateStatement, callStatement, executeImmediateStatement, grantStatement, ... |
 | `Expression` | Enum: binaryExpr, unaryExpr, functionCall, aggregateCall, windowExpr, caseExpr, castExpr, inExpr, betweenExpr, likeExpr, isNullExpr, existsExpr, subquery, ... |
 | `SelectNode` | A query: `withClause`, `isDistinct`, `distinctOn`, `columns`, `into`, `from`, `joins`, `whereClause`, `hierarchy`, `groupBy`, `having`, `windows`, `orderBy`, `ordersSiblings`, `limit`, `isLimitPercent`, `isLimitWithTies`, `offset`, `format`, `setOperation`, `range`. It has no columns if it has `values` (`VALUES (1)`) or `nested` (the query in the parentheses of `(SELECT a) LIMIT 1`) |
@@ -520,12 +531,12 @@ public struct ExpressionResult: Sendable {
 | `ErrorNode` | `rawTokens: [Token]`, `range: SourceRange`, `expectedKinds: [String]`, `diagnostic: Diagnostic` |
 | `ParseResult` | `statements: [Statement]`, `diagnostics: [Diagnostic]`, `tokens: [Token]`, `batches: [StatementListNode]?`, `hasErrors: Bool` |
 | `ExpressionResult` | `expression: Expression?`, `diagnostics: [Diagnostic]` |
-| `InsertOrAction` | Enum: `.replace`, `.ignore`, `.abort`, `.fail`, `.rollback` (SQLite conflict-algorithm keywords), `.mysqlIgnore` (MySQL `INSERT IGNORE`). Used as `InsertNode.orAction: InsertOrAction?`. |
+| `SqlOrAction` | Enum: `.replace`, `.ignore`, `.abort`, `.fail`, `.rollback` (SQLite conflict-algorithm keywords), `.mysqlIgnore` (MySQL `INSERT IGNORE`). The `orAction` of `InsertNode`, `UpdateNode` and `DeleteNode`. |
 | `StatementListNode` | CST root node. `children: [Statement]`, `range: SourceRange`. `ParseResult.statements` returns children of this node for convenience. |
 | `EmptyStatementNode` | Represents a bare `;` with no statement. `range: SourceRange`. |
 | `TruncateTableNode` | `tableName: String`, `range: SourceRange`. Produced by `TRUNCATE TABLE`. |
 | `CallNode` | `procedureName: String`, `arguments: [Expression]`, `range: SourceRange`. Produced by `CALL` (or `EXEC`/`EXECUTE` in SQL Server). |
-| `ReturningClauseNode` | `columns: [Expression]`, `range: SourceRange`. Child of `InsertNode`, `UpdateNode`, or `DeleteNode` for `RETURNING` clause (PostgreSQL, Oracle 12c+, MariaDB). |
+| `ReturningClauseNode` | `columns: [Expression]` (one with a name is `aliased`), `into: [Expression]`, `intoColumns: [String]?`, `range: SourceRange`. Child of `InsertNode`, `UpdateNode`, `DeleteNode` and `MergeNode`. |
 | `ExecuteImmediateNode` | `dynamicSql: Expression`, `intoVariables: [Expression]?`, `usingArguments: [Expression]?`, `range: SourceRange`. Top-level only; inside `BEGIN...END` blocks, handled as raw tokens per `RawBodyNode`. |
 | `RawBodyNode` | `tokens: [Token]`, `range: SourceRange`. Stores opaque procedural body content (`BEGIN...END`, `AS...`). NOT an `ErrorNode` — indicates intentionally unparsed content. Referenced by AC-GAP-008. |
 | `SetOperation` | `kind: SetOperationKind`, `all: Bool`, `right: SelectNode`, `range: SourceRange`. It is at the query that stands before it. |
@@ -747,9 +758,9 @@ SQL Server requires `OFFSET N ROWS FETCH NEXT M ROWS ONLY` — `FETCH` cannot ap
 ### 5. Resolved Questions
 
 **RQ-1: Should `INSERT OR REPLACE` / `INSERT IGNORE` be distinct CST nodes or variants on `InsertNode`?**
-**Decision:** Single `InsertNode` with `orAction: InsertOrAction?` enum. Cases: `.replace`, `.ignore`, `.abort`, `.fail`, `.rollback` (covering all five SQLite conflict-algorithm keywords) and `.mysqlIgnore` for MySQL's syntactically distinct `INSERT IGNORE` form. Follows the established "single polymorphic node with optional dialect-specific fields" pattern from Section 3.
+**Decision:** Single `InsertNode` with `orAction: SqlOrAction?` enum. Cases: `.replace`, `.ignore`, `.abort`, `.fail`, `.rollback` (covering all five SQLite conflict-algorithm keywords) and `.mysqlIgnore` for MySQL's syntactically distinct `INSERT IGNORE` form. Follows the established "single polymorphic node with optional dialect-specific fields" pattern from Section 3.
 
-*(Integrated into Section 15 `InsertOrAction` entry.)*
+*(Integrated into Section 15 `SqlOrAction` entry.)*
 
 **RQ-2: Should `SELECT FOR UPDATE` / `FOR SHARE` locking clauses be in P1?**
 **Decision:** No. Defer to P2 alongside CTEs and window functions. Multi-dialect locking syntax doesn't belong in P1's ANSI-only scope. The parser emits `ErrorNode` if encountered in P1, which is acceptable for IDE tooling. Add a note to AC 2.1 marking `FOR UPDATE` / `FOR SHARE` / `FOR NO KEY UPDATE` / `FOR KEY SHARE` as P2.
