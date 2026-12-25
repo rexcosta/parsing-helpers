@@ -133,7 +133,7 @@ enum SqlText {
 
   static func with(_ clause: WithClause?) -> String {
     guard let clause else { return "" }
-    return "WITH\(clause.isRecursive ? " RECURSIVE" : "") " + list(clause.ctes) { "\($0.name)\(columns($0.columns)) AS (\(select($0.query.value)))" } + " "
+    return "WITH\(clause.isRecursive ? " RECURSIVE" : "") " + list(clause.ctes) { "\($0.name)\(columns($0.columns)) AS (\(statement($0.query.value)))" } + " "
   }
 
   static func order(_ items: [OrderByItem]) -> String {
@@ -150,13 +150,25 @@ enum SqlText {
       case .qualifiedAllColumns(let table, _): "\(table).*"
       }
     }
-    var text = with(node.withClause) + "SELECT \(node.isDistinct ? "DISTINCT " : "")\(selected)"
+    let distinct = !node.distinctOn.isEmpty ? "DISTINCT ON (\(list(node.distinctOn))) " : node.isDistinct ? "DISTINCT " : ""
+    var text = with(node.withClause)
+    if let nested = node.nested {
+      text += "(\(select(nested.value)))"
+    } else {
+      text += node.values.isEmpty ? "SELECT \(distinct)\(selected)" : "VALUES " + list(node.values) { "(\(list($0)))" }
+    }
+    if !node.into.isEmpty { text += " INTO \(list(node.into))" }
     text += part("FROM", node.from) { table($0.table) } + joins(node.joins)
-    text += part("WHERE", node.whereClause, expression) + part("GROUP BY", node.groupBy) { list($0) }
+    text += part("WHERE", node.whereClause, expression)
+    if let hierarchy = node.hierarchy {
+      text += part("START WITH", hierarchy.start, expression) + " CONNECT BY \(hierarchy.isNoCycle ? "NOCYCLE " : "")\(expression(hierarchy.condition))"
+    }
+    text += part("GROUP BY", node.groupBy) { list($0) }
     text += part("HAVING", node.having, expression)
     if !node.windows.isEmpty { text += " WINDOW \(list(node.windows) { "\($0.name) AS (\(window($0.window)))" })" }
-    text += part("ORDER BY", node.orderBy, order)
-    text += part("LIMIT", node.limit, expression) + part("OFFSET", node.offset, expression)
+    text += part(node.ordersSiblings ? "ORDER SIBLINGS BY" : "ORDER BY", node.orderBy, order)
+    text += part("LIMIT", node.limit) { expression($0) + (node.isLimitPercent ? " PERCENT" : "") + (node.isLimitWithTies ? " WITH TIES" : "") }
+    text += part("OFFSET", node.offset, expression) + part("FOR", node.format) { $0 }
     return text + (node.setOperation?.value).map { " \($0.kind.rawValue)\($0.all ? " ALL" : "") \(select($0.right.value))" }.orEmpty
   }
 

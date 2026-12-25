@@ -194,6 +194,7 @@ struct SqlParserState {
   mutating func closeGroup(_ opening: Int?) {
     guard let opening else {
       if currentKind == .rightParen && items[position].partner < 0 { advance() } // It belongs to the missing `(`.
+      lastMistake = position // Without the `(`, too much can have been read as a part of the group.
       return
     }
     let isBracket = items[opening].token.kind == .leftBracket
@@ -212,8 +213,8 @@ struct SqlParserState {
   /// Whether the parenthesis at `opening` has another one that closes it.
   func isClosed(_ opening: Int) -> Bool { items[opening].partner > opening }
 
-  /// Whether the next statement begins here, though there is no `;` before it. `WITH` needs one, at least in the same line.
-  var isNextStatement: Bool { statementWords.contains(word) && (!isWord("WITH") || isFirstInLine()) }
+  /// Whether the next statement begins here, though there is no `;` before it. In the middle of a line, some words need one.
+  var isNextStatement: Bool { statementWords.contains(word) && (isFirstInLine() || !["DESC", "START", "WITH"].contains(word)) }
 
   /// Goes on to the end of the statement that began at `first`: a `;`, or a word that begins the next one.
   mutating func skipStatement(from first: Int) {

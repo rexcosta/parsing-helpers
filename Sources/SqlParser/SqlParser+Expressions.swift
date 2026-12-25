@@ -115,7 +115,7 @@ private func parseIn(_ state: inout SqlParserState, _ next: SqlInfixOperator, _ 
   }
   state.advance(by: next.length)
   let group = state.openGroup()
-  if state.isWord("SELECT") {
+  if state.isQuery() {
     let query = parseQuery(&state)
     state.closeGroup(group)
     return .inSubquery(left, query, next.isNegated, state.range(with: left))

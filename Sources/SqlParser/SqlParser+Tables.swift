@@ -127,7 +127,7 @@ private extension TableRef {
 /// stack once per nesting level.
 private func parseTable(_ state: inout SqlParserState) -> TableRef {
   if state.dialect == .postgresql && state.isWord("ONLY") && (state.isName(at: 1) || state.kind(at: 1) == .leftParen) { state.advance() }
-  if state.currentKind == .leftParen { return state.isWord("SELECT", at: 1) ? parseDerivedTable(&state) : parseJoinedTable(&state) }
+  if state.currentKind == .leftParen { return state.isQuery(at: 1) ? parseDerivedTable(&state) : parseJoinedTable(&state) }
   return state.isWord("LATERAL") && isLateral(state) ? parseLateral(&state) : parseNamedTable(&state)
 }
 

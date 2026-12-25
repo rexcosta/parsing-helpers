@@ -76,7 +76,7 @@ public struct SqlParser: ParserProtocol, Sendable {
 /// What reads a statement, by the word it begins with. A table and no `switch`, because `EXPLAIN` nests statements:
 /// in a debug build, each case of a `switch` takes stack for a statement of its own.
 private let statementParsers: [String: @Sendable (inout SqlParserState) -> SqlStatement?] = [
-  "SELECT": parseSelectStatement, "WITH": parseWithStatement,
+  "SELECT": parseSelectStatement, "WITH": parseSelectStatement,
   "INSERT": parseInsertStatement, "UPDATE": parseUpdateStatement, "DELETE": parseDeleteStatement, "MERGE": parseMergeStatement,
   "TRUNCATE": parseTruncateStatement, "CALL": parseCallStatement, "EXEC": parseExecuteStatement, "EXECUTE": parseExecuteStatement,
   "CREATE": parseCreateStatement, "ALTER": parseAlterStatement, "DROP": parseDropStatement,
@@ -96,7 +96,8 @@ func parseStatement(_ state: inout SqlParserState) -> SqlStatement? {
     _ = state.skipOverlyDeepNesting()
     return nil
   }
-  return statementParsers[state.word]?(&state)
+  if let parse = statementParsers[state.word] { return parse(&state) }
+  return state.isNestedQuery() ? parseSelectStatement(&state) : nil // `(SELECT 1) UNION …`, `VALUES (1)`
 }
 
 func parseStatementList(_ state: inout SqlParserState) -> [SqlStatement] {

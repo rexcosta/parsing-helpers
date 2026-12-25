@@ -110,6 +110,11 @@ struct SqlNameTests {
     ("SELECT a FROM WHERE b", "SELECT a FROM  WHERE b", "1:15 Expected a table name before 'WHERE'"),
     ("SELECT a FROM t JOIN ON b", "SELECT a FROM t INNER JOIN  ON b", "1:22 Expected a table name before 'ON'"),
     ("SELECT 1 AS FROM t", "SELECT 1 FROM t", "1:13 Expected a name before 'FROM'"),
+    ("SELECT ALL FROM t", "SELECT  FROM t", "1:12 Expected an expression before 'FROM'"),
+    ("SELECT a, DISTINCT b", "SELECT a, ; ERROR(DISTINCT b)", "1:11 Expected an expression before 'DISTINCT'"),
+    ("SELECT a DISTINCT FROM t", "SELECT a; ERROR(DISTINCT FROM t)", "1:10 Unexpected 'DISTINCT'"),
+    ("SELECT a FROM NOT", "SELECT a FROM ; ERROR(NOT)", "1:15 Expected a table name before 'NOT'"),
+    ("SELECT a FROM t JOIN NULL", "SELECT a FROM t INNER JOIN ; ERROR(NULL)", "1:22 Expected a table name before 'NULL'"),
   ])
   func reservedWords(source: String, tree: String, mistake: String) {
     #expect(mistakes(source) == [mistake])

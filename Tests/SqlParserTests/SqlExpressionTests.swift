@@ -296,7 +296,7 @@ struct SqlExpressionTests {
     ("a::", "CAST(a AS )", "1:4 Expected a type"), ("a[1", "a[1]", "1:4 Expected ']'"), ("a[]", "a[]", "1:3 Expected an expression before ']'"),
     ("a[1 2] + 1", "{a[1] + 1}", "1:5 Expected ']' before '2'"), ("ARRAY[1, ]", "ARRAY[1, ]", "1:10 Expected an expression before ']'"), ("ARRAY[1", "ARRAY[1]", "1:8 Expected ']'"),
     ("(a, )", "ROW(a, )", "1:5 Expected an expression before ')'"), ("()", "()", "1:2 Expected an expression before ')'"), ("(a, b", "ROW(a, b)", "1:6 Expected ')'"),
-    ("a IS", "{a IS }", "1:5 Expected an expression"), ("a IS DISTINCT b", "{a IS DISTINCT}", "1:15 Unexpected 'b'"), ("a NOT b", "a", "1:3 Unexpected 'NOT'"),
+    ("a IS", "{a IS }", "1:5 Expected an expression"), ("a IS DISTINCT b", "{a IS }", "1:6 Expected an expression before 'DISTINCT'"), ("a NOT b", "a", "1:3 Unexpected 'NOT'"),
     ("a COLLATE", "{a COLLATE }", "1:10 Expected a name"), ("a SIMILAR b", "a", "1:3 Unexpected 'SIMILAR'"),
     ("(a).", "{(a) . }", "1:5 Expected a name behind '.'"), ("f(a FROM)", "F(a, {FROM })", "1:9 Expected an expression before ')'"),
     ("SUM(a) OVER (PARTITION a)", "SUM(a) OVER (PARTITION BY a)", "1:24 Expected 'BY' before 'a'"), ("SUM(a) OVER (ORDER a)", "SUM(a) OVER (ORDER BY a)", "1:20 Expected 'BY' before 'a'"),

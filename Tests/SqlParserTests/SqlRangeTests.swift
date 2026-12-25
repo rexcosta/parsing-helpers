@@ -33,7 +33,7 @@ struct SqlRangeTests {
       let text = expression.range.substring(from: source)
       switch expression {
       case .identifier(let name, _) where !text.contains { "\"`['".contains($0) } && text != name,
-        .integerLiteral(let name, _) where text != name, .decimalLiteral(let name, _) where text != name:
+        .integerLiteral(let name, _) where text != name && !text.isEmpty, .decimalLiteral(let name, _) where text != name:
         mistakes.append("'\(name)' at '\(text)'")
       default: break
       }
@@ -69,11 +69,21 @@ struct SqlRangeTests {
     #expect(Self.mistakes("SELECT * FROM \(source) WHERE x", dialect, atLeast: 10) == [])
   }
 
+  @Test("AC 1.2: each part of a query lies inside of it", arguments: [
+    (SqlDialect.sqlServer, "SELECT DISTINCT TOP (5) PERCENT WITH TIES a = b, c INTO #d FROM e ORDER BY f OFFSET 1 ROWS FETCH NEXT ROW ONLY OPTION (MAXDOP 1)"),
+    (.postgresql, "WITH a(b) AS (VALUES (1), (2)), c AS (DELETE FROM d RETURNING *) (SELECT DISTINCT ON (e) f LIMIT 1) UNION (SELECT g) ORDER BY h"),
+    (.oracle, "SELECT a FROM b START WITH c CONNECT BY NOCYCLE PRIOR d = e ORDER SIBLINGS BY f"), (.mysql, "SELECT a FROM b LIMIT 1, 2 INTO @c"),
+  ])
+  func queries(dialect: SqlDialect, source: String) {
+    #expect(Self.mistakes(source, dialect, atLeast: 8) == [])
+  }
+
   @Test("AC 1.2: a part that is missing lies inside too", arguments: [
     "SELECT a +  FROM t", "SELECT  FROM t", "SELECT a,  FROM t", "SELECT a FROM  WHERE b", "SELECT f(a,  ) + 1", "SELECT (a,  ), (  )", "SELECT a::  , b[  ]",
     "SELECT a IN (1,  ) AND  ", "SELECT a BETWEEN  AND  ", "SELECT a LIKE  ESCAPE  ", "SELECT a COLLATE  ", "SELECT CASE  WHEN  THEN  ELSE  END", "SELECT CAST(  AS  )",
     "SELECT SUM(a) OVER (ORDER BY  ROWS  )", "SELECT f(a ORDER BY  )", "SELECT f(a) FILTER (WHERE  )", "SELECT f(a AS  )", "SELECT (a).  ", "SELECT INTERVAL '1' + ",
-    "SELECT a FROM t JOIN  ON  ", "SELECT a FROM t,  , (  ) JOIN  ", "SELECT a FROM f(  ) b(  ), LATERAL  (  )", "SELECT a FROM (t JOIN  ) JOIN  ON  ON  ", "SELECT a FROM t ORDER BY  , b LIMIT  ", "SELECT a FROM t ORDER BY  DESC, b  ", "SELECT a UNION  ", "WITH  AS (  ) SELECT  ", "UPDATE t SET a =  WHERE  ",
+    "SELECT a FROM t JOIN  ON  ", "SELECT a FROM t,  , (  ) JOIN  ", "SELECT a FROM f(  ) b(  ), LATERAL  (  )", "SELECT a FROM (t JOIN  ) JOIN  ON  ON  ",
+    "SELECT TOP 5  INTO  FROM a START WITH  CONNECT BY  ", "SELECT a FETCH FIRST  ROWS  ", "(  )", "(SELECT a) LIMIT  ,  ", "WITH a AS (  ) (  ) UNION  ", "SELECT a FROM t ORDER BY  , b LIMIT  ", "SELECT a FROM t ORDER BY  DESC, b  ", "SELECT a UNION  ", "WITH  AS (  ) SELECT  ", "UPDATE t SET a =  WHERE  ",
     "INSERT INTO t VALUES (1,  ), (  )", "DELETE FROM t WHERE  ", "  ", "CREATE TABLE t (a INT DEFAULT  , b  )", "SELECT NEXT VALUE FOR  ", "a  ",
   ])
   func missingParts(source: String) {

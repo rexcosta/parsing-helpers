@@ -59,7 +59,8 @@ public struct SqlCSTRootNode: ASTNodeProtocol, Sendable, Equatable, Codable {
 
 // MARK: - Statement
 
-public enum SqlStatement: Sendable, Equatable, Codable {
+/// `indirect` because of the size of the nodes: a value takes 8 bytes where it would take 400, on the stack too.
+public indirect enum SqlStatement: Sendable, Equatable, Codable {
   case select(SelectNode)
   case insert(InsertNode)
   case update(UpdateNode)
@@ -221,18 +222,39 @@ public enum DataType: Sendable, Equatable, Hashable, Codable, CustomStringConver
 public struct SelectNode: Sendable, Equatable, Codable {
   public internal(set) var withClause: WithClause?
   public internal(set) var isDistinct: Bool
+  /// `SELECT DISTINCT ON (a, b) c` in PostgreSQL
+  public internal(set) var distinctOn: [SqlExpression] = []
   public internal(set) var columns: [SelectColumn]
+  /// `SELECT a INTO b FROM c`: a new table, or variables
+  public internal(set) var into: [SqlExpression] = []
   public internal(set) var from: FromClause?
   /// What joins the first table. A table behind a comma is a `cross` join.
   public internal(set) var joins: [JoinClause]
   public internal(set) var whereClause: SqlExpression?
+  public internal(set) var hierarchy: SqlHierarchy?
   public internal(set) var groupBy: [SqlExpression]?
   public internal(set) var having: SqlExpression?
   /// `WINDOW w AS (…)`
   public internal(set) var windows: [SqlNamedWindow] = []
   public internal(set) var orderBy: [OrderByItem]?
+  /// `ORDER SIBLINGS BY a` in Oracle
+  public internal(set) var ordersSiblings = false
+  /// The number in `LIMIT 5`, `TOP 5` or `FETCH FIRST 5 ROWS ONLY`. Without one in `FETCH FIRST ROW ONLY`, it is 1 with an
+  /// empty range.
   public internal(set) var limit: SqlExpression?
+  /// `TOP 5 PERCENT`
+  public internal(set) var isLimitPercent = false
+  /// `FETCH FIRST 5 ROWS WITH TIES`: with all rows that are equal to the last one
+  public internal(set) var isLimitWithTies = false
   public internal(set) var offset: SqlExpression?
+  /// What stands behind `FOR` in SQL Server: `XML PATH('a')`, `JSON AUTO`
+  public internal(set) var format: String?
+  /// The rows of `VALUES (1, 2), (3, 4)`, which is a query too. Then there are no columns.
+  public internal(set) var values: [[SqlExpression]] = []
+  /// The query in the parentheses of `(SELECT a ORDER BY b) LIMIT 1`. Then there are no columns, and the order and the limit
+  /// of this node are those behind the parentheses.
+  public internal(set) var nested: Box<SelectNode>?
+  /// What goes on with this query. All of them are in the order of the text, whichever binds more.
   public internal(set) var setOperation: Box<SetOperation>?
   public internal(set) var range: SourceRange
 
@@ -268,6 +290,14 @@ public struct SelectNode: Sendable, Equatable, Codable {
 }
 
 // MARK: - SELECT Helpers
+
+/// `START WITH a IS NULL CONNECT BY NOCYCLE PRIOR b = a` in Oracle
+public struct SqlHierarchy: Sendable, Equatable, Codable {
+  public let start: SqlExpression?
+  public let condition: SqlExpression
+  public let isNoCycle: Bool
+  public let range: SourceRange
+}
 
 public enum SelectColumn: Sendable, Equatable, Codable {
   case expr(SqlExpression, alias: String?)
@@ -411,10 +441,11 @@ public struct WithClause: Sendable, Equatable, Codable {
 public struct CommonTableExpression: Sendable, Equatable, Codable {
   public let name: String
   public let columns: [String]?
-  public let query: Box<SelectNode>
+  /// A query. In PostgreSQL also a change: `WITH a AS (DELETE FROM b RETURNING *)`.
+  public let query: Box<SqlStatement>
   public let range: SourceRange
 
-  public init(name: String, columns: [String]?, query: SelectNode, range: SourceRange) {
+  public init(name: String, columns: [String]?, query: SqlStatement, range: SourceRange) {
     self.name = name
     self.columns = columns
     self.query = Box(query)

@@ -6,7 +6,7 @@ func parseOperand(_ state: inout SqlParserState) -> SqlExpression {
   guard !state.isTooDeep() else { return .identifier("", state.skipOverlyDeepNesting()) }
   switch state.currentKind {
   case .identifier, .keyword, .quotedIdentifier: return parseWord(&state)
-  case .leftParen: return state.isWord("SELECT", at: 1) ? parseSubquery(&state) : parseParentheses(&state)
+  case .leftParen: return state.isQuery(at: 1) ? parseSubquery(&state) : parseParentheses(&state)
   default: return parseSign(&state) ?? parseArray(&state) ?? parseLiteral(&state)
   }
 }
@@ -25,7 +25,7 @@ private let wordParsers: [String: @Sendable (inout SqlParserState) -> SqlExpress
   "NULL": parseLiteral, "TRUE": parseLiteral, "FALSE": parseLiteral, "INTERVAL": parseInterval, "NEXT": parseNextValue,
   "DATE": parseTypedText, "TIME": parseTypedText, "TIMESTAMP": parseTypedText,
   "CASE": parseCase, "CAST": parseCast, "EXISTS": parseExists, "ROW": parseRow, "ARRAY": parseArray,
-  "INSERT": parseReservedCall, "UPDATE": parseReservedCall,
+  "ALL": parseReservedCall, "INSERT": parseReservedCall, "UPDATE": parseReservedCall,
 ]
 
 /// Consumes nothing, because the token here goes on with the statement: `SELECT a, FROM t`.
@@ -61,7 +61,8 @@ private func parseNextValue(_ state: inout SqlParserState) -> SqlExpression? {
   return .unary("NEXT VALUE FOR", .identifier(name, state.range(from: start)), state.range(from: first))
 }
 
-/// `INSERT(a, 1, 2, 'b')` is a function in MySQL, and `UPDATE(a)` in SQL Server, though no name can be one of these words.
+/// `a > ALL (SELECT b)`. `INSERT(a, 1, 2, 'b')` is a function in MySQL, and `UPDATE(a)` in SQL Server. But no name can be one of
+/// these words.
 private func parseReservedCall(_ state: inout SqlParserState) -> SqlExpression? {
   guard state.kind(at: 1) == .leftParen else { return nil }
   state.advance()
@@ -79,7 +80,6 @@ private func parseLiteral(_ state: inout SqlParserState) -> SqlExpression {
   case .decimalLiteral(let text): .decimalLiteral(text, token.range)
   case .hexLiteral(let text): .hexLiteral(text, token.range)
   case .bitLiteral(let text): .bitLiteral(text, token.range)
-  case .asterisk: .star(token.range)
   case .questionMark: .placeholder("?", token.range)
   case .numberedParam(let name), .namedParam(let name): .placeholder(name, token.range)
   case .keyword("NULL"): .nullLiteral(token.range)
@@ -163,7 +163,7 @@ private func parseSubquery(_ state: inout SqlParserState) -> SqlExpression {
 /// Reads `(a)`, or `(a, b)` as a row. Counts directly nested parentheses in a loop, so their depth costs no stack.
 private func parseParentheses(_ state: inout SqlParserState) -> SqlExpression {
   var groups: [Int] = []
-  while state.currentKind == .leftParen, !state.isWord("SELECT", at: 1), !state.isTooDeep() {
+  while state.currentKind == .leftParen, !state.isQuery(at: 1), !state.isTooDeep() {
     groups.append(state.position)
     state.depth += 1
     state.advance()

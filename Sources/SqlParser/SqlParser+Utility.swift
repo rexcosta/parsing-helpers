@@ -83,6 +83,8 @@ func parseExplainStatement(_ state: inout SqlParserState) -> SqlStatement? {
   let first = state.position
   state.advance()
   let isAnalyze = state.skipWord("ANALYZE")
+  state.depth += 1
+  defer { state.depth -= 1 }
   guard let statement = parseStatement(&state).map(Box.init) else {
     state.reportMissing("a statement")
     return nil

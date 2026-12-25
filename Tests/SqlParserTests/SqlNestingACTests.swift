@@ -49,6 +49,10 @@ struct SqlNestingACTests {
     ("SELECT 1 WHERE ", "a IN (SELECT a FROM t WHERE ", "1", ")"),
     ("SELECT 1 WHERE ", "EXISTS (SELECT 1 WHERE ", "1", ")"),
     ("SELECT 1", " UNION SELECT 1", "", ""),
+    ("SELECT 1 UNION ", "(SELECT 1 UNION ", "SELECT 1", ")"),
+    ("", "(", "SELECT 1", ")"),
+    ("", "WITH a AS (", "SELECT 1", ") SELECT 1"),
+    ("SELECT 1 LIMIT ", "(SELECT 1 LIMIT ", "1", ")"),
     ("", "EXPLAIN ", "SELECT 1", ""),
   ]
 
@@ -100,7 +104,7 @@ struct SqlNestingACTests {
 
   // MARK: - Depth
 
-  @Test("15 levels parse completely, also in a debug build", arguments: constructs.filter { $0.1 != "EXPLAIN " })
+  @Test("15 levels parse completely, also in a debug build", arguments: constructs)
   func ordinaryDepth(head: String, open: String, inner: String, close: String) {
     #expect(SqlParser().parse(head + rep(open, 15) + inner + rep(close, 15)).diagnostics.errors.isEmpty)
   }

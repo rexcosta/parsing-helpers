@@ -1,26 +1,27 @@
 import ParserCore
 
-/// Words that are no name in any dialect, unless they stand in quotes. They begin the next part of a statement, so the
+/// Words that are no name in any dialect, unless they stand in quotes. Most of them begin the next part of a statement, so the
 /// name or the expression before them is missing.
 private let reservedWords: Set<String> = [
   "SELECT", "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "UNION", "INTERSECT", "EXCEPT", "ON", "AS", "AND", "OR", "IN", "IS",
   "LIKE", "BETWEEN", "WHEN", "THEN", "ELSE", "INTO", "JOIN", "USING", "CREATE", "DROP", "ALTER", "INSERT", "UPDATE", "DELETE",
+  "ALL", "DISTINCT", "NOT", "NULL",
 ]
 
 /// Words that go on with a query, so behind an expression or a table they are no alias. With `AS` before it, any word is one.
 private let clauseWords: Set<String> = reservedWords.union([
   "LIMIT", "OFFSET", "FETCH", "FOR", "MINUS", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "SET", "VALUES",
-  "NOT", "EXISTS", "CASE", "END", "ASC", "DESC", "PRIMARY", "FOREIGN", "REFERENCES", "UNIQUE", "CHECK", "DEFAULT", "CONSTRAINT",
-  "NULL", "TRUE", "FALSE", "CAST", "WITH", "RETURNING", "STRAIGHT_JOIN", "TABLESAMPLE",
+  "EXISTS", "CASE", "END", "ASC", "DESC", "PRIMARY", "FOREIGN", "REFERENCES", "UNIQUE", "CHECK", "DEFAULT", "CONSTRAINT",
+  "TRUE", "FALSE", "CAST", "WITH", "RETURNING", "STRAIGHT_JOIN", "TABLESAMPLE",
 ])
 
 /// Words that go on with a query only if one of these words is the next one. Otherwise they are names.
 private let clausePairs: [String: Set<String>] = [
-  "OUTER": ["APPLY", "JOIN"], "USE": ["INDEX", "KEY"], "FORCE": ["INDEX", "KEY"], "IGNORE": ["INDEX", "KEY"], "INDEXED": ["BY"],
+  "OUTER": ["APPLY", "JOIN"], "START": ["WITH"], "CONNECT": ["BY"], "USE": ["INDEX", "KEY"], "FORCE": ["INDEX", "KEY"], "IGNORE": ["INDEX", "KEY"], "INDEXED": ["BY"],
 ]
 
 /// The same with a `(` as the next token.
-private let groupWords: Set<String> = ["PIVOT", "UNPIVOT", "PARTITION", "SAMPLE"]
+private let groupWords: Set<String> = ["PIVOT", "UNPIVOT", "PARTITION", "SAMPLE", "OPTION"]
 
 /// The clause words that can begin an operand. Others can too, but only as the name of a function: `LEFT(a, 1)`.
 private let operandWords: Set<String> = ["NOT", "CASE", "NULL", "TRUE", "FALSE"]

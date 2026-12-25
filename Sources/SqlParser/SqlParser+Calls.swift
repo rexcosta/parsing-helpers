@@ -64,7 +64,8 @@ private func isSeparator(_ state: SqlParserState, in call: OpenCall) -> Bool {
 }
 
 private func parseArgument(_ state: inout SqlParserState) -> SqlExpression {
-  if state.isWord("SELECT") { return parseQueryArgument(&state) }
+  if state.currentKind == .asterisk { return .star(state.advance().range) }
+  if state.isQuery() { return parseQueryArgument(&state) }
   return firstWords.contains(state.word) && state.isPrefix ? parsePrefix(&state, state.word, .assignment) : parseExpression(&state)
 }
 

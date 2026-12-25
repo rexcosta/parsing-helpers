@@ -7,12 +7,12 @@ func parseInsertStatement(_ state: inout SqlParserState) -> SqlStatement? {
   state.advance()
   state.expectWord("INTO")
   guard let table = state.readName("a table name") else { return nil }
-  let columns = state.currentKind == .leftParen ? state.readColumnNames() : nil
+  let columns = state.currentKind == .leftParen && !state.isNestedQuery() ? state.readColumnNames() : nil
   let source: InsertSource
   if state.skipWord("VALUES") {
     source = .values(parseRows(&state))
-  } else if state.isWord("SELECT") {
-    source = .select(Box(parseSelect(&state)))
+  } else if state.isNestedQuery() {
+    source = .select(parseSelect(&state))
   } else {
     state.reportMissing("'VALUES' or 'SELECT'")
     return nil
@@ -21,14 +21,15 @@ func parseInsertStatement(_ state: inout SqlParserState) -> SqlStatement? {
   return .insert(InsertNode(table: table, columns: columns, source: source, returning: returning, range: state.range(from: first)))
 }
 
-/// Reads `(1, 2), (3, 4)`.
-private func parseRows(_ state: inout SqlParserState) -> [[SqlExpression]] {
+/// Reads `(1, 2), (3, 4)`. MySQL also has `ROW(1, 2)`.
+func parseRows(_ state: inout SqlParserState) -> [[SqlExpression]] {
   var rows: [[SqlExpression]] = []
   repeat { rows.append(parseRow(&state)) } while state.skip(.comma)
   return rows
 }
 
 private func parseRow(_ state: inout SqlParserState) -> [SqlExpression] {
+  _ = state.skipWord("ROW")
   let group = state.openGroup(), values = parseExpressionList(&state)
   state.closeGroup(group)
   return values
@@ -76,7 +77,10 @@ func parseDeleteStatement(_ state: inout SqlParserState) -> SqlStatement? {
 private func parseReturning(_ state: inout SqlParserState) -> ReturningClauseNode? {
   let first = state.position
   guard state.skipWord("RETURNING") else { return nil }
-  let columns = parseExpressionList(&state)
+  var columns: [SqlExpression] = []
+  repeat {
+    columns.append(state.currentKind == .asterisk ? .star(state.advance().range) : parseExpression(&state))
+  } while state.skip(.comma)
   return ReturningClauseNode(columns: columns, range: state.range(from: first))
 }
 

@@ -50,11 +50,11 @@ private func parseCreateView(_ state: inout SqlParserState, _ first: Int) -> Sql
   guard let name = state.readName() else { return nil }
   let columns = state.currentKind == .leftParen ? state.readColumnNames() : nil
   state.expectWord("AS")
-  guard let query = parseStatement(&state).map(Box.init) else {
+  guard state.isNestedQuery() else {
     state.reportMissing("a query")
     return nil
   }
-  return .createView(CreateViewNode(name: name, columns: columns, query: query, range: state.range(from: first)))
+  return .createView(CreateViewNode(name: name, columns: columns, query: parseQuery(&state), range: state.range(from: first)))
 }
 
 private func parseCreateIndex(_ state: inout SqlParserState, _ first: Int, isUnique: Bool) -> SqlStatement? {

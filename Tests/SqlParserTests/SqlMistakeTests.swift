@@ -19,7 +19,7 @@ struct SqlMistakeTests {
     ("COMMIT AND CHAIN\nSELECT 1", "COMMIT; ERROR(AND CHAIN); SELECT 1", "1:8 Unexpected 'AND'"),
     ("x (SELECT 1) y SELECT 2", "ERROR(x ( SELECT 1 ) y); SELECT 2", "1:1 Unexpected 'x'"),
     (")", "ERROR())", "1:1 Unexpected ')'"),
-    ("WITH a AS (SELECT 1) DELETE FROM t", "ERROR(WITH a AS ( SELECT 1 )); DELETE FROM t", "1:22 Expected 'SELECT' before 'DELETE'"),
+    ("WITH a AS (SELECT 1) DELETE FROM t", "WITH a AS (SELECT 1) SELECT ; DELETE FROM t", "1:22 Expected 'SELECT' before 'DELETE'"),
   ])
   func nextStatement(source: String, tree: String, mistake: String) {
     #expect(read(source) == "\(tree) !! \(mistake)")
@@ -42,6 +42,9 @@ struct SqlMistakeTests {
     #expect(read("x\n  WITH a AS (SELECT 1) SELECT 2") == "ERROR(x); WITH a AS (SELECT 1) SELECT 2 !! 1:1 Unexpected 'x'")
     #expect(read("SELECT a FROM t\nSHOW TABLES") == "SELECT a FROM t; SHOW TABLES")
     #expect(read("SELECT a FROM t show") == "SELECT a FROM t AS show")
+    #expect(read("SELECT a FROM t u start") == "SELECT a FROM t AS u; ERROR(start) !! 1:19 Unexpected 'start'")
+    #expect(read("SELECT a b DESC FROM t") == "SELECT a AS b; ERROR(DESC FROM t) !! 1:12 Unexpected 'DESC'")
+    #expect(read("SELECT 1 a SET b = 2 EXEC c", .sqlServer) == "SELECT 1 AS a; SET b = 2; CALL c()")
   }
 
   @Test("AC 3.1: an ErrorNode has the tokens, their range, what could stand there, and the message")
@@ -100,6 +103,18 @@ struct SqlMistakeTests {
   ])
   func misfitsInParentheses(source: String, tree: String, mistake: String) {
     #expect(read(source) == "\(tree) !! \(mistake)")
+  }
+
+  @Test("AC 2.2: a star is a whole column or argument, and no part of an expression", arguments: [
+    ("SELECT a * * b FROM t", "SELECT {{a * } * b} FROM t", "1:12 Expected an expression before '*'"),
+    ("SELECT NOT * FROM t", "SELECT {NOT { * }} FROM t", "1:12 Expected an expression before '*'"),
+    ("SELECT (*) FROM t", "SELECT ({ * }) FROM t", "1:9 Expected an expression before '*'"),
+    ("SELECT * + 1 FROM t", "SELECT *; ERROR(+ 1 FROM t)", "1:10 Unexpected '+'"),
+    ("SELECT a WHERE b = *", "SELECT a WHERE {b = { * }}", "1:20 Expected an expression before '*'"),
+  ])
+  func stars(source: String, tree: String, mistake: String) {
+    #expect(read(source) == "\(tree) !! \(mistake)")
+    #expect(mistakes("SELECT *, a, t.*, COUNT(*), COUNT(ALL a), F(*, 1) FROM t; DELETE FROM t RETURNING *, a") == [])
   }
 
   @Test("AC 3.2: mistakes in different places give a message each")
