@@ -11,16 +11,16 @@ func parseQuery(_ state: inout SqlParserState) -> Box<SqlStatement> { Box(statem
 /// the stack once per nesting level. For the same reason, the functions below fill it in place, and those that copy one are not
 /// on the stack while a query is read.
 func parseSelect(_ state: inout SqlParserState) -> Box<SelectNode> {
-  let first = state.position, outerDepth = state.depth
+  let first = state.position, hasWith = state.isWord("WITH"), outerDepth = state.depth
   var queries: [SelectNode] = [], operators: [SetOperator] = []
   addQuery(state, to: &queries)
   if state.isTooDeep() {
     queries[0].range = state.skipOverlyDeepNesting()
     return link(queries, operators)
   }
-  if state.isWord("WITH") { queries[0].withClause = parseWithClause(&state) }
+  if hasWith { queries[0].withClause = parseWithClause(&state) }
   var hasEnd = parseSingleQuery(&state, into: &queries[0])
-  queries[0].range = state.range(from: first)
+  if hasWith { queries[0].range = state.range(from: first) }
   while let next = readSetOperator(&state, hasEnd) { // In a loop, so the length of a chain costs no stack
     operators.append(next)
     addQuery(state, to: &queries)
@@ -42,7 +42,10 @@ extension SqlParserState {
   /// Whether a query begins `offset` places on, and not an expression as in `(SELECT 1) + 1`.
   func isQuery(at offset: Int = 0) -> Bool {
     switch word(at: offset) {
-    case "SELECT", "WITH": return true
+    case "SELECT": return true
+    case "WITH": // It is a name if no other one follows: `f(with)`.
+      if case .stringLiteral = kind(at: offset + 1) { return true }
+      return isName(at: offset + 1)
     case "VALUES": return dialect == .mysql ? isWord("ROW", at: offset + 1) : kind(at: offset + 1) == .leftParen // In MySQL a function too
     default:
       let length = groupLength(at: offset)
@@ -74,17 +77,14 @@ private func parseWithClause(_ state: inout SqlParserState) -> WithClause {
 
 /// Reads `name (columns) AS (SELECT …)`. In PostgreSQL, a change that returns something can stand in the place of the query.
 private func parseCommonTable(_ state: inout SqlParserState) -> CommonTableExpression {
-  let first = state.position
-  let name = state.isName ? state.readColumnName() : nil
-  if name == nil { state.reportMissing("a name") }
+  let first = state.position, name = state.readName()
   let columns = state.currentKind == .leftParen && !state.isQuery(at: 1) ? state.readColumnNames() : nil
   state.expectWord("AS")
-  if state.isWord("NOT") && state.isWord("MATERIALIZED", at: 1) { state.advance() }
-  _ = state.skipWord("MATERIALIZED")
+  if state.skipWord("NOT") { state.expectWord("MATERIALIZED") } else { _ = state.skipWord("MATERIALIZED") }
   let group = state.openGroup(), isChange = ["INSERT", "UPDATE", "DELETE", "MERGE"].contains(state.word)
   let query = (isChange ? parseStatement(&state) : parseSelectStatement(&state)) ?? .empty(state.range(from: state.position))
   state.closeGroup(group)
-  return CommonTableExpression(name: name ?? "", columns: columns, query: query, range: state.range(from: first))
+  return CommonTableExpression(name: name ?? "", columns: columns, query: query, range: state.range(from: first, hasStart: name != nil))
 }
 
 // MARK: - Set operations
@@ -132,16 +132,18 @@ private func link(_ queries: [SelectNode], _ operators: [SetOperator]) -> Box<Se
 /// - Returns: Whether it has an order, a limit or something else that belongs to the query as a whole.
 private func parseSingleQuery(_ state: inout SqlParserState, into node: inout SelectNode) -> Bool {
   let first = state.position
+  var hasStart = true
   if state.currentKind == .leftParen {
     parseNestedQuery(&state, into: &node)
   } else if state.skipWord("VALUES") {
     node.values = parseRows(&state)
   } else {
+    hasStart = state.isWord("SELECT")
     parseClauses(&state, into: &node)
   }
   let end = state.position
   parseEnd(&state, into: &node)
-  node.range = state.range(from: first)
+  node.range = state.range(from: first, hasStart: hasStart)
   return state.position > end
 }
 
@@ -162,13 +164,13 @@ private func parseClauses(_ state: inout SqlParserState, into node: inout Select
   if state.isWord("INTO") { parseInto(&state, into: &node) }
   if state.isWord("FROM") { parseFromClause(&state, into: &node) }
   if state.skipWord("WHERE") { node.whereClause = parseExpression(&state) }
-  if state.isHierarchy { node.hierarchy = parseHierarchy(&state) }
+  if state.isStart || state.isWord("CONNECT") { node.hierarchy = parseHierarchy(&state) }
   if state.skipWord("GROUP") {
     state.expectWord("BY")
     node.groupBy = parseExpressionList(&state)
   }
   if state.skipWord("HAVING") { node.having = parseExpression(&state) }
-  if state.isWord("WINDOW") && state.isWord("AS", at: 2) { node.windows = parseNamedWindows(&state) }
+  if state.isWindowClause() { node.windows = parseNamedWindows(&state) }
 }
 
 /// Words behind `SELECT` that tell MySQL how to run the query. They are not in the tree.
@@ -178,7 +180,9 @@ private let hints: Set = [
 
 /// Reads a word that stands between `SELECT` and the columns. False if there is none.
 private func parseOption(_ state: inout SqlParserState, into node: inout SelectNode) -> Bool {
-  let isOption = state.isOperand(at: 1) || state.kind(at: 1) == .asterisk // and not the name of a column
+  // Otherwise it is the name of a column.
+  let isOption = state.isOperand(at: 1) || state.kind(at: 1) == .asterisk
+    || ["ALL", "DISTINCT", "DISTINCTROW", "STRAIGHT_JOIN"].contains(state.word(at: 1))
   switch state.word {
   case "DISTINCT", "DISTINCTROW": // The second one is of MySQL.
     state.advance()
@@ -189,7 +193,7 @@ private func parseOption(_ state: inout SqlParserState, into node: inout SelectN
     node.isDistinct = true
   case "ALL": state.advance()
   case "TOP" where state.isTop: parseTop(&state, into: &node)
-  case let word where isOption && hints.contains(word): state.advance()
+  case let word where isOption && hints.contains(word) && [.mysql, .ansi].contains(state.dialect): state.advance()
   default: return false
   }
   return true
@@ -215,12 +219,13 @@ private func readAliasBeforeColumn(_ state: inout SqlParserState) -> String? {
 private func parseInto(_ state: inout SqlParserState, into node: inout SelectNode) {
   state.advance()
   if ["TEMP", "TEMPORARY", "UNLOGGED"].contains(state.word) && state.isName(at: 1) { state.advance() } // PostgreSQL
-  if state.isWord("TABLE") && state.isName(at: 1) { state.advance() }
+  _ = state.skipWord("TABLE")
   node.into = parseExpressionList(&state)
 }
 
 private extension SqlParserState {
-  var isHierarchy: Bool { isWord("START") && isWord("WITH", at: 1) || isWord("CONNECT") && isWord("BY", at: 1) }
+  /// Whether `START WITH` stands here. Behind a query, `START` can also begin the next statement.
+  var isStart: Bool { isWord("START") && isWord("WITH", at: 1) }
 }
 
 /// Reads `START WITH … CONNECT BY …`. The two parts can stand in any order.
@@ -237,7 +242,7 @@ private func parseHierarchy(_ state: inout SqlParserState) -> SqlHierarchy {
 }
 
 private func parseStart(_ state: inout SqlParserState) -> SqlExpression? {
-  guard state.isWord("START") && state.isWord("WITH", at: 1) else { return nil }
+  guard state.isStart else { return nil }
   state.advance(by: 2)
   return parseExpression(&state)
 }
@@ -254,10 +259,7 @@ private func parseEnd(_ state: inout SqlParserState, into node: inout SelectNode
   while parseLimit(&state, into: &node) {}
   if node.into.isEmpty && state.isWord("INTO") { parseInto(&state, into: &node) } // MySQL
   if state.isWord("FOR") && (state.isWord("XML", at: 1) || state.isWord("JSON", at: 1)) { node.format = readFormat(&state) }
-  if state.isWord("OPTION") && state.kind(at: 1) == .leftParen { // Hints to the optimizer in SQL Server
-    state.advance()
-    state.skipGroup()
-  }
+  if state.skipWord("OPTION") { state.skipGroup() } // Hints to the optimizer in SQL Server
 }
 
 func parseOrderByList(_ state: inout SqlParserState) -> [OrderByItem] {
@@ -286,7 +288,7 @@ private func parseLimit(_ state: inout SqlParserState, into node: inout SelectNo
   case "OFFSET" where node.offset == nil:
     state.advance()
     node.offset = parseExpression(&state)
-    if !state.skipWord("ROWS") { _ = state.skipWord("ROW") }
+    _ = state.skipWord("ROWS") || state.skipWord("ROW")
   case "FETCH" where node.limit == nil && (state.isWord("FIRST", at: 1) || state.isWord("NEXT", at: 1)): parseFetch(&state, into: &node)
   default: return false
   }
@@ -323,8 +325,8 @@ private extension SqlParserState {
   }
 
   mutating func skipTies() -> Bool {
-    guard isWord("WITH") && isWord("TIES", at: 1) else { return false }
-    advance(by: 2)
+    guard skipWord("WITH") else { return false }
+    expectWord("TIES")
     return true
   }
 }

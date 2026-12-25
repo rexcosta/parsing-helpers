@@ -48,8 +48,10 @@ private func parseSign(_ state: inout SqlParserState) -> SqlExpression? {
 }
 
 private func parsePrefixWord(_ state: inout SqlParserState) -> SqlExpression? {
-  let isType = state.isWord("BINARY") && state.kind(at: 1) == .leftParen // `CONVERT(BINARY(16), a)`
-  return state.isPrefix && !isType ? parsePrefix(&state, state.word, .sign) : nil
+  let isBinary = state.isWord("BINARY") // of MySQL. The others are of Oracle.
+  let isType = isBinary && state.kind(at: 1) == .leftParen // `CONVERT(BINARY(16), a)`
+  guard [.ansi, isBinary ? .mysql : .oracle].contains(state.dialect), state.isPrefix, !isType else { return nil }
+  return parsePrefix(&state, state.word, .sign)
 }
 
 /// Reads `NEXT VALUE FOR sequence`.
@@ -121,17 +123,17 @@ private func parseTypedText(_ state: inout SqlParserState) -> SqlExpression? {
   return .cast(text, type, state.range(from: first))
 }
 
-/// Whether `INTERVAL` is no name here: a text follows, or a value with a unit behind it.
+/// Whether `INTERVAL` is no name here: a text follows or, in standard SQL and MySQL, any value with a unit behind it.
 private func isInterval(_ state: SqlParserState) -> Bool {
   if case .stringLiteral = state.kind(at: 1) { return true }
   var offset = 1, isBehindOperand = false
-  guard state.isOperand(at: offset) else { return false }
+  guard state.dialect == .ansi || state.dialect == .mysql, state.isOperand(at: offset) else { return false }
   for _ in 0..<20 { // The value is short. Without a limit, a long sum of columns with this name would take very long.
     switch state.kind(at: offset) {
     case .comma, .rightParen, .rightBracket, .semicolon, .eof: return false
     case .identifier, .keyword:
       if isBehindOperand && state.unitLength(at: offset) > 0 { return true }
-      guard state.isName(at: offset) else { return false }
+      guard state.isName(at: offset) && !state.isWord("INTERVAL", at: offset) || state.isWord("NULL", at: offset) else { return false }
       isBehindOperand = true
     default:
       isBehindOperand = state.isOperand(at: offset) && ![.plus, .minus, .tilde].contains(state.kind(at: offset))

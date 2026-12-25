@@ -36,7 +36,7 @@ struct SqlNestingACTests {
     ("SELECT ", "a[", "1", "]"),
     ("SELECT ", "INTERVAL (", "1", ") DAY"),
     ("SELECT ", "EXTRACT(DAY FROM ", "1", ")"),
-    ("SELECT ", "f(SELECT ", "1", ")"),
+    ("SELECT ", "ARRAY(SELECT ", "1", ")"),
     ("SELECT ", "f(1 ORDER BY ", "1", ")"),
     ("SELECT ", "f(1) FILTER (WHERE ", "1", ")"),
     ("SELECT ", "f(1) OVER (ORDER BY ", "1", ")"),
@@ -133,6 +133,13 @@ struct SqlNestingACTests {
     #expect(SqlParser().parse("SELECT \(group); SELECT \(group)").diagnostics.errors.map(\.code) == [code, code])
   }
 
+  @Test("AC-EDG-007: an expression has a report of its own, whatever stands before it or in it")
+  func edg007_otherMessages() {
+    let chain = rep(" + 1", 5_000), code = SqlDiagnosticCode.depthLimitExceeded.rawValue
+    #expect(SqlParser().parse("SELECT f(1\(chain)), f(1\(chain))").diagnostics.errors.map(\.code) == [code, code])
+    #expect(SqlParser().parse("SELECT f(a = NULL)\(chain)").diagnostics.errors.map(\.code) == [code])
+  }
+
   @Test("AC 6.2: 1,000 nested parentheses parse completely")
   func ac62_parentheses() {
     let result = SqlParser().parse("SELECT " + rep("(", 1_000) + "1" + rep(")", 1_000))
@@ -154,6 +161,7 @@ struct SqlNestingACTests {
     for group in [parentheses, chain] {
       #expect(SqlParser().parse("SELECT \(group), \(group) + \(group)").diagnostics.errors.isEmpty)
     }
+    #expect(SqlParser().parse("SELECT * FROM (a JOIN b)" + rep(", (a JOIN b)", 3_000)).diagnostics.errors.isEmpty)
   }
 
   @Test("AC 6.2: a long chain leaves less room for other nesting, because freeing the chain needs stack too")
@@ -236,6 +244,45 @@ struct SqlNestingACTests {
     let result = SqlParser().parse("SELECT f(1" + rep(" + 1", 5_000) + ") + 1 + 2 AS a, b FROM t")
     #expect(result.diagnostics.errors.map(\.code) == [SqlDiagnosticCode.depthLimitExceeded.rawValue])
     #expect(result.statements.map(SqlText.statement) == ["SELECT {{F() + 1} + 2} AS a, b FROM t"])
+    let source = "SELECT f(1" + rep(" + 1", 5_000) + ")"
+    guard case .expr(let chain, _)? = firstSelect(SqlParser().parse(source + rep(" + 1", 500)))?.columns.first,
+      case .expr(.functionCall("F", let arguments, _, _), _)? = firstSelect(SqlParser().parse(source))?.columns.first
+    else { Issue.record("wrong tree"); return }
+    #expect(operands(of: chain, "+").count == 501)
+    #expect(arguments.map { [$0.range.start.offset, $0.range.end.offset] } == [[9, source.utf8.count - 1]])
+  }
+
+  /// The longest chain of ` + 1` behind `source` that parses without an error.
+  private func longestChain(behind source: String) -> Int {
+    var fitting = 0, tooLong = 4_000
+    while tooLong - fitting > 1 {
+      let count = (fitting + tooLong) / 2
+      if SqlParser().parse("SELECT " + source + rep(" + 1", count)).diagnostics.hasErrors { tooLong = count } else { fitting = count }
+    }
+    return fitting
+  }
+
+  /// The tree has the levels of both, and freeing it takes stack for each of them.
+  @Test("AC 6.2: a chain of 1,000 operators parses completely, but the levels in its first operand count too", arguments: [
+    ("(", ")", 1), ("f(", ")", 1), ("f(", ", 2)", 1), ("f(1 ORDER BY ", ")", 2),
+  ])
+  func ac62_levelsBeforeAChain(open: String, close: String, levels: Int) {
+    let chain = longestChain(behind: "1")
+    #expect(chain >= 1_000)
+    #expect(longestChain(behind: rep(open, 20) + "1" + rep(close, 20)) <= chain - 20 * levels)
+  }
+
+  @Test("AC 6.2: a chain of OR counts as 99 levels with 100 operands, but as 9 with 200")
+  func ac62_levelsOfAChain() {
+    let chain = longestChain(behind: "(1)")
+    #expect(chain - longestChain(behind: "(1" + rep(" OR 1", 99) + ")") == 99)
+    #expect(chain - longestChain(behind: "(1" + rep(" OR 1", 199) + ")") == 9)
+  }
+
+  @Test("AC 6.2: a long chain of AND, OR or || counts as few levels")
+  func ac62_nestedLongChains() {
+    let source = (0..<40).reduce("1") { inner, _ in "(" + inner + rep(" OR 1", 100) + ")" }
+    #expect(SqlParser().parse("SELECT " + source).diagnostics.errors.isEmpty)
   }
 
   /// Both take little stack to read, but the tree has as many levels as both together.

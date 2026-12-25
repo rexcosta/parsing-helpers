@@ -36,13 +36,16 @@ struct SqlTokenTests {
   @Test("AC 1.4: escapes in PostgreSQL, only behind an E", arguments: [
     (#"\'"#, "'"), (#"\\"#, "\\"), (#"\b"#, "\u{8}"), (#"\f"#, "\u{C}"), (#"\n"#, "\n"), (#"\r"#, "\r"), (#"\t"#, "\t"), (#"\d"#, "d"),
     (#"\é"#, "é"), (#"\x41"#, "A"), (#"\xc3\xA9"#, "é"), (#"\101"#, "A"), (#"\0601"#, "01"), (#"\u00e9"#, "é"), (#"\U0001F600"#, "😀"), (#"\x-"#, "x-"),
+    (#"\7"#, "\u{7}"), (#"\18"#, "\u{1}8"), (#"\u0041\u0042"#, "AB"), (#"\ud83d\ude00"#, "😀"),
   ])
   func postgresEscapes(escape: String, character: String) {
     #expect(string("E'é\(escape)-'", .postgresql) == "é\(character)-")
     if escape != #"\'"# { #expect(string("'é\(escape)-'", .postgresql) == "é\(escape)-") }
   }
 
-  @Test("AC 1.4: a code that is no character stays as it is, with an error", arguments: [#"\u12"#, #"\ud83d"#, #"\U00110000"#, #"\xff"#])
+  @Test("AC 1.4: a code that is no character stays as it is, with an error", arguments: [
+    #"\u12"#, #"\ud83d"#, #"\U00110000"#, #"\xff"#, #"\ud83d\u0041"#, #"\ud83d\u12"#, #"\ud83dxude00"#, #"\ud83d\\de00"#,
+  ])
   func invalidEscapes(escape: String) {
     let result = SqlParser(dialect: .postgresql).parseExpression("E'é\(escape)-'")
     guard case .stringLiteral(let text, _)? = result.expression else { Issue.record("no text"); return }
@@ -65,6 +68,8 @@ struct SqlTokenTests {
     let result = SqlParser(dialect: dialect).parseExpression(#"U&'a\00g0'"#)
     #expect(result.expression.map(SqlText.expression) == #"'a\00g0'"#)
     #expect(result.diagnostics.map(\.code) == [SqlDiagnosticCode.invalidEscapeSequence.rawValue])
+    #expect(SqlParser(dialect: dialect).parseExpression(#"U&'\0061'"#).diagnostics.isEmpty)
+    #expect(SqlParser(dialect: dialect).parseExpression("U&\"a").diagnostics.map(\.code) == [SqlDiagnosticCode.unterminatedQuotedIdentifier.rawValue])
     #expect(kinds("U&'x'", .mysql) == [.identifier("U"), .bitwiseAnd, .stringLiteral("x")])
   }
 
@@ -77,18 +82,28 @@ struct SqlTokenTests {
   }
 
   @Test("AC 1.4: a text that is not closed gives an error", arguments: [
-    ("'a", SqlDialect.ansi), ("\"a", .mysql), ("E'a", .postgresql), ("N'a", .sqlServer), ("q'[a", .oracle), ("q'[a]", .oracle), ("q'", .oracle), ("'a\\", .mysql),
+    ("'a", SqlDialect.ansi), ("\"a", .mysql), ("E'a", .postgresql), ("E'\\x4", .postgresql), ("N'a", .sqlServer), ("q'[a", .oracle), ("q'[a]", .oracle), ("q'", .oracle), ("'a\\", .mysql),
   ])
   func notClosed(source: String, dialect: SqlDialect) {
     let result = SqlParser(dialect: dialect).parseExpression(source)
     #expect(result.diagnostics.map(\.code) == [SqlDiagnosticCode.unterminatedString.rawValue])
     #expect(SqlParser(dialect: dialect).tokenize(source).map(\.text) == [source, ""])
+    #expect(kinds("E'\\ud83d", .postgresql) == [.stringLiteral("\\ud83d")])
+  }
+
+  @Test("AC 1.2: the lines in a text count")
+  func linesInTexts() {
+    for (dialect, start) in [(SqlDialect.ansi, "'"), (.mysql, "'\\\n"), (.postgresql, "E'\\\n"), (.oracle, "q'[")] {
+      let source = start + "a\nb\r\nc\rd" + (dialect == .oracle ? "]'" : "'") + " e"
+      let position = SqlParser(dialect: dialect).tokenize(source).dropLast().last?.range.start
+      #expect(position?.line == (start.contains("\n") ? 4 : 3) && position?.offset == source.utf8.count - 1)
+    }
   }
 
   @Test("AC 1.1: bits", arguments: dialects)
   func bits(dialect: SqlDialect) {
     #expect(kinds("b'101' B''", dialect) == [.bitLiteral("101"), .bitLiteral("")])
-    #expect(kinds("b'x'", dialect) == [.identifier("b"), .stringLiteral("x")])
+    #expect(kinds("b'x' b'12'", dialect) == [.identifier("b"), .stringLiteral("x"), .identifier("b"), .stringLiteral("12")])
   }
 
   // MARK: - Numbers
@@ -108,6 +123,7 @@ struct SqlTokenTests {
       .integerLiteral("1"), .keyword("ELSE"), .integerLiteral("2"), .identifier("e"), .decimalLiteral("3."), .identifier("e"), .minus, .identifier("a"),
     ])
     #expect(kinds("0b12 0x 0", .ansi) == [.integerLiteral("0"), .identifier("b12"), .integerLiteral("0"), .identifier("x"), .integerLiteral("0")])
+    #expect(kinds("1b1 1x1", .ansi) == [.integerLiteral("1"), .identifier("b1"), .integerLiteral("1"), .identifier("x1")])
     #expect(kinds("(0x)", .sqlServer) == [.leftParen, .hexLiteral("0x"), .rightParen]) // no bytes
   }
 
@@ -116,7 +132,14 @@ struct SqlTokenTests {
     #expect(kinds("1_000_000 1_0.2_5 0xFF_FF 0o17", .postgresql) == [
       .integerLiteral("1_000_000"), .decimalLiteral("1_0.2_5"), .hexLiteral("0xFF_FF"), .integerLiteral("0o17"),
     ])
+    #expect(kinds("1e1_0", .postgresql) == [.decimalLiteral("1e1_0")])
     #expect(kinds("1__0 1_", .postgresql) == [.integerLiteral("1"), .identifier("__0"), .integerLiteral("1"), .identifier("_")])
+  }
+
+  @Test("AC 1.1: an amount of money in SQL Server")
+  func money() {
+    #expect(kinds("$1.50 -$2 $action", .sqlServer) == [.decimalLiteral("$1.50"), .minus, .decimalLiteral("$2"), .namedParam("action")])
+    #expect(kinds("$1", .postgresql) == [.numberedParam("$1")])
   }
 
   @Test("In MySQL a name can begin with digits")
@@ -124,6 +147,7 @@ struct SqlTokenTests {
     #expect(kinds("2020_sales 1a 1e5 1ea 0xg 5", .mysql) == [
       .identifier("2020_sales"), .identifier("1a"), .decimalLiteral("1e5"), .identifier("1ea"), .identifier("0xg"), .integerLiteral("5"),
     ])
+    #expect(kinds("1.5a", .mysql) == [.decimalLiteral("1.5"), .identifier("a")])
   }
 
   // MARK: - Names
@@ -134,6 +158,13 @@ struct SqlTokenTests {
     #expect(kinds("#temp ##all a#b", .sqlServer) == [.identifier("#temp"), .identifier("##all"), .identifier("a#b")])
     #expect(kinds("a#b", .oracle) == [.identifier("a#b")])
     #expect(kinds("a#b", .postgresql) == [.identifier("a"), .otherOperator("#"), .identifier("b")])
+    #expect(kinds("a#b", .ansi) == [.identifier("a"), .unknown("#"), .identifier("b")])
+  }
+
+  @Test("AC 2.5: GO is a name, but not in SQL Server", arguments: dialects)
+  func go(dialect: SqlDialect) {
+    #expect(kinds("go, GO", dialect) == (dialect == .sqlServer
+      ? [.batchSeparator, .comma, .batchSeparator] : [.identifier("go"), .comma, .identifier("GO")]))
   }
 
   @Test("AC 1.1: numbers and names of parameters")
@@ -143,6 +174,8 @@ struct SqlTokenTests {
     #expect(kinds("a[1:2]", .postgresql) == [
       .identifier("a"), .leftBracket, .integerLiteral("1"), .otherOperator(":"), .integerLiteral("2"), .rightBracket,
     ])
+    #expect(kinds(":(", .ansi) == [.otherOperator(":"), .leftParen]) // Without a name behind it, a sign is no parameter.
+    #expect(kinds("@ 1 $ a", .ansi) == [.unknown("@"), .integerLiteral("1"), .unknown("$"), .identifier("a")])
   }
 
   // MARK: - Signs
@@ -184,6 +217,22 @@ struct SqlTokenTests {
     ])
   }
 
+  @Test("AC 1.1: signs of PostgreSQL that do not stand apart")
+  func signsTogether() {
+    let a = SqlTokenKind.identifier("a"), b = SqlTokenKind.identifier("b")
+    #expect(kinds("a@--b\na", .postgresql) == [a, .otherOperator("@"), a])
+    #expect(kinds("a<@b a=@ b", .postgresql) == [a, .lessThanAt, b, a, .otherOperator("=@"), b])
+    #expect(kinds("a=?||'%'", .postgresql) == [a, .equals, .questionMark, .doublePipe, .stringLiteral("%")])
+    #expect(kinds("a?|b", .sqlite) == [a, .questionMark, .bitwiseOr, b])
+  }
+
+  @Test("AC 1.4: a $ that begins no text")
+  func noDollarQuotes() {
+    let a = SqlTokenKind.identifier("a"), dollar = SqlTokenKind.unknown("$")
+    #expect(kinds("$a-b$ $a", .postgresql) == [dollar, a, .minus, .identifier("b$"), dollar, a])
+    #expect(kinds("$a$ $ $a$ a", .postgresql) == [.stringLiteral(" $ "), a])
+  }
+
   @Test("AC 1.1: signs that only one dialect has")
   func signsOfOneDialect() {
     #expect(kinds("!a != b", .mysql) == [.otherOperator("!"), .identifier("a"), .notEquals, .identifier("b")])
@@ -216,6 +265,7 @@ struct SqlTokenTests {
         ? [.quotedIdentifier("a")] : [.leftBracket, .identifier("a"), .rightBracket]))
     }
     #expect(kinds("[a]]b]", .sqlServer) == [.quotedIdentifier("a]b")])
+    #expect(kinds("[a]]", .sqlite) == [.quotedIdentifier("a"), .rightBracket])
   }
 
   // MARK: - Comments and blanks

@@ -53,7 +53,7 @@ struct SqlRangeTests {
     (.postgresql, "a IS NOT DISTINCT FROM b, c NOTNULL, d NOT IN (1, 2), e IN (SELECT 1), f NOT BETWEEN 1 AND 2, g ILIKE h ESCAPE i, DATE '1', INTERVAL '1' DAY"),
     (.ansi, "CASE a WHEN 1 THEN b ELSE c END, CAST(d AS int), EXTRACT(YEAR FROM e), TRIM(BOTH 'f' FROM g), COUNT(DISTINCT h), (SELECT i), EXISTS (SELECT j)"),
     (.ansi, "SUM(a) FILTER (WHERE b > 1) OVER (w PARTITION BY c ORDER BY d DESC NULLS LAST ROWS BETWEEN 1 PRECEDING AND CURRENT ROW EXCLUDE TIES)"),
-    (.ansi, "LISTAGG(a, ',') WITHIN GROUP (ORDER BY b), LAG(c) IGNORE NULLS OVER w, NEXT VALUE FOR d.e, xmlforest(f AS g), h => 1"),
+    (.ansi, "LISTAGG(a, ',') WITHIN GROUP (ORDER BY b), LAG(c) IGNORE NULLS OVER w, NEXT VALUE FOR d.e, xmlforest(f AS g), i(h => 1)"),
     (.mysql, "GROUP_CONCAT(a ORDER BY b SEPARATOR ';'), MATCH (c) AGAINST ('d' IN BOOLEAN MODE), 'e' 'f', INTERVAL g + 1 HOUR, BINARY h, @i := j"),
     (.oracle, "PRIOR a, b.c(+), :new.d, 0xFF, X'0a', B'1', e.*, NOT f"),
   ])
@@ -84,7 +84,8 @@ struct SqlRangeTests {
     "SELECT SUM(a) OVER (ORDER BY  ROWS  )", "SELECT f(a ORDER BY  )", "SELECT f(a) FILTER (WHERE  )", "SELECT f(a AS  )", "SELECT (a).  ", "SELECT INTERVAL '1' + ",
     "SELECT a FROM t JOIN  ON  ", "SELECT a FROM t,  , (  ) JOIN  ", "SELECT a FROM f(  ) b(  ), LATERAL  (  )", "SELECT a FROM (t JOIN  ) JOIN  ON  ON  ",
     "SELECT TOP 5  INTO  FROM a START WITH  CONNECT BY  ", "SELECT a FETCH FIRST  ROWS  ", "(  )", "(SELECT a) LIMIT  ,  ", "WITH a AS (  ) (  ) UNION  ", "SELECT a FROM t ORDER BY  , b LIMIT  ", "SELECT a FROM t ORDER BY  DESC, b  ", "SELECT a UNION  ", "WITH  AS (  ) SELECT  ", "UPDATE t SET a =  WHERE  ",
-    "INSERT INTO t VALUES (1,  ), (  )", "DELETE FROM t WHERE  ", "  ", "CREATE TABLE t (a INT DEFAULT  , b  )", "SELECT NEXT VALUE FOR  ", "a  ",
+    "SELECT a UNION ORDER BY b", "WITH a AS | (SELECT 1) SELECT 2", "WITH , b(c) AS (SELECT 1) SELECT 2", "SELECT (SELECT a UNION / b)",
+    "UPDATE t SET  = 1", "UPDATE t SET a = 1, / 2", "INSERT INTO t VALUES (1,  ), (  )", "DELETE FROM t WHERE  ", "  ", "CREATE TABLE t (a INT DEFAULT  , b  )", "SELECT NEXT VALUE FOR  ", "a  ",
   ])
   func missingParts(source: String) {
     #expect(Self.mistakes(source, .postgresql, atLeast: 0) == [])

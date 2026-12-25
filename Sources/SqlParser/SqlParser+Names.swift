@@ -21,7 +21,9 @@ private let clausePairs: [String: Set<String>] = [
 ]
 
 /// The same with a `(` as the next token.
-private let groupWords: Set<String> = ["PIVOT", "UNPIVOT", "PARTITION", "SAMPLE", "OPTION"]
+private let groupWords: [SqlDialect: Set<String>] = [
+  .mysql: ["PARTITION"], .oracle: ["PARTITION", "PIVOT", "SAMPLE", "UNPIVOT"], .sqlServer: ["OPTION", "PIVOT", "UNPIVOT"],
+]
 
 /// The clause words that can begin an operand. Others can too, but only as the name of a function: `LEFT(a, 1)`.
 private let operandWords: Set<String> = ["NOT", "CASE", "NULL", "TRUE", "FALSE"]
@@ -33,9 +35,16 @@ extension SqlParserState {
   func isName(at offset: Int) -> Bool {
     switch kind(at: offset) {
     case .quotedIdentifier: true
-    case .identifier, .keyword: !reservedWords.contains(word(at: offset))
+    case .identifier, .keyword: !reservedWords.contains(word(at: offset)) || isLikeName(at: offset)
     default: false
     }
+  }
+
+  /// SQLite has columns and a function with the name `like`. Before a text it is the operator, whose first value is missing.
+  private func isLikeName(at offset: Int) -> Bool {
+    guard dialect == .sqlite && isWord("LIKE", at: offset) else { return false }
+    if case .stringLiteral = kind(at: offset + 1) { return false }
+    return true
   }
 
   /// Whether an alias without `AS` stands `offset` places on. In MySQL and SQL Server it can be a text.
@@ -50,10 +59,15 @@ extension SqlParserState {
   /// Whether the word there goes on with the query, or begins the next statement.
   private func beginsClause(at offset: Int) -> Bool {
     let word = word(at: offset)
-    if word == "WINDOW" { return isWord("AS", at: offset + 2) } // Without a window behind it, it is a name.
+    if word == "WINDOW" { return isWindowClause(at: offset) }
     if clausePairs[word]?.contains(self.word(at: offset + 1)) == true { return true }
-    if groupWords.contains(word) && kind(at: offset + 1) == .leftParen { return true }
-    return clauseWords.contains(word) || isFirstInLine(at: offset) && statementWords.contains(word)
+    if groupWords[dialect]?.contains(word) == true && kind(at: offset + 1) == .leftParen { return true }
+    return clauseWords.contains(word) || isFirstInLine(at: offset) && isStatementWord(at: offset)
+  }
+
+  /// Whether `WINDOW a AS` stands there. Otherwise `WINDOW` is a name.
+  func isWindowClause(at offset: Int = 0) -> Bool {
+    isWord("WINDOW", at: offset) && isName(at: offset + 1) && isWord("AS", at: offset + 2)
   }
 
   /// Whether the word here stands before its operand, and is not a name of its own as in `prior + 1`.
@@ -73,7 +87,7 @@ extension SqlParserState {
   }
 
   /// The word, name or text at the current position without its quotes. Nil if there is none.
-  private var nameText: String? {
+  var nameText: String? {
     switch currentKind {
     case .identifier, .keyword: currentToken.text
     case .quotedIdentifier(let name), .stringLiteral(let name): name
@@ -110,7 +124,7 @@ extension SqlParserState {
   mutating func readName(_ description: String = "a name") -> String? {
     var name: String
     switch currentKind {
-    case .namedParam where currentToken.text.hasPrefix("@"): name = advance().text // A table variable in SQL Server
+    case .namedParam: name = advance().text // A table variable in SQL Server, or a parameter in a script
     case .stringLiteral(let text), .quotedIdentifier(let text): // SQLite allows a text, and `"users"` is one in MySQL.
       name = quotedPart(text)
       advance()
@@ -144,7 +158,9 @@ extension SqlParserState {
 
   /// Reads `AS name` or only `name`. Nil if there is no alias.
   mutating func readAlias() -> String? {
-    guard skipWord("AS") else { return isAlias() ? readColumnName() : nil }
+    let hasWord = skipWord("AS")
+    if case .stringLiteral = currentKind, [.oracle, .postgresql].contains(dialect) { reportMissing("a name") }
+    guard hasWord else { return isAlias() ? readColumnName() : nil }
     // In `1 AS FROM t`, the name is missing. In `1 AS from, 2` it is not.
     guard !reservedWords.contains(word) || isWord("FROM", at: 1) || [.comma, .rightParen, .semicolon, .eof].contains(kind(at: 1)) else {
       reportMissing("a name")

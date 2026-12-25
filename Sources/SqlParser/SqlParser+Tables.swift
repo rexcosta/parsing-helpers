@@ -86,7 +86,7 @@ private func parseJoinType(_ state: inout SqlParserState) -> (JoinType, isNatura
   }
   state.advance()
   if type == .left || type == .right || type == .full { _ = state.skipWord("OUTER") }
-  if ["LOOP", "HASH", "MERGE", "REMOTE"].contains(state.word) && state.isWord("JOIN", at: 1) { state.advance() } // A hint in SQL Server
+  if ["LOOP", "HASH", "MERGE", "REMOTE"].contains(state.word) { state.advance() } // A hint in SQL Server
   state.expectWord("JOIN")
   return (type, isNatural)
 }
@@ -126,7 +126,7 @@ private extension TableRef {
 /// Reads a table, a query or a function, with its alias. Only picks the function for the case at hand, because it is on the
 /// stack once per nesting level.
 private func parseTable(_ state: inout SqlParserState) -> TableRef {
-  if state.dialect == .postgresql && state.isWord("ONLY") && (state.isName(at: 1) || state.kind(at: 1) == .leftParen) { state.advance() }
+  if state.dialect == .postgresql { _ = state.skipWord("ONLY") }
   if state.currentKind == .leftParen { return state.isQuery(at: 1) ? parseDerivedTable(&state) : parseJoinedTable(&state) }
   return state.isWord("LATERAL") && isLateral(state) ? parseLateral(&state) : parseNamedTable(&state)
 }
@@ -158,6 +158,9 @@ private func parseJoinedTable(_ state: inout SqlParserState) -> TableRef {
   let table = parseTable(&state), joins = parseJoins(&state)
   state.depth -= 1
   state.closeGroup(group)
+  if joins.isEmpty, case .subquery(let query, nil, _) = table { // The alias in `((SELECT 1)) a` is that of the query.
+    return parseAlias(&state, from: first) { .subquery(query, alias: $0, $1) }
+  }
   if joins.isEmpty && !state.isAlias() && !state.isWord("AS") { return table }
   return parseAlias(&state, from: first) { .joined(table, joins, alias: $0, $1) }
 }
@@ -195,7 +198,6 @@ private func parseAlias(_ state: inout SqlParserState, from first: Int, _ table:
   let named = table(alias, state.range(from: first))
   guard alias != nil && state.currentKind == .leftParen else { return named }
   let columns = state.readColumnAliases()
-  state.skipTableHints()
   return .renamed(named, columns, state.range(from: first))
 }
 
@@ -217,7 +219,7 @@ private extension SqlParserState {
       guard let name = readColumnName() else { continue }
       let type = isName ? readType(length: typeLength) : nil
       if case .stringLiteral = currentKind { advance() }
-      if isWord("AS") && isWord("JSON", at: 1) { advance(by: 2) }
+      if skipWord("AS") { expectWord("JSON") }
       columns.append(SqlColumnAlias(name: name, type: type, range: range(from: first)))
     } while skip(.comma)
     closeGroup(group)
@@ -227,6 +229,7 @@ private extension SqlParserState {
   /// Whether `(NOLOCK)` stands there, and not the arguments of a function.
   func isLockHint(at offset: Int) -> Bool {
     kind(at: offset) == .leftParen && lockHints.contains(word(at: offset + 1)) && [.comma, .rightParen].contains(kind(at: offset + 2))
+      && [.sqlServer, .ansi].contains(dialect)
   }
 
   var isLockHint: Bool { isLockHint(at: 0) }

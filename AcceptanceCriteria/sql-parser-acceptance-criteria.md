@@ -16,7 +16,7 @@ We are building a multi-dialect SQL parser in Swift that produces both lexer tok
 The lexer MUST produce tokens of the following categories:
 - **Keywords**: All reserved words per dialect (e.g., `SELECT`, `FROM`, `WHERE`, `JOIN`, `CREATE`, `GRANT`, `BEGIN`, `COMMIT`)
 - **Identifiers**: Unquoted names (`users`), quoted identifiers (`"column"`, `` `column` ``, `[column]`)
-- **Literals**: String (`'hello'`), numeric (`42`, `3.14`, `1.5e10`, `0xFF`), boolean (`TRUE`, `FALSE`), null (`NULL`), binary/blob (`X'FF'`, `0xDEAD`), bits (`B'101'`, `0b101`)
+- **Literals**: String (`'hello'`), numeric (`42`, `3.14`, `1.5e10`, `0xFF`, and the money of SQL Server: `$1.50`), boolean (`TRUE`, `FALSE`), null (`NULL`), binary/blob (`X'FF'`, `0xDEAD`), bits (`B'101'`, `0b101`)
 - **Operators**: Arithmetic (`+`, `-`, `*`, `/`, `%`), comparison (`=`, `!=`, `<>`, `<`, `>`, `<=`, `>=`), logical (`AND`, `OR`, `NOT`, `IS`, `LIKE`, `IN`, `BETWEEN`, `EXISTS`), bitwise (`&`, `|`, `^`, `~`, `<<`, `>>`), string concatenation (`||`, `+` in SQL Server)
 - **Dialect-specific operators** (added from review):
   - `<=>` — MySQL NULL-safe equality operator
@@ -104,7 +104,7 @@ The lexer MUST produce tokens of the following categories:
 - `SELECT` — including `DISTINCT`, `DISTINCT ON (...)` (PG), `ALL`, `TOP` (SQL Server), column aliases (`a AS b`, `a b`, and `b = a` in SQL Server), `*`, qualified `table.*`, and `INTO` with a new table or with variables
 - `FROM` — tables, subqueries, table-valued functions, `LATERAL` (PG), `CROSS APPLY`/`OUTER APPLY` (SQL Server), with an alias and names for the columns (`AS t (a, b)`, `AS t (a int, b text)`)
 - `JOIN` — `INNER`, `LEFT`/`RIGHT`/`FULL OUTER`, `CROSS`, `NATURAL`, `SELF`, with `ON` or `USING`, and in parentheses. In `a JOIN b JOIN c ON x ON y`, the second condition belongs to the first join
-- A comma between tables is a `CROSS JOIN`. It binds less than a join, so `a, b JOIN c ON x` joins `a` with `b JOIN c`. Only in SQLite both go from left to right
+- A comma between tables is a `CROSS JOIN`. It binds less than a join, so `a, b JOIN c ON x` joins `a` with `b JOIN c`. Only in SQLite both go from left to right. A comma before a join (`a, LEFT JOIN b ON x`) is an error, and the join goes on with `a`
 - Hints to the optimizer are read, but are not in the tree: `WITH (NOLOCK)`, `USE INDEX (a)`, `INDEXED BY a`, `INNER HASH JOIN`, `SQL_NO_CACHE`, `OPTION (RECOMPILE)`, `AS MATERIALIZED (...)`, and `ONLY` (PG)
 - `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` (with `ASC`/`DESC`/`NULLS FIRST`/`NULLS LAST`)
 - `LIMIT`/`OFFSET` (MySQL, PG, SQLite) in any order, `LIMIT 5, 10` with the offset first, `FETCH FIRST ... ROWS ONLY` (ANSI, Oracle, SQL Server), `TOP`. All of them give the same `limit` and `offset`; `PERCENT` and `WITH TIES` give a flag each
@@ -158,7 +158,7 @@ The lexer MUST produce tokens of the following categories:
 - Unary expressions: `-`, `+`, `NOT`, `~`; `PRIOR` and `CONNECT_BY_ROOT` (Oracle), `BINARY` (MySQL)
 - Parenthesized expressions
 - `*` is a whole column or a whole argument, and no part of an expression: `a * * b` gives an error
-- Function calls: `func(arg1, arg2)`, `func(DISTINCT x)`, `func(*)`, arguments with a name (`func(a => 1)`), a query as the only argument (`ANY (SELECT ...)`)
+- Function calls: `func(arg1, arg2)`, `func(DISTINCT x)`, `func(*)`, arguments with a name (`func(a => 1)`; nowhere else is `=>` an operator), a query (`func((SELECT ...), 1)`). Only `ALL`, `ANY`, `SOME`, `ARRAY`, `CURSOR`, `JSON_ARRAY`, `MULTISET`, `TABLE`, `THE` and `UNIQUE` can have one without parentheses of its own (`ANY (SELECT ...)`)
 - Aggregate functions: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `GROUP_CONCAT`/`STRING_AGG`/`LISTAGG`, with `ORDER BY` and `SEPARATOR` in the parentheses, and with `WITHIN GROUP (ORDER BY ...)` and `FILTER (WHERE ...)` behind them
 - Window functions: `func() OVER (PARTITION BY ... ORDER BY ... frame_clause)`, `func() OVER name` with the windows of the `WINDOW` clause, `IGNORE NULLS`. A frame has `ROWS`, `RANGE` or `GROUPS`, one or two bounds, and `EXCLUDE`
 - `CASE WHEN ... THEN ... ELSE ... END`
@@ -166,14 +166,14 @@ The lexer MUST produce tokens of the following categories:
 - `IN (list)`, `IN (subquery)`, `IN name` (SQLite). A list can be empty
 - `BETWEEN ... AND ...`
 - `LIKE`, `ILIKE` and `SIMILAR TO` (PG), `GLOB` and `MATCH` (SQLite), `REGEXP` and `RLIKE` (MySQL), with `ESCAPE`; `MATCH (...) AGAINST (...)` (MySQL)
-- `IS NULL`, `IS NOT NULL`, `ISNULL`, `NOTNULL`, `IS TRUE`, `IS DISTINCT FROM`
+- `IS NULL`, `IS NOT NULL`, `IS TRUE`, `IS DISTINCT FROM`; `ISNULL` and `NOTNULL` (PostgreSQL, SQLite, ANSI). What follows `IS NULL` or `IS TRUE` belongs to the whole test: `a IS TRUE = b` is `(a IS TRUE) = b`. In SQLite, `TRUE` is an operand as any other
 - `EXISTS (subquery)`
 - Scalar subqueries `(SELECT ...)`
 - Array subscript `arr[1]` and slice `arr[1:2]` (PG), a part of a value: `(expr).name`
 - JSON operators: `->`, `->>`, `#>`, `#>>` (PG), `->`, `->>` (MySQL 5.7+)
 - Type constructors: `ARRAY[...]`, `ROW(...)` and `(a, b)`, `INTERVAL '1 day'`, `INTERVAL '1' DAY`, `INTERVAL a + 1 DAY` (MySQL)
 - Words between the arguments of a function, each a unary expression with the word as its operator: `EXTRACT(YEAR FROM a)`, `SUBSTRING(a FROM 1 FOR 2)`, `TRIM(BOTH 'x' FROM a)`, `CONVERT(a USING utf8mb4)`
-- `COLLATE name`, `AT TIME ZONE expr`, `NEXT VALUE FOR name`
+- `COLLATE name`, `AT TIME ZONE expr`, `NEXT VALUE FOR name`, `a OPERATOR(public.=) b` (PG)
 - Two texts in a row are one text: always in MySQL, and if the second one is on a new line in ANSI, PostgreSQL and Oracle
 
 A word that is an operator, a function or a type in one place can be a name in another. It is a name if what follows does not go with it: `interval`, `date`, `array`, `match`, `mod`, `filter`, `over`, `binary`, `prior`.
@@ -182,7 +182,7 @@ A word that is an operator, a function or a type in one place can be a name in a
 
 | Dialects | Order |
 |---|---|
-| All | `:=` `=>` `+=`, then `OR`, `XOR`, `AND`, `NOT`, `IS`, comparisons (`=` `<` `<>`), tests (`IN` `BETWEEN` `LIKE` and the like), the operators below, `COLLATE` and `AT TIME ZONE`, a sign (`-a`), `::` and `[1]` |
+| All | `:=` `+=`, then `OR`, `XOR`, `AND`, `NOT`, `IS`, comparisons (`=` `<` `<>`), tests (`IN` `BETWEEN` `LIKE` and the like), the operators below, `AT TIME ZONE`, `COLLATE`, a sign (`-a`), `::` and `[1]` |
 | ANSI, Oracle | bits, then `+` `-` <code>&#124;&#124;</code>, then `*` `/` `%` |
 | PostgreSQL | <code>&#124;&#124;</code>, `->`, bits, `~` and all operators of its own, then `+` `-`, then `*` `/` `%`, then `^` (a power) |
 | MySQL | <code>&#124;</code>, then `&`, then `<<` `>>`, then `+` `-`, then `*` `/` `%` `DIV` `MOD`, then `^`, then `->`. <code>&#124;&#124;</code> is `OR`, and `&&` is `AND` |
@@ -227,10 +227,11 @@ public enum DataType: Sendable, Equatable {
 - A name is a word, or any text in quotes. The tree has it as it is written, but without the quotes: `SELECT Date FROM "My Data"` has the names `Date` and `My Data`. This is so in every dialect, also for a word that is a keyword in some of them
 - Only the names of functions that do not stand in quotes, privileges, and the words of `SHOW` are in capital letters
 - A name can have any number of parts: `db.schema.table`. The tree has them as one text with dots between. A part that has a dot itself stays in quotes (`"a.b".c`), so there is one way to read each name. In an expression, `a.b.c` is `.qualifiedIdentifier("a.b", "c")`
-- These words are names only in quotes: `SELECT`, `FROM`, `WHERE`, `GROUP`, `HAVING`, `ORDER`, `UNION`, `INTERSECT`, `EXCEPT`, `ON`, `AS`, `AND`, `OR`, `IN`, `IS`, `LIKE`, `BETWEEN`, `WHEN`, `THEN`, `ELSE`, `INTO`, `JOIN`, `USING`, `CREATE`, `DROP`, `ALTER`, `INSERT`, `UPDATE`, `DELETE`, `ALL`, `DISTINCT`, `NOT`, `NULL`. Behind a dot or `AS`, and in a list of columns, every word is a name
+- These words are names only in quotes: `SELECT`, `FROM`, `WHERE`, `GROUP`, `HAVING`, `ORDER`, `UNION`, `INTERSECT`, `EXCEPT`, `ON`, `AS`, `AND`, `OR`, `IN`, `IS`, `LIKE`, `BETWEEN`, `WHEN`, `THEN`, `ELSE`, `INTO`, `JOIN`, `USING`, `CREATE`, `DROP`, `ALTER`, `INSERT`, `UPDATE`, `DELETE`, `ALL`, `DISTINCT`, `NOT`, `NULL`. Behind a dot or `AS`, and in a list of columns, every word is a name. In SQLite, `like` is one wherever a name or a value is expected: `WHERE like = 1`, `like('a%', b)`
 - An alias without `AS` cannot be a word that goes on with the query (`LIMIT`, `LEFT`), or a word that begins a statement if it is the first one in its line
-- Where nothing but a name can stand, a text in quotes is one: `FROM 'users'`
-- The name of a table can also be a variable (`@rows`, SQL Server), or lie in another database (`users@remote`, Oracle)
+- Where nothing but a name can stand, a text in quotes is one: `FROM 'users'`. As an alias (`a AS 'x'`) it gives an error in Oracle and PostgreSQL
+- In the place of a table there can also be a variable (`@rows`, SQL Server) or a parameter (`:rows`). The name of a table can lie in another database (`users@remote`, Oracle)
+- Some words have a meaning in one dialect only: `PRIOR` and `CONNECT_BY_ROOT` before a value (Oracle), `BINARY` before a value, `HIGH_PRIORITY` and `SQL_CACHE` behind `SELECT` (MySQL), and `(NOLOCK)` (SQL Server). In ANSI they have it too. In the others they are names
 
 ---
 
@@ -443,7 +444,7 @@ public struct ExpressionResult: Sendable {
 | AC-GAP-004 | **No `PIVOT`/`UNPIVOT` (unscheduled)** — Placeholder `.pivot(PivotNode)` and `.unpivot(UnpivotNode)` cases exist in `FromClauseItem` enum; produce `ErrorNode` | Cross-tabulation queries unstructured |
 | AC-GAP-005 | **No `FOR UPDATE` / locking (P1)** — Deferred to P2; `ErrorNode` if encountered | Transaction analysis deferred |
 | AC-GAP-006 | **No `GROUPING SETS`/`ROLLUP`/`CUBE` (P1)** — Deferred to P2; `groupingKind: GroupingKind` enum field reserved in GROUP BY node | Analytical GROUP BY deferred |
-| AC-GAP-007 | **Rare forms of expressions** — `BETWEEN SYMMETRIC`, `KEEP (DENSE_RANK ...)`, `NTH_VALUE(...) FROM FIRST`, `JSON_OBJECT('a': b)`, `RETURNING` and `ON EMPTY` in JSON functions, `XMLELEMENT(NAME ...)`, `AT LOCAL` give an error. In SQLite, `a IS NULL + 1` is read as `(a IS NULL) + 1`, and not as `a IS (NULL + 1)` | The rest of the statement is read |
+| AC-GAP-007 | **Rare forms of expressions** — `BETWEEN SYMMETRIC`, `KEEP (DENSE_RANK ...)`, `NTH_VALUE(...) FROM FIRST`, `JSON_OBJECT('a': b)`, `RETURNING` and `ON EMPTY` in JSON functions, `XMLELEMENT(NAME ...)`, `LISTAGG(a, ',' ON OVERFLOW ...)`, `SUBSTRING(a SIMILAR b ESCAPE c)`, `NEXT VALUE FOR a OVER (...)`, `AT LOCAL`, `U&'a' UESCAPE 'b'`, `COLLATION FOR (a)`, `{d '2020-01-01'}` (MySQL, SQL Server) and `a@b` (Oracle) give an error. In SQLite, `a IS NULL + 1` is read as `(a IS NULL) + 1`, and not as `a IS (NULL + 1)` | In the parentheses of a function, only the rest of these is lost. Behind the others, the next statement is read |
 | AC-GAP-008 | **No procedural body parsing** — `BEGIN...END` stored as opaque `RawBodyNode` (a distinct node kind indicating intentionally unparsed content, NOT an `ErrorNode`). Top-level `BEGIN...END` anonymous blocks (Oracle PL/SQL, SQL Server T-SQL) are stored the same way. | Stored procedure refactoring requires separate parser |
 
 **Future Scope DDL (Tracked, Not P1):**
@@ -455,9 +456,9 @@ public struct ExpressionResult: Sendable {
 | `CREATE MATERIALIZED VIEW` / `REFRESH MATERIALIZED VIEW` | PostgreSQL, Oracle |
 | `CREATE EXTENSION` | PostgreSQL |
 
-**Queries:** `TABLE a` in the place of `SELECT * FROM a`, `INTO OUTFILE`, `SEARCH` and `CYCLE` behind a table of `WITH`, `GROUP BY a WITH ROLLUP` and `LOCK IN SHARE MODE` give an error, and the next statement is read.
+**Queries:** `TABLE a` in the place of `SELECT * FROM a`, `INTO OUTFILE`, `SEARCH` and `CYCLE` behind a table of `WITH`, `GROUP BY a WITH ROLLUP`, `GROUP BY ALL a`, `GROUP BY DISTINCT a`, `ORDER BY a USING <`, `LOCK IN SHARE MODE`, and in Oracle `MODEL` and `WITH FUNCTION` give an error, and the next statement is read.
 
-**Tables:** `JSON_TABLE(... COLUMNS (...))`, `XMLTABLE`, `ROWS FROM (...)`, `TABLESAMPLE`, `PARTITION (...)` and `FOR SYSTEM_TIME` give an error, and the next statement is read.
+**Tables:** `JSON_TABLE(... COLUMNS (...))`, `XMLTABLE`, `ROWS FROM (...)`, `TABLESAMPLE`, `SAMPLE (...)`, `PARTITION (...)`, `PARTITION BY (...)` behind a joined table (Oracle), `FOR SYSTEM_TIME` and `AS OF ...` give an error, and the next statement is read.
 
 ## 13. File Reader
 

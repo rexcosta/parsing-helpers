@@ -6,6 +6,16 @@ private let units: Set = [
   "DAY_MICROSECOND", "HOUR_MINUTE", "HOUR_SECOND", "HOUR_MICROSECOND", "MINUTE_SECOND", "MINUTE_MICROSECOND", "SECOND_MICROSECOND",
 ]
 
+private extension SqlTokenKind {
+  /// Whether it is a whole number or a text, as they stand in the parentheses of a type.
+  var isPlainValue: Bool {
+    switch self {
+    case .integerLiteral, .stringLiteral: true
+    default: false
+    }
+  }
+}
+
 extension SqlParserState {
   /// How many tokens the unit has that begins `offset` places on: 1 in `DAY`, 3 in `YEAR TO MONTH`. 0 if there is none.
   func unitLength(at offset: Int) -> Int {
@@ -19,17 +29,17 @@ extension SqlParserState {
   /// but 2 in `double precision`.
   var typeLength: Int {
     var length = 1
-    while kind(at: length) == .dot { length += 2 }
+    while kind(at: length) == .dot && isName(at: length + 1) { length += 2 }
     switch (word, word(at: 1)) {
     case ("NATIONAL", "CHAR"), ("NATIONAL", "CHARACTER"): length = isWord("VARYING", at: 2) ? 3 : 2
     case ("DOUBLE", "PRECISION"), ("BIT", "VARYING"), ("CHAR", "VARYING"), ("CHARACTER", "VARYING"), ("NCHAR", "VARYING"): length = 2
     case ("INTERVAL", _): length += unitLength(at: 1)
     default: break
     }
-    if kind(at: length) == .leftParen { length += groupLength(at: length) }
-    if word == "TIME" || word == "TIMESTAMP", ["WITH", "WITHOUT"].contains(word(at: length)) {
+    length += groupLength(at: length) // `(10, 2)`
+    if ["WITH", "WITHOUT"].contains(word(at: length)) {
       let zone = isWord("LOCAL", at: length + 1) ? length + 2 : length + 1
-      if isWord("TIME", at: zone) && isWord("ZONE", at: zone + 1) { length = zone + 2 }
+      if isWord("ZONE", at: zone + 1) { length = zone + 2 } // behind `TIME`
     }
     while kind(at: length) == .leftBracket, groupLength(at: length) > 0 { length += groupLength(at: length) }
     return length
@@ -44,13 +54,14 @@ extension SqlParserState {
 
   /// Reads the next `length` tokens as a type: `NUMERIC(10,2)`, `INT[]`. In capital letters, but not what stands in quotes.
   mutating func readType(length: Int) -> String {
-    guard isName, length > 0 else {
+    guard isName else {
       reportMissing("a type")
       return ""
     }
     var name = "", hasSpace = false
     for _ in 0..<length {
       let token = advance()
+      if token.kind.isPlainValue && currentKind.isPlainValue { reportMissing("','") } // `DECIMAL(10 2)`
       switch token.kind {
       case .keyword, .identifier, .quotedIdentifier, .integerLiteral:
         name += hasSpace ? " " : ""

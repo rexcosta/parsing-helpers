@@ -64,7 +64,10 @@ struct SqlParserState {
   var currentKind: SqlTokenKind { items[position].token.kind }
   var isAtEnd: Bool { position == items.count - 1 }
 
-  func kind(at offset: Int) -> SqlTokenKind { items[min(position + offset, items.count - 1)].token.kind }
+  /// The position `offset` places on, or that of the end of the text if it is nearer.
+  private func index(at offset: Int) -> Int { min(position + offset, items.count - 1) }
+
+  func kind(at offset: Int) -> SqlTokenKind { items[index(at: offset)].token.kind }
 
   /// The kind of the last token that was consumed. Nil at the beginning of the text.
   var previousKind: SqlTokenKind? { position == 0 ? nil : items[position - 1].token.kind }
@@ -75,11 +78,11 @@ struct SqlParserState {
   @discardableResult
   mutating func advance() -> SqlToken {
     let token = currentToken
-    if !isAtEnd { position += 1 }
+    advance(by: 1)
     return token
   }
 
-  mutating func advance(by count: Int) { position = min(position + count, items.count - 1) }
+  mutating func advance(by count: Int) { position = index(at: count) }
 
   /// Consumes the token if it is of this kind.
   mutating func skip(_ kind: SqlTokenKind) -> Bool {
@@ -91,12 +94,16 @@ struct SqlParserState {
   var start: SourcePosition { items[position].token.range.start }
 
   /// The end of the last token that was consumed.
-  var lastEnd: SourcePosition { position == 0 ? start : items[position - 1].token.range.end }
+  var lastEnd: SourcePosition { end(before: position) }
+
+  private func end(before position: Int) -> SourcePosition { position == 0 ? start : items[position - 1].token.range.end }
 
   /// From the token at `first` to the last one that was consumed. If there is none, a part is missing here. Then the range is
   /// empty and right behind the token before, so it lies inside of what that token belongs to.
-  func range(from first: Int) -> SourceRange {
-    SourceRange(start: position > first ? items[first].token.range.start : lastEnd, end: lastEnd)
+  ///
+  /// - Parameter hasStart: False if only the first part is missing. Then the range begins where that one should be.
+  func range(from first: Int, hasStart: Bool = true) -> SourceRange {
+    SourceRange(start: hasStart && position > first ? items[first].token.range.start : end(before: first), end: lastEnd)
   }
 
   /// From the start of `expression` to the last token that was consumed.
@@ -104,7 +111,7 @@ struct SqlParserState {
 
   /// How many tokens the group in parentheses or brackets has that begins `offset` places on. 0 if there is none.
   func groupLength(at offset: Int) -> Int {
-    let first = min(position + offset, items.count - 1)
+    let first = index(at: offset)
     return max(items[first].partner - first + 1, 0)
   }
 
@@ -113,7 +120,7 @@ struct SqlParserState {
   /// The word at the current position in capital letters, or "" if there is none.
   var word: String { items[position].word }
 
-  func word(at offset: Int) -> String { items[min(position + offset, items.count - 1)].word }
+  func word(at offset: Int) -> String { items[index(at: offset)].word }
 
   func isWord(_ word: String) -> Bool { items[position].word == word }
 
@@ -128,7 +135,7 @@ struct SqlParserState {
 
   /// Whether the token `offset` places on is the first one in its line.
   func isFirstInLine(at offset: Int = 0) -> Bool {
-    let index = min(position + offset, items.count - 1)
+    let index = index(at: offset)
     return index == 0 || items[index - 1].token.range.end.line < items[index].token.range.start.line
   }
 
@@ -210,11 +217,17 @@ struct SqlParserState {
     closeGroup(group)
   }
 
+  /// The word behind the group that begins at `opening`: `OVER` in `f(a) OVER (…)`. Empty if there is none.
+  func wordBehindGroup(_ opening: Int) -> String { isClosed(opening) ? word(at: items[opening].partner + 1 - position) : "" }
+
   /// Whether the parenthesis at `opening` has another one that closes it.
   func isClosed(_ opening: Int) -> Bool { items[opening].partner > opening }
 
+  /// Whether a statement can begin with the word there. In `comment.a` it is the name of a table.
+  func isStatementWord(at offset: Int = 0) -> Bool { statementWords.contains(word(at: offset)) && kind(at: offset + 1) != .dot }
+
   /// Whether the next statement begins here, though there is no `;` before it. In the middle of a line, some words need one.
-  var isNextStatement: Bool { statementWords.contains(word) && (isFirstInLine() || !["DESC", "START", "WITH"].contains(word)) }
+  var isNextStatement: Bool { isStatementWord() && (isFirstInLine() || !["DESC", "START", "WITH"].contains(word)) }
 
   /// Goes on to the end of the statement that began at `first`: a `;`, or a word that begins the next one.
   mutating func skipStatement(from first: Int) {
@@ -227,7 +240,7 @@ struct SqlParserState {
   /// Whether the current word begins a statement, and does not belong to the one that began with `firstWord`.
   private func beginsStatement(behind firstWord: String) -> Bool {
     let last = items[position - 1]
-    guard statementWords.contains(word), last.token.kind != .comma, !leadingWords.contains(last.word) else { return false }
+    guard isStatementWord(), last.token.kind != .comma, !leadingWords.contains(last.word) else { return false }
     if word == "SET" && ["ALTER", "INSERT", "MERGE", "UPDATE"].contains(firstWord) { return false }
     return isFirstInLine() || !ambiguousWords.contains(word)
   }
@@ -272,7 +285,7 @@ struct SqlParserState {
     }
     let end = skipOverlyDeepNesting().end
     height = 0
-    return .identifier("", SourceRange(start: start, end: max(end, expression.range.end)))
+    return .identifier("", SourceRange(start: start, end: end))
   }
 }
 

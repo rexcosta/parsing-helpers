@@ -19,6 +19,10 @@ struct SqlMistakeTests {
     ("COMMIT AND CHAIN\nSELECT 1", "COMMIT; ERROR(AND CHAIN); SELECT 1", "1:8 Unexpected 'AND'"),
     ("x (SELECT 1) y SELECT 2", "ERROR(x ( SELECT 1 ) y); SELECT 2", "1:1 Unexpected 'x'"),
     (")", "ERROR())", "1:1 Unexpected ')'"),
+    ("SELECT a operator () b", "SELECT a AS operator; ERROR(( ) b)", "1:19 Unexpected '('"),
+    ("UPDATE a b c SET d = 1\nSELECT 2", "ERROR(UPDATE a b c SET d = 1); SELECT 2", "1:12 Expected 'SET' before 'c'"),
+    ("SELECT a,\nUPDATE t SET b = 1", "SELECT a, ; UPDATE t SET b = 1", "2:1 Expected an expression before 'UPDATE'"),
+    ("SELECT a IN FROM t", "SELECT {a IN ()} FROM t", "1:13 Expected '(' before 'FROM'"),
     ("WITH a AS (SELECT 1) DELETE FROM t", "WITH a AS (SELECT 1) SELECT ; DELETE FROM t", "1:22 Expected 'SELECT' before 'DELETE'"),
   ])
   func nextStatement(source: String, tree: String, mistake: String) {
@@ -57,6 +61,17 @@ struct SqlMistakeTests {
     #expect(nodes.map(\.diagnostic) == result.diagnostics.errors)
   }
 
+  @Test("AC 3.1: a mistake in the same statement is why the rest does not fit")
+  func restBehindAMistake() {
+    #expect(read("SELECT (a b) c d e") == "SELECT (a) AS c; ERROR(d e) !! 1:11 Expected ')' before 'b'")
+    #expect(read("SELECT (1 2; SELECT 3)") == "SELECT (1); ERROR(2); SELECT 3; ERROR()) !! 1:11 Expected ')' before '2'; 1:22 Unexpected ')'")
+    #expect(mistakes("SELECT ;FROM a") == ["1:8 Expected an expression before ';'", "1:9 Unexpected 'FROM'"])
+    #expect(mistakes("WITH a (b c, d) SELECT 1") == ["1:11 Expected ')' before 'c'", "1:17 Expected 'AS' before 'SELECT'"])
+    let result = SqlParser().parse("SELECT (a b) = NULL c d") // The warning is not the reason.
+    guard case .error(let node)? = result.statements.last else { Issue.record("no error"); return }
+    #expect(result.diagnostics.map(\.severity) == [.error, .warning] && node.diagnostic == result.diagnostics.errors.first)
+  }
+
   @Test("Two queries in a row need no semicolon")
   func withoutSemicolon() {
     #expect(read("SELECT 1 SELECT a FROM t DELETE FROM u") == "SELECT 1; SELECT a FROM t; DELETE FROM u")
@@ -74,6 +89,7 @@ struct SqlMistakeTests {
     ("SELECT CAST(a INT)", "SELECT CAST(a AS INT)", "1:15 Expected 'AS' before 'INT'"),
     ("SELECT CAST(a AS)", "SELECT CAST(a AS )", "1:17 Expected a type before ')'"),
     ("WITH a (SELECT 1) SELECT 2", "WITH a AS (SELECT 1) SELECT 2", "1:8 Expected 'AS' before '('"),
+    ("WITH a AS NOT (SELECT 1) SELECT 2", "WITH a AS (SELECT 1) SELECT 2", "1:15 Expected 'MATERIALIZED' before '('"),
   ])
   func missingWords(source: String, tree: String, mistake: String) {
     #expect(read(source) == "\(tree) !! \(mistake)")
@@ -96,7 +112,11 @@ struct SqlMistakeTests {
   @Test("AC 3.1: what does not fit in parentheses is left out, and the text behind them is read", arguments: [
     ("SELECT f(a b, c) + 1 AS d FROM t", "SELECT {F(a) + 1} AS d FROM t", "1:12 Expected ')' before 'b'"),
     ("SELECT (a b (c)) * 2, d", "SELECT {(a) * 2}, d", "1:11 Expected ')' before 'b'"),
+    ("SELECT SUM(a b) OVER (ORDER BY c) FROM t", "SELECT SUM(a) OVER (ORDER BY c) FROM t", "1:14 Expected ')' before 'b'"),
+    ("SELECT f(a b, 1) WITHIN GROUP (ORDER BY c) d FROM t", "SELECT F(a) WITHIN GROUP (ORDER BY c) AS d FROM t", "1:12 Expected ')' before 'b'"),
+    ("SELECT f(a b) over FROM t", "SELECT F(a) AS over FROM t", "1:12 Expected ')' before 'b'"),
     ("SELECT ((a b) + 1) FROM t", "SELECT ({(a) + 1}) FROM t", "1:12 Expected ')' before 'b'"),
+    ("SELECT (a b [1) + 2, c", "SELECT {(a) + 2}, c", "1:11 Expected ')' before 'b'"),
     ("SELECT a FROM t WHERE b IN (SELECT c FROM d e f) AND g", "SELECT a FROM t WHERE {{b IN (SELECT c FROM d AS e)} AND g}", "1:47 Expected ')' before 'f'"),
     ("INSERT INTO t (a b) VALUES (1)", "INSERT INTO t (a) VALUES (1)", "1:18 Expected ')' before 'b'"),
     ("CREATE TABLE t (a INT x y, b INT) SELECT 1", "CREATE TABLE t (a INT); SELECT 1", "1:23 Expected ')' before 'x'"),
@@ -155,5 +175,23 @@ struct SqlMistakeTests {
     let result = SqlParser().parseExpression(source)
     #expect(result.expression.map(SqlText.expression) == tree)
     #expect(result.diagnostics.map(\.message) == messages)
+  }
+
+  @Test("AC 3.1: every sign and word can stand before any other one", arguments: [
+    SqlDialect.ansi, .mysql, .postgresql, .sqlite, .sqlServer, .oracle,
+  ])
+  func pairs(dialect: SqlDialect) {
+    let parts = [
+      ".", ",", ";", "(", ")", "[", "]", "{", "}", ":", "::", "=", ":=", "<", ">", "!", "!=", "+", "-", "*", "/", "%", "|", "||", "&", "^", "~",
+      "?", "@", "#", "$", "\\", "'", "\"", "`", "->", "--", "/*", "\n", "a", "1", "'b'", ":p", "@v",
+      "SELECT", "FROM", "AS", "CASE", "WHEN", "END", "NOT", "IN", "IS", "WITH", "SET",
+    ]
+    let texts = parts + parts.flatMap { first in parts.flatMap { [first + $0, "\(first) \($0)"] } }
+    let parser = SqlParser(dialect: dialect)
+    let wrong = texts.filter { text in
+      let mistakes = parser.parse(text).diagnostics.all + parser.parseExpression(text).diagnostics.all
+      return mistakes.contains { $0.range.start.offset > $0.range.end.offset || $0.range.end.offset > text.utf8.count }
+    }
+    #expect(wrong == [])
   }
 }

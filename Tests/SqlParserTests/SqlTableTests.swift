@@ -37,7 +37,7 @@ struct SqlTableTests {
 
   @Test("AC 2.1: joins", arguments: [
     (SqlDialect.ansi, "a JOIN b ON x INNER JOIN c ON y", "a INNER JOIN b ON x INNER JOIN c ON y"),
-    (.ansi, "a LEFT OUTER JOIN b ON x RIGHT JOIN c USING (y, z) FULL OUTER JOIN d ON x", "a LEFT JOIN b ON x RIGHT JOIN c USING (y, z) FULL JOIN d ON x"),
+    (.ansi, "a LEFT OUTER JOIN b ON x RIGHT OUTER JOIN c USING (y, z) FULL OUTER JOIN d ON x", "a LEFT JOIN b ON x RIGHT JOIN c USING (y, z) FULL JOIN d ON x"),
     (.ansi, "a NATURAL JOIN b NATURAL LEFT JOIN c NATURAL INNER JOIN d NATURAL FULL OUTER JOIN e",
       "a NATURAL INNER JOIN b NATURAL LEFT JOIN c NATURAL INNER JOIN d NATURAL FULL JOIN e"),
     (.mysql, "a CROSS JOIN b ON x JOIN c STRAIGHT_JOIN d ON y", "a CROSS JOIN b ON x INNER JOIN c INNER JOIN d ON y"),
@@ -55,8 +55,9 @@ struct SqlTableTests {
     ("((a JOIN b ON x) JOIN c ON y)", "((a INNER JOIN b ON x) INNER JOIN c ON y)"),
     ("a LEFT JOIN (b, c d) ON x", "a LEFT JOIN (b CROSS JOIN c AS d) ON x"),
     ("(a JOIN b USING (x)) AS c WHERE y", "(a INNER JOIN b USING (x)) AS c WHERE y"),
-    ("(a)", "a"), ("((a b)) JOIN c ON x", "a AS b INNER JOIN c ON x"), ("(a) b", "(a) AS b"),
-    ("((SELECT 1) a JOIN b ON x)", "((SELECT 1) AS a INNER JOIN b ON x)"),
+    ("(a)", "a"), ("((a b)) JOIN c ON x", "a AS b INNER JOIN c ON x"), ("(a) b", "(a) AS b"), ("(a) AS b", "(a) AS b"),
+    ("((SELECT 1) CROSS JOIN b) c", "((SELECT 1) CROSS JOIN b) AS c"),
+    ("((SELECT 1) a JOIN b ON x)", "((SELECT 1) AS a INNER JOIN b ON x)"), ("(((SELECT 1))) a JOIN b ON x", "(SELECT 1) AS a INNER JOIN b ON x"),
   ])
   func joinsInParentheses(source: String, tree: String) {
     #expect(readTables(source, .ansi) == tree)
@@ -81,8 +82,9 @@ struct SqlTableTests {
     (.postgresql, "json_to_record(a) AS (b int, c numeric(4, 2)[], \"d e\" text)", "JSON_TO_RECORD(a) (b INT, c NUMERIC(4,2)[], d e TEXT)"),
     (.postgresql, "json_to_record(a) x(b int, c timestamp with time zone)", "JSON_TO_RECORD(a) AS x (b INT, c TIMESTAMP WITH TIME ZONE)"),
     (.sqlite, "a, json_each(a.b, '$.c') j", "a CROSS JOIN JSON_EACH(a.b, '$.c') AS j"),
-    (.oracle, "TABLE(f(1)) t", "TABLE(F(1)) AS t"),
-    (.sqlServer, "dbo.f(1, 'x') AS t WITH (NOLOCK)", "DBO.F(1, 'x') AS t"),
+    (.oracle, "TABLE(f(1)) t", "TABLE(F(1)) AS t"), (.oracle, "TABLE(SELECT a FROM b) t", "TABLE((SELECT a FROM b)) AS t"),
+    (.oracle, "THE(SELECT a FROM b)", "THE((SELECT a FROM b))"),
+    (.sqlServer, "dbo.f(1, 'x') AS t WITH (NOLOCK)", "DBO.F(1, 'x') AS t"), (.sqlServer, "f(a) WITH (NOLOCK)", "F(a)"), (.postgresql, "f(a) AS ordinality", "F(a) AS ordinality"),
     (.sqlServer, "OPENJSON(@a, '$.b') WITH (c int '$.c', d nvarchar(max) '$.d' AS JSON, e date) AS t JOIN u ON x",
       "OPENJSON(:a, '$.b') AS t (c INT, d NVARCHAR(MAX), e DATE) INNER JOIN u ON x"),
     (.sqlServer, "@a.nodes('/b/c') AS t(d)", "@A.NODES('/b/c') AS t (d)"),
@@ -114,6 +116,12 @@ struct SqlTableTests {
     #expect(read(source, .sqlServer) == tree)
   }
 
+  @Test("AC 2.6: a parameter in the place of a table, as in the scripts of psql", arguments: [SqlDialect.ansi, .postgresql])
+  func tableParameters(dialect: SqlDialect) {
+    #expect(readTables(":a b JOIN :c ON x", dialect) == ":a AS b INNER JOIN :c ON x")
+    #expect(read("DELETE FROM :a WHERE b", dialect) == "DELETE FROM :a WHERE b")
+  }
+
   @Test("AC 2.6: a table of another database in Oracle")
   func databaseLinks() {
     #expect(readTables("a.b@c.d e, f@g WHERE x", .oracle) == "a.b@c.d AS e CROSS JOIN f@g WHERE x")
@@ -126,19 +134,29 @@ struct SqlTableTests {
     (.mysql, "a USE INDEX (b, c) IGNORE INDEX FOR ORDER BY (d) WHERE x", "a WHERE x"),
     (.mysql, "a b FORCE KEY FOR JOIN (c) JOIN d IGNORE INDEX () ON x", "a AS b INNER JOIN d ON x"),
     (.sqlite, "a INDEXED BY b WHERE x", "a WHERE x"), (.sqlite, "a b NOT INDEXED JOIN c INDEXED BY d ON x", "a AS b INNER JOIN c ON x"),
-    (.postgresql, "ONLY a JOIN ONLY (b) ON x", "a INNER JOIN b ON x"),
+    (.postgresql, "ONLY a JOIN ONLY (b) ON x", "a INNER JOIN b ON x"), (.ansi, "a AS key", "a AS key"),
+    (.ansi, "a\nWITH b AS (SELECT 1) SELECT 2", "a; WITH b AS (SELECT 1) SELECT 2"),
   ])
   func hints(dialect: SqlDialect, source: String, tree: String) {
     #expect(readTables(source, dialect) == tree)
   }
 
   @Test("AC 2.6: a word that goes on with the query in one place is a name in another", arguments: [
-    "start", "connect", "use", "force", "ignore", "indexed", "apply", "lateral", "partition", "pivot", "only", "hash", "sample", "table", "ordinality",
+    "start", "connect", "use", "force", "ignore", "indexed", "apply", "lateral", "partition", "pivot", "only", "hash", "sample", "table", "ordinality", "option", "window",
   ])
   func words(word: String) {
+    #expect(readTables("(SELECT 1 FROM a \(word)) AS b", .ansi) == "(SELECT 1 FROM a AS \(word)) AS b")
+    #expect(readTables("(SELECT 1) \(word) (a) WHERE x", .postgresql) == "(SELECT 1) AS \(word) (a) WHERE x")
     #expect(readTables("outer, a outer WHERE x", .ansi) == "outer CROSS JOIN a AS outer WHERE x")
     #expect(readTables("\(word) a, b \(word) WHERE x", .ansi) == "\(word) AS a CROSS JOIN b AS \(word) WHERE x")
     #expect(readTables("\(word), a \(word) JOIN \(word) ON x", .ansi) == "\(word) CROSS JOIN (a AS \(word) INNER JOIN \(word) ON x)")
+  }
+
+  @Test("AC 2.6: words that only one dialect has, and only before a group, are names there too", arguments: [
+    (SqlDialect.mysql, "partition"), (.oracle, "partition"), (.oracle, "sample"), (.oracle, "pivot"), (.oracle, "unpivot"), (.sqlServer, "option"), (.sqlServer, "pivot"),
+  ])
+  func groupWords(dialect: SqlDialect, word: String) {
+    #expect(read("SELECT a \(word), b \(word) FROM c \(word)", dialect) == "SELECT a AS \(word), b AS \(word) FROM c AS \(word)")
   }
 
   // MARK: - Mistakes
@@ -162,18 +180,23 @@ struct SqlTableTests {
     ("SELECT * FROM a b(c,) WHERE d", "SELECT * FROM a AS b (c) WHERE d !! 1:21 Expected a column name before ')'"),
     ("SELECT * FROM a WITH (NOLOCK WHERE d", "SELECT * FROM a AS NOLOCK WHERE d !! 1:23 Expected ')' before 'NOLOCK'"),
     ("SELECT * FROM LATERAL (SELECT 1 b", "SELECT * FROM LATERAL (SELECT 1 AS b) !! 1:34 Expected ')'"),
+    ("SELECT * FROM a INNER OUTER JOIN b ON c", "SELECT * FROM a INNER JOIN OUTER INNER JOIN b ON c !! 1:23 Expected 'JOIN' before 'OUTER'"),
+    ("SELECT * FROM a INNER x JOIN b ON c", "SELECT * FROM a INNER JOIN x INNER JOIN b ON c !! 1:23 Expected 'JOIN' before 'x'"),
+    ("SELECT * FROM (SELECT 1) (b)", "SELECT * FROM (SELECT 1); ERROR(( b )) !! 1:26 Unexpected '('"), ("SELECT * FROM a NOT b", "SELECT * FROM a; ERROR(NOT b) !! 1:17 Unexpected 'NOT'"),
+    ("SELECT * FROM OPENJSON(a) WITH (b int AS c)", "SELECT * FROM OPENJSON(a) (b INT) !! 1:42 Expected 'JSON' before 'c'"),
   ])
   func messages(source: String, tree: String) {
     #expect(read(source, .postgresql) == tree)
   }
 
   @Test("AC-GAP-004: what the parser does not know is no alias", arguments: [
-    ("SELECT * FROM a PIVOT (SUM(b) FOR c IN (1, 2)) d", "1:17 Unexpected 'PIVOT'"), ("SELECT * FROM a UNPIVOT (b FOR c IN (d, e)) f", "1:17 Unexpected 'UNPIVOT'"),
-    ("SELECT * FROM a TABLESAMPLE SYSTEM (10)", "1:17 Unexpected 'TABLESAMPLE'"), ("SELECT * FROM a PARTITION (b) c", "1:17 Unexpected 'PARTITION'"),
-    ("SELECT * FROM a SAMPLE (10)", "1:17 Unexpected 'SAMPLE'"),
-  ])
-  func leftOut(source: String, message: String) {
-    #expect(read(source + "; SELECT 1").hasPrefix("SELECT * FROM a; ERROR("))
-    #expect(mistakes(source + "; SELECT 1") == [message])
+    (.sqlServer, "PIVOT (SUM(b) FOR c IN (1, 2)) d"), (.oracle, "PIVOT (SUM(b) FOR c IN (1, 2))"), (.sqlServer, "UNPIVOT (b FOR c IN (d, e)) f"),
+    (.oracle, "UNPIVOT (b FOR c IN (d, e))"), (.mysql, "PARTITION (b) c"), (.oracle, "PARTITION (b) c"), (.oracle, "SAMPLE (10)"),
+    (.ansi, "TABLESAMPLE SYSTEM (10)"),
+  ] as [(SqlDialect, String)])
+  func leftOut(dialect: SqlDialect, part: String) {
+    let source = "SELECT * FROM a \(part); SELECT 1", word = part.prefix { $0 != " " }
+    #expect(read(source, dialect).hasPrefix("SELECT * FROM a; ERROR("))
+    #expect(mistakes(source, dialect) == ["1:17 Unexpected '\(word)'"])
   }
 }

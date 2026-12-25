@@ -540,7 +540,7 @@ public struct SqlLexer: Sendable {
     let start = currentPosition()
     advanceSimple()
     let nameStart = currentPosition()
-    if currentByte == asciiAt { advanceSimple() }
+    advanceSimple() // a letter or the second `@`
     while !isAtEnd && isIdentContinue(currentByte) { advanceSimple() }
     return makeToken(.namedParam(makeToken(.eof, from: nameStart).text), from: start)
   }
@@ -554,9 +554,17 @@ public struct SqlLexer: Sendable {
 
   private mutating func scanDollar() -> SqlToken {
     guard let next = peekNext() else { return scanUnknownChar() }
-    if isDigit(next) { return scanNumberedParam() }
+    if isDigit(next) { return dialect == .sqlServer ? scanMoney() : scanNumberedParam() }
     if dialect == .postgresql { return scanDollarQuotedString() ?? scanUnknownChar() }
     return isIdentStart(next) ? scanNamedParam() : scanUnknownChar()
+  }
+
+  /// `$1.50`
+  private mutating func scanMoney() -> SqlToken {
+    var length = 1 + digitCount(from: 1, isDigit)
+    if peekAt(length) == asciiDot { length += 1 + digitCount(from: length + 1, isDigit) }
+    let token = makeToken(.eof, length: length)
+    return SqlToken(kind: .decimalLiteral(token.text), text: token.text, range: token.range)
   }
 
   /// `$$…$$` or `$tag$…$tag$`, or nil if no tag begins here
@@ -747,8 +755,8 @@ public struct SqlLexer: Sendable {
       if 0xD800..<0xDC00 ~= code, !isAtEnd, currentByte == asciiBackslash, peekNext() == asciiLowerU { // UTF-16: two codes
         advanceSimple()
         advanceSimple()
-        let (second, digits) = scanCode(upTo: 4, radix: 16)
-        guard digits == 4, 0xDC00..<0xE000 ~= second else { return nil }
+        let second = scanCode(upTo: 4, radix: 16).code
+        guard 0xDC00..<0xE000 ~= second else { return nil }
         code = 0x10000 + (code - 0xD800) << 10 + (second - 0xDC00)
       }
       return Unicode.Scalar(code).map { Array(String($0).utf8) }

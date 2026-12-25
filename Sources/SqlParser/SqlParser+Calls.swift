@@ -23,8 +23,10 @@ private let aggregates: Set = ["COUNT", "SUM", "AVG", "MIN", "MAX"]
 /// Functions besides `CAST` where the word behind `AS` is a type and not a name.
 private let castingFunctions: Set = ["TRY_CAST", "SAFE_CAST", "XMLCAST", "TREAT", "PARSE", "TRY_PARSE"]
 /// Words that stand before the first argument, or between two of them in the place of a comma.
-private let firstWords: Set = ["BOTH", "LEADING", "TRAILING", "VARIADIC"], separators: Set = ["FROM", "FOR", "PLACING", "USING"]
+private let firstWords: Set = ["BOTH", "LEADING", "TRAILING", "VARIADIC", "BULK"], separators: Set = ["FROM", "FOR", "PLACING", "USING"]
 private let optionWords: Set = ["ORDER", "SEPARATOR", "IGNORE", "RESPECT", "WITHIN", "FILTER", "OVER"]
+/// Words before a query. The parentheses behind them are its own, and so is all in them.
+private let queryWords: Set = ["ALL", "ANY", "ARRAY", "CURSOR", "JSON_ARRAY", "MULTISET", "SOME", "TABLE", "THE", "UNIQUE"]
 
 /// A call that is read up to somewhere in its parentheses.
 private struct OpenCall {
@@ -44,15 +46,16 @@ func parseCall(_ state: inout SqlParserState, _ first: Int) -> SqlExpression {
   return closeCall(&state, call)
 }
 
+@inline(never) // or what it needs is in the stack frame of `parseCall`
 private func openCall(_ state: inout SqlParserState, _ first: Int) -> OpenCall {
   let name = state.functionName(from: first), group = state.openGroup(), isDistinct = state.skipWord("DISTINCT")
-  if state.isWord("ALL") && state.isOperand(at: 1) { state.advance() }
+  _ = state.skipWord("ALL")
   return OpenCall(first: first, name: name, group: group, isDistinct: isDistinct)
 }
 
 private func parseArguments(_ state: inout SqlParserState, of call: inout OpenCall) {
   repeat {
-    call.arguments.append(parseArgument(&state))
+    call.arguments.append(parseArgument(&state, of: call.name))
     if state.isWord("AS") { readArgumentName(&state, of: &call) }
     while isSeparator(state, in: call) { call.arguments.append(parsePrefix(&state, state.word, .assignment)) } // `EXTRACT(YEAR FROM a)`
   } while state.skip(.comma)
@@ -63,14 +66,30 @@ private func isSeparator(_ state: SqlParserState, in call: OpenCall) -> Bool {
   separators.contains(state.word) && call.group.map { state.isClosed($0) } == true
 }
 
-private func parseArgument(_ state: inout SqlParserState) -> SqlExpression {
+func parseArgument(_ state: inout SqlParserState, of name: String = "") -> SqlExpression {
   if state.currentKind == .asterisk { return .star(state.advance().range) }
-  if state.isQuery() { return parseQueryArgument(&state) }
+  if state.kind(at: 1) == .doubleArrowRight && state.nameText != nil { return parseNamedArgument(&state) }
+  if isQuery(state, name) { return parseQueryArgument(&state, of: name) }
   return firstWords.contains(state.word) && state.isPrefix ? parsePrefix(&state, state.word, .assignment) : parseExpression(&state)
 }
 
-/// Reads a query without parentheses of its own: `ARRAY(SELECT a)`.
-private func parseQueryArgument(_ state: inout SqlParserState) -> SqlExpression {
+/// Reads `a => 1`. Nothing but an argument can have such a name.
+private func parseNamedArgument(_ state: inout SqlParserState) -> SqlExpression {
+  let first = state.position, name = SqlExpression.identifier(state.readColumnName() ?? "", state.range(from: first))
+  state.advance()
+  let value = parseExpression(&state)
+  return .binary(name, "=>", value, state.range(from: first))
+}
+
+/// Whether the argument here is a query. In `ARRAY_AGG((SELECT a) ORDER BY b)`, the order is that of the call. `f(VALUES(a))` has
+/// a function of MySQL.
+private func isQuery(_ state: SqlParserState, _ name: String) -> Bool {
+  state.isQuery() && (queryWords.contains(name) || !state.isWord("ORDER", at: state.groupLength(at: 0)) && !state.isWord("VALUES"))
+}
+
+/// Reads a query without parentheses of its own: `ARRAY(SELECT a)`. In `WHERE a (SELECT b)`, there is an `IN` missing.
+private func parseQueryArgument(_ state: inout SqlParserState, of name: String) -> SqlExpression {
+  if state.currentKind != .leftParen && !queryWords.contains(name) { state.reportMissing("an expression") }
   let first = state.position, query = parseQuery(&state)
   return .subquery(query, state.range(from: first))
 }
@@ -88,7 +107,8 @@ private func readArgumentName(_ state: inout SqlParserState, of call: inout Open
 
 /// Reads the end of the call.
 private func closeCall(_ state: inout SqlParserState, _ call: OpenCall) -> SqlExpression {
-  let hasOptions = optionWords.contains(state.currentKind == .rightParen ? state.word(at: 1) : state.word)
+  // Most calls have no options. Without this check, reading them would take stack for each level of nested calls.
+  let hasOptions = optionWords.contains(state.word) || call.group.map { optionWords.contains(state.wordBehindGroup($0)) } == true
   if hasOptions { return parseCallOptions(&state, call) }
   state.closeGroup(call.group)
   return expression(call, state.range(from: call.first))

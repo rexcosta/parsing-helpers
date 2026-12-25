@@ -49,7 +49,7 @@ private let operatorParsers: [String: @Sendable (inout SqlParserState, SqlInfixO
   "IS NULL": parseIsNull, "ISNULL": parseIsNull, "IS NOT NULL": parseIsNull, "NOTNULL": parseIsNull, "NULL": parseIsNull,
   "IN": parseIn, "BETWEEN": parseBetween, "LIKE": parsePattern, "ILIKE": parsePattern, "SIMILAR TO": parsePattern, "GLOB": parsePattern,
   "MATCH": parsePattern, "REGEXP": parsePattern, "RLIKE": parsePattern, "AGAINST": parseAgainst, "COLLATE": parseCollation,
-  "::": parseCastSign, "[": parseElement, ".": parsePart,
+  "::": parseCastSign, "[": parseElement, ".": parsePart, "OPERATOR": parseOperatorOfSchema,
 ]
 
 // MARK: - Operators between two operands
@@ -57,14 +57,14 @@ private let operatorParsers: [String: @Sendable (inout SqlParserState, SqlInfixO
 /// Reads `a + b`, or `a OR b OR c …` up to the last operand of this operator. The tree goes from left to right. Only a long
 /// chain of an operator that takes any order becomes a balanced tree, so its length does not matter.
 private func parseChain(_ state: inout SqlParserState, _ next: SqlInfixOperator, _ first: SqlExpression) -> SqlExpression {
-  let name = next.name, level = next.level == .assignment ? next.level : next.level.next
+  let name = next.name, level = state.operandLevel(behind: next)
   let isAnyOrder = name == "AND" || name == "OR" || name == "||", position = state.position
   var operands = [first]
   repeat {
     state.advance(by: next.length)
     operands.append(parseExpression(&state, level))
   } while isAnyOrder && state.infixOperator?.name == name
-  if !isAnyOrder { reportOldOrUseless(&state, name, at: position, first, operands[1]) }
+  reportOldOrUseless(&state, name, at: position, first, operands[1])
   guard operands.count > 100 else {
     state.height += operands.count - 2
     return operands.dropFirst().reduce(first) { .binary($0, name, $1, SourceRange(start: first.range.start, end: $1.range.end)) }
@@ -75,9 +75,18 @@ private func parseChain(_ state: inout SqlParserState, _ next: SqlInfixOperator,
 
 private func balancedTree(_ operands: ArraySlice<SqlExpression>, _ name: String) -> SqlExpression {
   guard let first = operands.first, let last = operands.last, operands.count > 1 else { return operands[operands.startIndex] }
-  let middle = operands.startIndex + (operands.count + 1) / 2
+  let middle = operands.startIndex + operands.count / 2
   let range = SourceRange(start: first.range.start, end: last.range.end)
   return .binary(balancedTree(operands[..<middle], name), name, balancedTree(operands[middle...], name), range)
+}
+
+/// Reads `a OPERATOR(public.=) b`, the `=` of a schema in PostgreSQL.
+private func parseOperatorOfSchema(_ state: inout SqlParserState, _ next: SqlInfixOperator, _ left: SqlExpression) -> SqlExpression {
+  let first = state.position
+  state.advance(by: next.length)
+  let name = "OPERATOR" + state.tokens(from: first + 1).map(\.text).joined()
+  let right = parseExpression(&state, state.operandLevel(behind: next))
+  return .binary(left, name, right, state.range(with: left))
 }
 
 /// Warns of `a = NULL`, unless it sets a variable, and of the comparisons that only SQL Server has.

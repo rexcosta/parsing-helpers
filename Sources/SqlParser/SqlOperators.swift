@@ -3,7 +3,7 @@ import ParserCore
 /// How tightly an operator binds, from the loosest to the tightest. Each dialect has an order of its own, so the same sign
 /// is not at the same level in all of them.
 enum SqlOperatorLevel: Int {
-  /// `:=`, `=>` and `+=`. The only ones that go from right to left.
+  /// `:=` and `+=`. The only ones that go from right to left.
   case assignment
   case or, xor, and, not
   /// `IS`. In SQLite also `=`, and `LIKE` with its like.
@@ -16,7 +16,7 @@ enum SqlOperatorLevel: Int {
   case addition, multiplication, power
   /// What SQLite and MySQL read before they multiply.
   case tight
-  case collation
+  case zone, collation
   case sign
   /// What belongs to the operand: `a::int`, `a[1]`, `(a).b`.
   case part
@@ -58,7 +58,7 @@ extension SqlParserState {
     switch currentKind {
     case .keyword, .identifier:
       guard let (level, length) = wordOperator() else { return nil }
-      let name = length == 1 ? word : (0..<length).map(word(at:)).joined(separator: " ")
+      let name = length == 1 || kind(at: 1) == .leftParen ? word : (0..<length).map(word(at:)).joined(separator: " ")
       return SqlInfixOperator(name: name, level: isSQLite && level == .test ? .equality : level, length: length)
     case .equals: return at(isSQLite ? .equality : .comparison, "=")
     case .notEquals: return at(isSQLite ? .equality : .comparison, "!=")
@@ -80,7 +80,6 @@ extension SqlParserState {
     case .tilde, .tildeAsterisk, .exclamationTilde, .exclamationTildeAsterisk, .atGreaterThan, .lessThanAt, .questionPipe, .questionAmpersand:
       return at(.shift, currentToken.text)
     case .questionMark: return isPostgres && isOperand(at: 1) ? at(.shift, "?") : nil
-    case .doubleArrowRight: return at(.assignment, "=>")
     case .otherOperator(let sign):
       switch sign {
       case ":": return nil
@@ -100,6 +99,14 @@ extension SqlParserState {
     }
   }
 
+  /// The level of the operand behind the operator that stands here.
+  func operandLevel(behind next: SqlInfixOperator) -> SqlOperatorLevel {
+    // What stands behind `a IS TRUE` belongs to the whole test, as it does behind `a IS NULL`. In SQLite, `TRUE` is an operand.
+    let isTruthValue = ["TRUE", "FALSE", "UNKNOWN"].contains(word(at: next.length)) && dialect != .sqlite
+    if isTruthValue && (next.name == "IS" || next.name == "IS NOT") { return .part }
+    return next.level == .assignment ? next.level : next.level.next
+  }
+
   /// The level of the operator that begins with this word, and how many words it has. Most of these words are also names, so
   /// they are an operator only if the right thing follows.
   private func wordOperator(at offset: Int = 0) -> (SqlOperatorLevel, length: Int)? {
@@ -112,7 +119,7 @@ extension SqlParserState {
       let end = next == "NOT" ? 2 : 1
       if isWord("NULL", at: end) { return (.equality, end + 1) }
       return (.equality, isWord("DISTINCT", at: end) && isWord("FROM", at: end + 1) ? end + 2 : end)
-    case "ISNULL", "NOTNULL": return (.equality, 1)
+    case "ISNULL", "NOTNULL": return [.ansi, .postgresql, .sqlite].contains(dialect) ? (.equality, 1) : nil
     case "NOT":
       if next == "NULL" { return (.equality, 2) }
       guard offset == 0, let (level, length) = wordOperator(at: 1), level == .test else { return nil }
@@ -123,10 +130,13 @@ extension SqlParserState {
     case "SOUNDS": return next == "LIKE" ? (.test, 2) : nil
     case "MEMBER": return next == "OF" ? (.test, 2) : nil
     case "OVERLAPS": return isOperand(at: offset + 1) ? (.shift, 1) : nil
-    case "DIV", "MOD": return isOperand(at: offset + 1) ? (.multiplication, 1) : nil
+    case "DIV", "MOD": return [.ansi, .mysql].contains(dialect) && isOperand(at: offset + 1) ? (.multiplication, 1) : nil
     case "COLLATE": return (.collation, 1)
-    case "AT": return next == "TIME" && isWord("ZONE", at: offset + 2) ? (.collation, 3) : nil
+    case "AT": return next == "TIME" && isWord("ZONE", at: offset + 2) ? (.zone, 3) : nil
     case "AGAINST": return kind(at: offset + 1) == .leftParen ? (.part, 1) : nil
+    case "OPERATOR": // `OPERATOR(public.=)`
+      let group = groupLength(at: offset + 1)
+      return group > 2 ? (.shift, group + 1) : nil
     default: return nil
     }
   }

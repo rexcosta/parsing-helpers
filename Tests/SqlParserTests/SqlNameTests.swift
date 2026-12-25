@@ -142,11 +142,39 @@ struct SqlNameTests {
     ("SELECT 1 AS where; SELECT 2", "SELECT 1 AS where; SELECT 2"),
     ("SELECT a 'x', b AS 'y z' FROM 'users' 'u'", "SELECT a AS x, b AS y z FROM users AS u"),
     ("INSERT INTO 'a'.'b' ('c') VALUES (1)", "INSERT INTO a.b (c) VALUES (1)"),
+    ("SELECT * FROM (WITH 'a' AS (SELECT 1) SELECT 2)", "SELECT * FROM (WITH a AS (SELECT 1) SELECT 2)"),
     ("CREATE TABLE t (select INT, from INT)", "CREATE TABLE t (select INT, from INT)"),
     ("SELECT INSERT(a, 1, 2, 'x'), UPDATE(b), COUNT(DISTINCT a, b)", "SELECT INSERT(a, 1, 2, 'x'), UPDATE(b), COUNT(DISTINCT a, b)"),
   ])
   func anyWord(source: String, tree: String) {
     #expect(read(source) == tree)
+  }
+
+  @Test("AC 2.6: LIKE is a name too in SQLite", arguments: [
+    "SELECT like, a.like FROM like WHERE {{like LIKE like} AND {a NOT LIKE like}} ORDER BY like",
+    "SELECT {LIKE('a%', b) LIKE c}, {like + 1}, {like IS NULL}, MAX(like) FROM t",
+    "UPDATE t SET like = 2 WHERE {like = 1}",
+    "INSERT INTO t (like) VALUES (1)",
+  ])
+  func likeAsName(source: String) {
+    #expect(read(plain(source), .sqlite) == source)
+  }
+
+  @Test("AC 2.2: ISNULL and NOTNULL are names in MySQL, Oracle and SQL Server", arguments: [
+    SqlDialect.ansi, .mysql, .postgresql, .sqlite, .sqlServer, .oracle,
+  ])
+  func isNullAsName(dialect: SqlDialect) {
+    let isName = [.mysql, .oracle, .sqlServer].contains(dialect)
+    #expect(read("SELECT a isnull, b notnull FROM t", dialect) == (isName ? "SELECT a AS isnull, b AS notnull FROM t" : "SELECT {a IS NULL}, {b IS NOT NULL} FROM t"))
+  }
+
+  @Test("AC 2.6: a text as an alias is a mistake in Oracle and PostgreSQL", arguments: [
+    (SqlDialect.oracle, "SELECT a 'x', b AS 'y' FROM t", "SELECT a AS x, b AS y FROM t !! 1:10 Expected a name before ''x''; 1:20 Expected a name before ''y''"),
+    (.postgresql, "SELECT f(a) 'x' FROM t AS 'u'", "SELECT F(a) AS x FROM t AS u !! 1:13 Expected a name before ''x''; 1:27 Expected a name before ''u''"),
+    (.sqlServer, "SELECT a 'x', b AS 'y' FROM t", "SELECT a AS x, b AS y FROM t"),
+  ])
+  func textsAsAliases(dialect: SqlDialect, source: String, tree: String) {
+    #expect(read(source, dialect) == tree)
   }
 
   @Test("ON is the value of a setting", arguments: [
@@ -162,6 +190,7 @@ struct SqlNameTests {
     "SELECT end, key, values, left, right, desc, set, limit FROM t",
     "SELECT first, last, next, row, rows, only, top, min, max, sum FROM t",
     "SELECT type, level, share, open, close, start, work, index, table, column, view FROM t",
+    "SELECT with, (with), COUNT(with), MAX(with, a) FROM t",
   ])
   func otherWords(source: String) {
     #expect(read(source) == source)

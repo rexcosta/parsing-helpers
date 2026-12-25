@@ -55,10 +55,10 @@ func parseUpdateStatement(_ state: inout SqlParserState) -> SqlStatement? {
 private func parseSetClauses(_ state: inout SqlParserState) -> [SetClause] {
   var clauses: [SetClause] = []
   repeat {
-    let first = state.position, column = state.readName("a column name") ?? ""
+    let first = state.position, column = state.readName("a column name")
     state.expect(.equals, "=")
     let value = parseExpression(&state)
-    clauses.append(SetClause(column: column, value: value, range: state.range(from: first)))
+    clauses.append(SetClause(column: column ?? "", value: value, range: state.range(from: first, hasStart: column != nil)))
   } while state.skip(.comma)
   return clauses
 }
@@ -102,9 +102,13 @@ func parseCallStatement(_ state: inout SqlParserState) -> SqlStatement? {
   return .call(CallNode(procedureName: name, arguments: arguments, range: state.range(from: first)))
 }
 
-/// Reads `(1, 2)` or `()`.
+/// Reads `(1, a => 2)` or `()`.
 private func parseArguments(_ state: inout SqlParserState) -> [SqlExpression] {
-  let group = state.openGroup(), arguments = state.currentKind == .rightParen ? [] : parseExpressionList(&state)
+  let group = state.openGroup()
+  var arguments: [SqlExpression] = []
+  if state.currentKind != .rightParen {
+    repeat { arguments.append(parseArgument(&state)) } while state.skip(.comma)
+  }
   state.closeGroup(group)
   return arguments
 }

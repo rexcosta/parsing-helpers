@@ -17,7 +17,7 @@ struct SqlQueryTests {
     (.sqlServer, "SELECT a FROM t ORDER BY a OFFSET 5 ROWS FETCH NEXT 10 ROWS ONLY", "SELECT a FROM t ORDER BY a LIMIT 10 OFFSET 5"),
     (.sqlServer, "SELECT a FROM t ORDER BY a OFFSET @b ROW", "SELECT a FROM t ORDER BY a OFFSET :b"),
     (.oracle, "SELECT a FROM t FETCH FIRST 10 PERCENT ROWS WITH TIES", "SELECT a FROM t LIMIT 10 PERCENT WITH TIES"),
-    (.ansi, "SELECT a FROM t FETCH FIRST ROW ONLY", "SELECT a FROM t LIMIT 1"), (.ansi, "SELECT a FROM t FETCH NEXT ROWS ONLY", "SELECT a FROM t LIMIT 1"),
+    (.ansi, "SELECT a FROM t ORDER BY a FETCH FIRST ROW ONLY", "SELECT a FROM t ORDER BY a LIMIT 1"), (.ansi, "SELECT a FROM t FETCH NEXT ROWS ONLY", "SELECT a FROM t LIMIT 1"),
     (.mysql, "SELECT a FROM t LIMIT 5, 10", "SELECT a FROM t LIMIT 10 OFFSET 5"), (.mysql, "SELECT a FROM t LIMIT ?, ?", "SELECT a FROM t LIMIT ? OFFSET ?"),
     (.mysql, "SELECT a FROM t LIMIT 10 OFFSET 5", "SELECT a FROM t LIMIT 10 OFFSET 5"),
     (.postgresql, "SELECT a FROM t OFFSET 5 LIMIT 10", "SELECT a FROM t LIMIT 10 OFFSET 5"), (.postgresql, "SELECT a FROM t LIMIT ALL OFFSET 3", "SELECT a FROM t OFFSET 3"),
@@ -42,10 +42,11 @@ struct SqlQueryTests {
     "SELECT ((SELECT a) UNION (SELECT b)), ((SELECT a))",
     "SELECT * FROM ((SELECT a) UNION ALL (SELECT b)) AS t", "SELECT * FROM ((SELECT a) AS t INNER JOIN u ON x)",
     "SELECT F(((SELECT a) UNION SELECT b))",
-    "SELECT * FROM ((SELECT a) ORDER BY a LIMIT 1) AS t", "CREATE VIEW v AS (SELECT a) UNION (SELECT b)", "INSERT INTO t (SELECT a FROM b) UNION SELECT c", "INSERT INTO t (a, b) (SELECT c, d)",
+    "SELECT a UNION ALL SELECT b", "SELECT * FROM ((SELECT a) ORDER BY a LIMIT 1) AS t", "CREATE VIEW v AS (SELECT a) UNION (SELECT b)", "INSERT INTO t (SELECT a FROM b) UNION SELECT c", "INSERT INTO t (a, b) (SELECT c, d)",
   ])
   func parentheses(source: String) {
     #expect(read(source) == source)
+    #expect(read("SELECT a UNION DISTINCT SELECT b") == "SELECT a UNION SELECT b")
   }
 
   @Test("AC 2.2: a query in parentheses as a part of an expression", arguments: [
@@ -54,6 +55,8 @@ struct SqlQueryTests {
     ("(((SELECT 1) UNION SELECT 2) INTERSECT SELECT 3)", "(((SELECT 1) UNION SELECT 2) INTERSECT SELECT 3)"), ("ARRAY(WITH b AS (SELECT 1) SELECT 2)", "ARRAY((WITH b AS (SELECT 1) SELECT 2))"),
     ("a = ANY (VALUES (1), (2))", "{a = ANY((VALUES (1), (2)))}"), ("a IN (WITH b AS (SELECT 1) SELECT * FROM b)", "{a IN (WITH b AS (SELECT 1) SELECT * FROM b)}"),
     ("(VALUES (1), (2))", "(VALUES (1), (2))"), ("((SELECT 1) LIMIT 1) + 1", "{((SELECT 1) LIMIT 1) + 1}"), ("((SELECT 1) OFFSET 1)", "((SELECT 1) OFFSET 1)"),
+    ("ARRAY_AGG((SELECT a) ORDER BY b)", "ARRAY_AGG((SELECT a) ORDER BY b)"), ("ARRAY((SELECT a) ORDER BY b)", "ARRAY(((SELECT a) ORDER BY b))"),
+    ("a = ANY ((SELECT 1) ORDER BY 1)", "{a = ANY(((SELECT 1) ORDER BY 1))}"),
     ("((SELECT 1) FETCH FIRST ROW ONLY)", "((SELECT 1) LIMIT 1)"), ("EXISTS (SELECT FROM t WHERE a)", "EXISTS (SELECT  FROM t WHERE a)"),
   ])
   func inExpressions(source: String, tree: String) {
@@ -85,6 +88,7 @@ struct SqlQueryTests {
     ("SELECT (WITH a AS (SELECT 1) SELECT * FROM a) FROM (WITH b AS (SELECT 2) SELECT * FROM b) c",
       "SELECT (WITH a AS (SELECT 1) SELECT * FROM a) FROM (WITH b AS (SELECT 2) SELECT * FROM b) AS c"),
     ("WITH recursive AS (SELECT 1) SELECT * FROM recursive", "WITH recursive AS (SELECT 1) SELECT * FROM recursive"),
+    (#"WITH "a.b" AS (SELECT 1) SELECT * FROM "a.b""#, #"WITH "a.b" AS (SELECT 1) SELECT * FROM "a.b""#),
     ("WITH RECURSIVE t(a) AS (SELECT 1) SELECT 2", "WITH RECURSIVE t (a) AS (SELECT 1) SELECT 2"),
     ("INSERT INTO t WITH a AS (SELECT 1) SELECT * FROM a", "INSERT INTO t WITH a AS (SELECT 1) SELECT * FROM a"),
     ("CREATE VIEW v AS WITH a AS (SELECT 1) SELECT * FROM a", "CREATE VIEW v AS WITH a AS (SELECT 1) SELECT * FROM a"),
@@ -104,12 +108,19 @@ struct SqlQueryTests {
     (SqlDialect.postgresql, "SELECT DISTINCT ON (a, b.c) d, e FROM t", "SELECT DISTINCT ON (a, b.c) d, e FROM t"),
     (.postgresql, "SELECT a INTO TEMP TABLE b FROM t", "SELECT a INTO b FROM t"), (.postgresql, "SELECT a INTO temp FROM t", "SELECT a INTO temp FROM t"),
     (.mysql, "SELECT a, b INTO @c, @d FROM t", "SELECT a, b INTO :c, :d FROM t"), (.mysql, "SELECT a FROM t LIMIT 1 INTO @c", "SELECT a INTO :c FROM t LIMIT 1"),
+    (.mysql, "SELECT SQL_CALC_FOUND_ROWS DISTINCT a FROM t", "SELECT DISTINCT a FROM t"), (.mysql, "SELECT HIGH_PRIORITY ALL a", "SELECT a"),
     (.mysql, "SELECT SQL_CALC_FOUND_ROWS * FROM t", "SELECT * FROM t"), (.mysql, "SELECT DISTINCT HIGH_PRIORITY SQL_NO_CACHE a FROM t", "SELECT DISTINCT a FROM t"),
+    (.mysql, "SELECT HIGH_PRIORITY STRAIGHT_JOIN a FROM t", "SELECT a FROM t"),
+    (.mysql, "SELECT straight_join, sql_cache FROM t", "SELECT straight_join, sql_cache FROM t"), (.mysql, "SELECT a = 1 FROM t", "SELECT {a = 1} FROM t"),
     (.mysql, "SELECT DISTINCTROW a FROM t", "SELECT DISTINCT a FROM t"), (.oracle, "SELECT UNIQUE a FROM t", "SELECT DISTINCT a FROM t"),
     (.oracle, "SELECT a FROM t WHERE b START WITH c IS NULL CONNECT BY NOCYCLE PRIOR d = c AND e ORDER SIBLINGS BY f",
       "SELECT a FROM t WHERE b START WITH {c IS NULL} CONNECT BY NOCYCLE {{{PRIOR d} = c} AND e} ORDER SIBLINGS BY f"),
     (.oracle, "SELECT LEVEL FROM dual CONNECT BY LEVEL <= 10 START WITH a = 1 GROUP BY b", "SELECT LEVEL FROM dual START WITH {a = 1} CONNECT BY {LEVEL <= 10} GROUP BY b"),
-    (.oracle, "SELECT a MINUS SELECT b", "SELECT a MINUS SELECT b"),
+    (.oracle, "SELECT a MINUS SELECT b", "SELECT a MINUS SELECT b"), (.oracle, "SELECT a FROM t CONNECT BY PRIOR a = b\nSTART TRANSACTION", "SELECT a FROM t CONNECT BY {{PRIOR a} = b}; BEGIN"),
+    (.mysql, "SELECT a FROM t\nUSE xml", "SELECT a FROM t; USE xml"),
+    (.postgresql, "SELECT high_priority + b, sql_cache * 2 FROM t (nolock)", "SELECT {high_priority + b}, {sql_cache * 2} FROM T(nolock)"),
+    (.mysql, "SELECT prior REGEXP 'b' FROM t", "SELECT {prior REGEXP 'b'} FROM t"),
+    (.sqlServer, "SELECT a FROM t GROUP BY SUM(a) OVER (ORDER BY binary ROWS 1 PRECEDING)", "SELECT a FROM t GROUP BY SUM(a) OVER (ORDER BY binary ROWS 1 PRECEDING)"),
   ])
   func dialects(dialect: SqlDialect, source: String, tree: String) {
     #expect(read(source, dialect) == tree)
@@ -117,7 +128,7 @@ struct SqlQueryTests {
 
   @Test("AC 4.2: queries in SQL Server", arguments: [
     ("SELECT Total = SUM(a), [b c] = 1, 'd' = NULL, @e = f, g.h = 2 FROM t", "SELECT SUM(a) AS Total, 1 AS b c, NULL AS d, {:e = f}, {g.h = 2} FROM t"),
-    ("SELECT a INTO #b FROM t", "SELECT a INTO #b FROM t"), ("SELECT a FROM t OPTION (RECOMPILE, MAXDOP 1); SELECT 1", "SELECT a FROM t; SELECT 1"),
+    ("SELECT a INTO #b FROM t", "SELECT a INTO #b FROM t"), ("SELECT next a FOR XML AUTO", "SELECT next AS a FOR XML AUTO"), ("SELECT a FROM t OPTION (RECOMPILE, MAXDOP 1); SELECT 1", "SELECT a FROM t; SELECT 1"),
     ("SELECT STUFF((SELECT ',' + a FROM t ORDER BY a FOR XML PATH('')), 1, 1, '')", "SELECT STUFF((SELECT {',' + a} FROM t ORDER BY a FOR XML PATH('')), 1, 1, '')"),
     ("SELECT a FROM t FOR JSON PATH, ROOT('b') OPTION (MAXDOP 1)", "SELECT a FROM t FOR JSON PATH,ROOT('b')"),
     ("SELECT a FROM t FOR XML RAW ('b'), ELEMENTS XSINIL, TYPE", "SELECT a FROM t FOR XML RAW('b'),ELEMENTS XSINIL,TYPE"),
@@ -148,6 +159,12 @@ struct SqlQueryTests {
     ("SELECT a INTO FROM t", "SELECT a INTO  FROM t !! 1:15 Expected an expression before 'FROM'"),
     ("SELECT a FROM t START WITH b ORDER BY c", "SELECT a FROM t START WITH b CONNECT BY  ORDER BY c !! 1:30 Expected 'CONNECT' before 'ORDER'"),
     ("SELECT DISTINCT ON a b", "SELECT DISTINCT ON (a) b !! 1:20 Expected '(' before 'a'"),
+    ("WITH AS (SELECT 1) SELECT 2", "WITH  AS (SELECT 1) SELECT 2 !! 1:6 Expected a name before 'AS'"),
+    ("WITH a AS (DROP TABLE b) SELECT 1", "WITH a AS (SELECT ) SELECT 1 !! 1:12 Expected 'SELECT' before 'DROP'"),
+    ("SELECT 1 UNION ALL DISTINCT SELECT 2", "SELECT 1 UNION ALL SELECT DISTINCT ; SELECT 2 !! 1:20 Expected 'SELECT' before 'DISTINCT'"),
+    ("SELECT a INTO b FROM t INTO c", "SELECT a INTO b FROM t; ERROR(INTO c) !! 1:24 Unexpected 'INTO'"),
+    ("SELECT a FROM t FOR UPDATE", "SELECT a FROM t; ERROR(FOR UPDATE) !! 1:17 Unexpected 'FOR'"),
+    ("SELECT a FROM t FETCH FIRST 5 ROWS WITH b", "SELECT a FROM t LIMIT 5 WITH TIES; ERROR(b) !! 1:41 Expected 'TIES' before 'b'"),
   ])
   func messages(source: String, tree: String) {
     #expect(read(source) == tree)
