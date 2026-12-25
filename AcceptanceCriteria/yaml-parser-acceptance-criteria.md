@@ -27,6 +27,7 @@
 
 | ID | Criteria |
 |----|----------|
+| L-19 | Texts, comments and names of anchors keep all characters of the source, also those outside of ASCII. The `literal` values of all tokens in a row are the source. Columns count bytes of UTF-8 |
 | L-20 | A plain scalar `hello world` produces a `.plainScalar` token with `stringValue` equal to the trimmed text |
 | L-21 | A plain scalar stops at `:` followed by whitespace (mapping value context) |
 | L-22 | A plain scalar stops at `#` preceded by whitespace (comment context) |
@@ -34,8 +35,8 @@
 | L-24 | A single-quoted string `'hello'` produces a `.singleQuotedScalar` token with `stringValue` equal to the unquoted content |
 | L-25 | Escaped single quote `''` inside a single-quoted string decodes to a literal `'` in `stringValue` |
 | L-26 | A double-quoted string `"hello"` produces a `.doubleQuotedScalar` token with `stringValue` equal to the unquoted content |
-| L-27 | Escape sequences `\n`, `\t`, `\\`, `\"`, `\r`, `\0`, `\/` in double-quoted strings decode to their literal equivalents in `stringValue` |
-| L-28 | An unrecognized escape sequence (e.g., `\x`) preserves the backslash and character literally in `stringValue` |
+| L-27 | All escape sequences of YAML 1.2 in double-quoted strings decode to their characters in `stringValue`: `\0`, `\a`, `\b`, `\t`, `\n`, `\v`, `\f`, `\r`, `\e`, `\ `, `\"`, `\/`, `\\`, `\N`, `\_`, `\L`, `\P`, and the codes `\x41`, `\u00e9`, `\U0001F600`. As in JSON, two `\u` codes in a row can stand for one character (`\ud83d\ude00`) |
+| L-28 | An unrecognized escape sequence (e.g., `\q`, or `\x` without two hexadecimal digits) preserves the backslash and character literally in `stringValue`, and produces an error diagnostic with code `invalidEscapeSequence` |
 
 ## 3. Lexer — Block Scalars
 
