@@ -320,6 +320,37 @@ final class LineAndTextTests: XCTestCase {
         }
     }
 
+    /// A person stands above the text. Around both there is a box without a border, so the text is readable on any background.
+    @MainActor
+    func test_DR14_personAboveItsText() throws {
+        let style = DiagramStyle(nodeFillColor: Pixels.green, nodeStrokeColor: Pixels.blue, nodeStrokeWidth: 2)
+        let node = box("n", CGRect(x: 40, y: 50, width: 120, height: 100), .person)
+        func ends(_ pixels: Pixels, _ colors: [String]) -> (top: Double, bottom: Double) {
+            let places = pixels.drawn().filter { colors.contains(pixels[Int($0.x), Int($0.y)]) }.map(\.y)
+            return (places.min() ?? .nan, places.max() ?? .nan)
+        }
+        let alone = try picture([node], [], style)
+        XCTAssertEqual(ends(alone, ["blue"]).top, 50, accuracy: 1.6)
+        XCTAssertEqual(ends(alone, ["blue"]).bottom, 150, accuracy: 1.6)
+        XCTAssertEqual(alone[100, 100], "blue", "the body")
+        for (x, y) in [(100, 68), (42, 52), (157, 52), (42, 147), (157, 147), (41, 100)] { XCTAssertEqual(alone[x, y], "green", "\(x) \(y)") }
+        for (x, y) in [(38, 100), (161, 100), (45, 48), (45, 152)] { XCTAssertEqual(alone[x, y], "white", "\(x) \(y)") }
+
+        let pixels = try picture([node], [], style, texts: ["n": "HHHH\nHHHH"]), rows = pixels.rows(color: "black")
+        let lineHeight = TextSize.of("H", fontSize: style.nodeFontSize).height, gap = style.nodeFontSize / 4
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows[0].top + 5, 150 - gap - 1.5 * lineHeight, accuracy: 1.6)
+        XCTAssertEqual(rows[1].top + 5, 150 - gap - 0.5 * lineHeight, accuracy: 1.6)
+        XCTAssertEqual((rows[1].left + rows[1].right) / 2, 100, accuracy: 1.1)
+        XCTAssertEqual(ends(pixels, ["blue"]).top, 50 + gap, accuracy: 1.6)
+        XCTAssertEqual(ends(pixels, ["blue"]).bottom, 150 - 2 * gap - 2 * lineHeight, accuracy: 1.6)
+
+        // In a box that has no room for a figure, there is only the text.
+        let low = try picture([box("n", CGRect(x: 40, y: 50, width: 120, height: 14), .person)], [], style, texts: ["n": "HHHH"])
+        XCTAssertEqual(low.rows(color: "black").count, 1)
+        XCTAssertFalse(ends(low, ["blue"]).bottom - ends(low, ["blue"]).top > 4)
+    }
+
     /// Such as "1" and "0..*"
     @MainActor
     func test_DR16_textsAtBothEndsOfAnArrow() throws {

@@ -4,8 +4,9 @@ import LayoutEngine
 /// Generates SwiftUI `Path` objects for all node shapes.
 enum ShapeDrawing {
 
-  /// The closed outline. The layout ends the arrows on it.
+  /// The closed outline. The layout ends the arrows on it, except for a person: there it is only the head.
   static func outline(of shape: NodeShape, in rect: CGRect) -> Path {
+    if shape == .person { return Path(ellipseIn: person(in: rect).head) }
     switch shape.outline(of: Size(width: rect.width, height: rect.height)) {
     case .polygon(let corners):
       var path = Path()
@@ -38,6 +39,16 @@ enum ShapeDrawing {
     return path
   }
 
+  /// A person in the middle of a box, as large as it can be there: the head, then the body, the arms and the legs.
+  private static func person(in rect: CGRect) -> (head: CGRect, body: [[CGPoint]]) {
+    let height = min(rect.height, rect.width / 0.54), head = height * 0.36
+    func place(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: rect.midX + x * height, y: rect.midY + (y - 0.5) * height) }
+    return (
+      CGRect(x: rect.midX - head / 2, y: place(0, 0).y, width: head, height: head),
+      [[place(0, 0.36), place(0, 0.7)], [place(-0.27, 0.48), place(0.27, 0.48)], [place(-0.22, 1), place(0, 0.7), place(0.22, 1)]]
+    )
+  }
+
   /// The middle of the part that is free for a text: below the lid of a cylinder, and beside the notch of a flag.
   static func textMiddle(of shape: NodeShape, in rect: CGRect) -> CGPoint {
     switch shape {
@@ -47,7 +58,7 @@ enum ShapeDrawing {
     }
   }
 
-  /// The lines inside of the outline, if the shape has any.
+  /// The lines inside of the outline, if the shape has any, and the body of a person.
   static func details(of shape: NodeShape, in rect: CGRect) -> Path {
     var path = Path()
     switch shape {
@@ -63,6 +74,8 @@ enum ShapeDrawing {
       path.addPath(Path(ellipseIn: lid).trimmedPath(from: 0, to: 0.5))
     case .doubleCircle:
       path = outline(of: .circle, in: rect)
+    case .person:
+      person(in: rect).body.forEach { path.addLines($0) }
     default:
       break
     }

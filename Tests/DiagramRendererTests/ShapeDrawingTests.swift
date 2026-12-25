@@ -3,6 +3,7 @@ import SwiftUI
 @testable import DiagramRenderer
 import LayoutEngine
 
+/// All shapes whose outline is the border of their box. A person has none.
 let allShapes: [NodeShape] = [
     .rectangle, .roundedRect, .stadium, .circle, .ellipse, .diamond, .hexagon, .parallelogram, .parallelogramAlt,
     .trapezoid, .trapezoidAlt, .subroutine, .cylindrical, .doubleCircle, .asymmetric, .bar,
@@ -53,6 +54,21 @@ final class ShapeDrawingTests: XCTestCase {
                     XCTAssertFalse(outline.contains(CGPoint(x: border.x + cos(angle) / 2, y: border.y + sin(angle) / 2)), place)
                 }
             }
+        }
+    }
+
+    /// A head on a body: as large as the box allows, and in the middle of it.
+    func test_SD08_person() {
+        for rect in [CGRect(x: 10, y: 20, width: 80, height: 40), CGRect(x: 10, y: 20, width: 20, height: 80)] {
+            let head = ShapeDrawing.outline(of: .person, in: rect).boundingRect, body = ShapeDrawing.details(of: .person, in: rect).boundingRect
+            let accuracy = 1e-4
+            XCTAssertEqual(head.width, head.height, accuracy: accuracy)
+            XCTAssertEqual(head.maxY, body.minY, accuracy: accuracy)
+            XCTAssertLessThan(head.height, body.height)
+            let figure = head.union(body)
+            for part in [head, body, figure] { XCTAssertEqual(part.midX, rect.midX, accuracy: accuracy) }
+            XCTAssertEqual(figure.midY, rect.midY, accuracy: accuracy)
+            XCTAssertEqual(max(figure.width / rect.width, figure.height / rect.height), 1, accuracy: accuracy)
         }
     }
 

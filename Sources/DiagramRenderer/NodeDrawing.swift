@@ -6,12 +6,21 @@ enum NodeDrawing {
 
   static func draw(_ node: PositionedNode, in context: inout GraphicsContext,
                    style: DiagramStyle, labelText: String?, table: NodeTable?) {
-    let rect = CGRect(x: node.x, y: node.y, width: node.width, height: node.height)
+    var rect = CGRect(x: node.x, y: node.y, width: node.width, height: node.height)
+    var textMiddle = ShapeDrawing.textMiddle(of: node.shape, in: rect)
+    // The text of a person stands beside the figure, so all of the box is filled.
+    let filled = node.shape == .person ? Path(rect) : nil
+    if node.shape == .person, let labelText {
+      // The figure stands above its text.
+      let height = TextSize.of(labelText, fontSize: style.nodeFontSize).height, gap = style.nodeFontSize / 4
+      textMiddle.y = rect.maxY - gap - height / 2
+      rect.origin.y += gap
+      rect.size.height = max(0, rect.height - height - 3 * gap)
+    }
     let outline = ShapeDrawing.outline(of: node.shape, in: rect)
-
     let details = ShapeDrawing.details(of: node.shape, in: rect)
 
-    context.fill(outline, with: .color(style.resolvedNodeFill(for: node.id)))
+    context.fill(filled ?? outline, with: .color(style.resolvedNodeFill(for: node.id)))
     if node.shape == .doubleCircle, let innerFill = style.nodeStyles[node.id]?.innerFillColor {
       context.fill(details, with: .color(innerFill))
     }
@@ -38,8 +47,7 @@ enum NodeDrawing {
         TextDrawing.draw(cell, at: CGPoint(x: rect.minX + left, y: rect.minY + top), .topLeading, fontSize: style.nodeFontSize, color: fontColor, in: &context)
       }
     } else if let text = labelText {
-      TextDrawing.draw(text, middle: ShapeDrawing.textMiddle(of: node.shape, in: rect), fontSize: style.nodeFontSize,
-                       color: fontColor, in: &context)
+      TextDrawing.draw(text, middle: textMiddle, fontSize: style.nodeFontSize, color: fontColor, in: &context)
     }
   }
 

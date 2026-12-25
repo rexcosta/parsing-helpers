@@ -100,7 +100,7 @@ final class DiagramRendererTests: XCTestCase {
 
     @MainActor
     func test_DR07_allShapesRender() throws {
-        for shape in allShapes {
+        for shape in allShapes + [.person] {
             let result = LayoutResult(
                 nodes: [PositionedNode(id: "N", x: 0, y: 0, width: 80, height: 40, shape: shape, children: [])],
                 edges: [], size: Size(width: 80, height: 40)

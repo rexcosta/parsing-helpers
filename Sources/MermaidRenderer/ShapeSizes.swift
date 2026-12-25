@@ -31,6 +31,8 @@ extension NodeShape {
       return Size(width: text.width + 2 * x, height: (text.height + y) / 0.7)
     case .asymmetric: // the notch is this deep
       return Size(width: (text.width + x) / 0.85, height: height)
+    case .person: // the figure stands above the text, with a quarter of the font size around and between them
+      return Size(width: max(text.width, 2 * fontSize) + fontSize / 2, height: 3.75 * fontSize + text.height)
     }
   }
 }
