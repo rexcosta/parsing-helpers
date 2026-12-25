@@ -5,6 +5,7 @@ public struct SqlLexer: Sendable {
   public let config: any SqlDialectConfiguration
   public private(set) var diagnostics: DiagnosticCollection
 
+  private let dialect: SqlDialect
   private var utf8: String.UTF8View
   private var index: String.UTF8View.Index
   private var offset: Int
@@ -12,19 +13,13 @@ public struct SqlLexer: Sendable {
   private var column: Int
 
   public init(_ source: String, dialect: SqlDialect = .ansi) {
-    self.source = source
-    self.config = dialect.makeConfiguration()
-    self.diagnostics = DiagnosticCollection()
-    self.utf8 = source.utf8
-    self.index = source.utf8.startIndex
-    self.offset = 0
-    self.line = 0
-    self.column = 0
+    self.init(source, config: dialect.makeConfiguration())
   }
 
   public init(_ source: String, config: any SqlDialectConfiguration) {
     self.source = source
     self.config = config
+    self.dialect = config.dialect
     self.diagnostics = DiagnosticCollection()
     self.utf8 = source.utf8
     self.index = source.utf8.startIndex
@@ -151,29 +146,18 @@ public struct SqlLexer: Sendable {
         continue
       }
 
-      // Whitespace (space, tab)
-      if byte == asciiSpace || byte == asciiTab {
+      if isBlank(byte) {
         let start = currentPosition()
-        while !isAtEnd {
-          let b = currentByte
-          if b == asciiSpace || b == asciiTab {
-            advanceSimple()
-          } else {
-            break
-          }
-        }
+        while !isAtEnd && isBlank(currentByte) { advanceSimple() }
         let end = currentPosition()
         let text = SourceRange(start: start, end: end).substring(from: source)
         pieces.append(.whitespace(text))
         continue
       }
 
-      // Single-line comment: --
-      if byte == asciiDash && peekNext() == asciiDash {
+      if isLineComment(byte) {
         let start = currentPosition()
         // Consume until end of line (don't consume the newline)
-        advanceSimple() // first -
-        advanceSimple() // second -
         while !isAtEnd && currentByte != asciiLF && currentByte != asciiCR {
           advanceSimple()
         }
@@ -199,6 +183,14 @@ public struct SqlLexer: Sendable {
     }
 
     return SqlTrivia(pieces: pieces)
+  }
+
+  /// `--`, and in MySQL also `#`. There `5--1` is a number minus a negative one, so `--` needs a blank behind it.
+  private func isLineComment(_ byte: UInt8) -> Bool {
+    if byte == asciiHash { return dialect == .mysql }
+    guard byte == asciiDash && peekNext() == asciiDash else { return false }
+    guard dialect == .mysql, let next = peekAt(2) else { return true }
+    return next <= asciiSpace
   }
 
   /// Scan a block comment including delimiters, handling nesting for PG.
@@ -268,23 +260,16 @@ public struct SqlLexer: Sendable {
       return makeSingleCharToken(.comma)
     case asciiSemicolon:
       return makeSingleCharToken(.semicolon)
-    case asciiPlus:
-      return makeSingleCharToken(.plus)
-    case asciiStar:
-      return makeSingleCharToken(.asterisk)
-    case asciiPercent:
-      return makeSingleCharToken(.percent)
+    case asciiPlus, asciiDash, asciiStar, asciiSlash, asciiPercent, asciiEquals, asciiLessThan, asciiGreaterThan, asciiBang,
+      asciiAmpersand, asciiPipe, asciiCaret, asciiTilde:
+      return scanOperator()
+
     case asciiQuestion:
       return scanQuestion()
 
-    case asciiAmpersand:
-      return makeSingleCharToken(.bitwiseAnd)
-
-    case asciiCaret:
-      return makeSingleCharToken(.bitwiseXor)
-
-    case asciiTilde:
-      return scanTilde()
+    case asciiHash:
+      if dialect == .sqlServer { return scanIdentifierOrKeyword() }
+      return dialect == .postgresql ? scanOperator() : scanUnknownChar()
 
       // Dot or decimal starting with .
     case asciiDot:
@@ -293,79 +278,31 @@ public struct SqlLexer: Sendable {
       }
       return makeSingleCharToken(.dot)
 
-      // Minus: -, ->, ->>
-    case asciiDash:
-      return scanMinusOrArrow()
-
-      // Slash (already handled comments in trivia, so this is division)
-    case asciiSlash:
-      return makeSingleCharToken(.slash)
-
-      // Equals or => (named parameter)
-    case asciiEquals:
-      if peekNext() == asciiGreaterThan {
-        return makeTwoCharToken(.doubleArrowRight)
-      }
-      return makeSingleCharToken(.equals)
-
-      // Less: <, <=, <>, <>
-    case asciiLessThan:
-      return scanLessThan()
-
-      // Greater: >, >=
-    case asciiGreaterThan:
-      if peekNext() == asciiEquals {
-        return makeTwoCharToken(.greaterOrEqual)
-      }
-      return makeSingleCharToken(.greaterThan)
-
-      // Bang: !=, !~, !~*
-    case asciiBang:
-      return scanBang()
-
-      // Pipe: |, ||
-    case asciiPipe:
-      if peekNext() == asciiPipe {
-        return makeTwoCharToken(.doublePipe)
-      }
-      return makeSingleCharToken(.bitwiseOr)
-
       // Colon: :name or :: (PG cast)
     case asciiColon:
       return scanColon()
 
       // At-sign: @name
     case asciiAt:
-      return scanAtParam()
+      return isIdentStart(peekNext() ?? 0) || dialect != .postgresql ? scanAtParam() : scanOperator()
 
       // Dollar: $1 or $$ (PG dollar quoting)
     case asciiDollar:
       return scanDollar()
 
-      // String literal
+      // Texts
     case asciiSingleQuote:
-      return scanStringLiteral()
+      return scanStringLiteral(from: currentPosition())
 
-      // Hex literal X'...' or x'...'
-    case asciiUpperX, asciiLowerX:
-      if peekNext() == asciiSingleQuote {
-        return scanHexStringLiteral()
-      }
-      return scanIdentifierOrKeyword()
-
-      // PostgreSQL escape string E'...'
-    case asciiUpperE, asciiLowerE:
-      if config.dialect == .postgresql && peekNext() == asciiSingleQuote {
-        return scanEscapeStringLiteral()
-      }
-      return scanIdentifierOrKeyword()
+    case asciiUpperN, asciiLowerN, asciiUpperQ, asciiLowerQ, asciiUpperE, asciiLowerE, asciiUpperX, asciiLowerX, asciiUpperB, asciiLowerB:
+      return scanPrefixedLiteral() ?? scanIdentifierOrKeyword()
 
       // Quoted identifiers
     case asciiDoubleQuote:
       if config.identifierQuoteStyles.contains("\"") {
         return scanQuotedIdentifier(open: asciiDoubleQuote, close: asciiDoubleQuote)
       }
-      return scanUnknownChar()
+      return scanStringLiteral(from: currentPosition())
 
     case asciiBacktick:
       if config.identifierQuoteStyles.contains("`") {
@@ -377,17 +314,13 @@ public struct SqlLexer: Sendable {
       if config.identifierQuoteStyles.contains("[") {
         return scanQuotedIdentifier(open: asciiLeftBracket, close: asciiRightBracket)
       }
-      return scanUnknownChar()
+      return makeSingleCharToken(.leftBracket)
+
+    case asciiRightBracket:
+      return makeSingleCharToken(.rightBracket)
 
       // Numbers
-    case asciiZero:
-      // Could be 0x hex literal
-      if peekNext() == asciiLowerX || peekNext() == asciiUpperX {
-        return scanHexNumberLiteral()
-      }
-      return scanNumber()
-
-    case asciiOne...asciiNine:
+    case asciiZero...asciiNine:
       return scanNumber()
 
       // Identifiers / keywords
@@ -443,9 +376,9 @@ public struct SqlLexer: Sendable {
     }
   }
 
-  private func peek() -> UInt8? {
-    guard !isAtEnd else { return nil }
-    return utf8[index]
+  /// Advance one byte of any kind.
+  private mutating func advance() {
+    if currentByte == asciiLF || currentByte == asciiCR { advanceNewline() } else { advanceSimple() }
   }
 
   private func peekNext() -> UInt8? {
@@ -456,304 +389,171 @@ public struct SqlLexer: Sendable {
   }
 
   private func peekAt(_ n: Int) -> UInt8? {
-    var idx = index
-    for _ in 0..<n {
-      guard idx < utf8.endIndex else { return nil }
-      idx = utf8.index(after: idx)
-    }
-    guard idx < utf8.endIndex else { return nil }
-    return utf8[idx]
+    guard let next = utf8.index(index, offsetBy: n, limitedBy: utf8.endIndex), next < utf8.endIndex else { return nil }
+    return utf8[next]
   }
 
   // MARK: - Token Factories
 
-  private mutating func makeSingleCharToken(_ kind: SqlTokenKind) -> SqlToken {
-    let start = currentPosition()
-    advanceSimple()
-    let end = currentPosition()
-    let range = SourceRange(start: start, end: end)
-    let text = range.substring(from: source)
-    return SqlToken(kind: kind, text: text, range: range)
+  /// The token from `start` to the current character.
+  private func makeToken(_ kind: SqlTokenKind, from start: SourcePosition) -> SqlToken {
+    let range = SourceRange(start: start, end: currentPosition())
+    return SqlToken(kind: kind, text: range.substring(from: source), range: range)
   }
 
-  private mutating func makeTwoCharToken(_ kind: SqlTokenKind) -> SqlToken {
+  /// A token of the next `length` bytes.
+  private mutating func makeToken(_ kind: SqlTokenKind, length: Int) -> SqlToken {
     let start = currentPosition()
-    advanceSimple()
-    advanceSimple()
-    let end = currentPosition()
-    let range = SourceRange(start: start, end: end)
-    let text = range.substring(from: source)
-    return SqlToken(kind: kind, text: text, range: range)
+    for _ in 0..<length { advanceSimple() }
+    return makeToken(kind, from: start)
   }
 
-  private mutating func makeThreeCharToken(_ kind: SqlTokenKind) -> SqlToken {
-    let start = currentPosition()
-    advanceSimple()
-    advanceSimple()
-    advanceSimple()
-    let end = currentPosition()
-    let range = SourceRange(start: start, end: end)
-    let text = range.substring(from: source)
-    return SqlToken(kind: kind, text: text, range: range)
+  private mutating func makeSingleCharToken(_ kind: SqlTokenKind) -> SqlToken { makeToken(kind, length: 1) }
+
+  // MARK: - Operators
+
+  private mutating func scanOperator() -> SqlToken {
+    let length = dialect == .postgresql ? postgresOperatorLength() : operatorLength()
+    let end = utf8.index(index, offsetBy: length), text = String(source[index..<end])
+    return makeToken(operatorKind(text), length: length)
   }
 
-  // MARK: - Minus / Arrow
-
-  private mutating func scanMinusOrArrow() -> SqlToken {
-    let start = currentPosition()
+  /// How many signs from the current one on are one operator, in all dialects but PostgreSQL.
+  private func operatorLength() -> Int {
     let next = peekNext()
-
-    if next == asciiGreaterThan {
-      // -> or ->>
-      advanceSimple() // -
-      advanceSimple() // >
-      if !isAtEnd && currentByte == asciiGreaterThan {
-        advanceSimple() // >
-        let end = currentPosition()
-        let range = SourceRange(start: start, end: end)
-        return SqlToken(kind: .doubleArrow, text: "->>", range: range)
-      }
-      let end = currentPosition()
-      let range = SourceRange(start: start, end: end)
-      return SqlToken(kind: .arrow, text: "->", range: range)
+    switch (currentByte, next) {
+    case (asciiDash, asciiGreaterThan): return peekAt(2) == asciiGreaterThan ? 3 : 2
+    case (asciiLessThan, asciiEquals): return dialect == .mysql && peekAt(2) == asciiGreaterThan ? 3 : 2
+    case (asciiLessThan, asciiGreaterThan), (asciiLessThan, asciiLessThan), (asciiGreaterThan, asciiGreaterThan),
+      (asciiGreaterThan, asciiEquals), (asciiBang, asciiEquals), (asciiEquals, asciiEquals), (asciiEquals, asciiGreaterThan),
+      (asciiPipe, asciiPipe), (asciiAmpersand, asciiAmpersand): return 2
+    default: return 1
     }
+  }
 
-    return makeSingleCharToken(.minus)
+  /// PostgreSQL lets anybody define operators, so all signs that stand together are one. The exceptions are in its manual,
+  /// but for `?` and `@name`: programs write their parameters so.
+  private func postgresOperatorLength() -> Int {
+    let signs = [asciiPlus, asciiDash]
+    if index > utf8.startIndex, signs.contains(currentByte), signs.contains(utf8[utf8.index(before: index)]) { return 1 } // as the one before it
+    var length = 0
+    while let sign = peekAt(length), isOperatorSign(sign) {
+      let next = peekAt(length + 1), last = length > 0 ? peekAt(length - 1) : nil
+      if (sign, next) == (asciiDash, asciiDash) || (sign, next) == (asciiSlash, asciiStar) { break } // a comment
+      if sign == asciiQuestion && last != asciiAt { break }
+      if sign == asciiAt, let last, last != asciiAt, last != asciiLessThan, let next, isIdentStart(next) { break }
+      length += 1
+    }
+    let hasOwnSign = (0..<length).contains { !"+-*/<>=".utf8.contains(peekAt($0)!) }
+    while length > 1 && !hasOwnSign, let last = peekAt(length - 1), last == asciiPlus || last == asciiDash { length -= 1 } // a sign
+    return length
+  }
+
+  private func isOperatorSign(_ byte: UInt8) -> Bool { "+-*/<>=~!@#%^&|?".utf8.contains(byte) }
+
+  private func operatorKind(_ text: String) -> SqlTokenKind {
+    switch text {
+    case "+": .plus
+    case "-": .minus
+    case "*": .asterisk
+    case "/": .slash
+    case "%": .percent
+    case "=", "==": .equals
+    case "<>", "!=": .notEquals
+    case "<": .lessThan
+    case ">": .greaterThan
+    case "<=": .lessOrEqual
+    case ">=": .greaterOrEqual
+    case "||": .doublePipe
+    case "->": .arrow
+    case "->>": .doubleArrow
+    case "=>": .doubleArrowRight
+    case "&": .bitwiseAnd
+    case "|": .bitwiseOr
+    case "^": .bitwiseXor
+    case "~": .tilde
+    case "<=>" where dialect == .mysql: .nullSafeEquals
+    case "~*": .tildeAsterisk
+    case "!~": .exclamationTilde
+    case "!~*": .exclamationTildeAsterisk
+    case "@>": .atGreaterThan
+    case "<@": .lessThanAt
+    case "!" where dialect != .postgresql: .unknown(text)
+    default: .otherOperator(text)
+    }
   }
 
   // MARK: - Question Mark
 
   private mutating func scanQuestion() -> SqlToken {
     let next = peekNext()
-    if config.dialect == .postgresql {
-      if next == asciiPipe {
-        return makeTwoCharToken(.questionPipe)
-      }
-      if next == asciiAmpersand {
-        return makeTwoCharToken(.questionAmpersand)
-      }
+    if let next, isDigit(next) { return scanNumberedParam() }
+    if dialect == .postgresql && next != peekAt(2) { // `?||'%'` is a parameter with a text behind it
+      if next == asciiPipe { return makeToken(.questionPipe, length: 2) }
+      if next == asciiAmpersand { return makeToken(.questionAmpersand, length: 2) }
     }
     return makeSingleCharToken(.questionMark)
   }
 
-  // MARK: - Tilde
-
-  private mutating func scanTilde() -> SqlToken {
-    if config.dialect == .postgresql && peekNext() == asciiStar {
-      return makeTwoCharToken(.tildeAsterisk)
-    }
-    return makeSingleCharToken(.tilde)
-  }
-
-  // MARK: - Bang
-
-  private mutating func scanBang() -> SqlToken {
-    let next = peekNext()
-    if next == asciiEquals {
-      return makeTwoCharToken(.notEquals)
-    }
-    if config.dialect == .postgresql && next == asciiTilde {
-      // !~ or !~*
-      if peekAt(2) == asciiStar {
-        return makeThreeCharToken(.exclamationTildeAsterisk)
-      }
-      return makeTwoCharToken(.exclamationTilde)
-    }
-    return scanUnknownChar()
-  }
-
-  // MARK: - Less Than
-
-  private mutating func scanLessThan() -> SqlToken {
-    let next = peekNext()
-    if next == asciiEquals {
-      // Could be <= or <=> (MySQL null-safe equals)
-      if config.dialect == .mysql && peekAt(2) == asciiGreaterThan {
-        return makeThreeCharToken(.nullSafeEquals)
-      }
-      return makeTwoCharToken(.lessOrEqual)
-    }
-    if next == asciiGreaterThan {
-      return makeTwoCharToken(.notEquals)
-    }
-    if next == asciiAt && config.dialect == .postgresql {
-      return makeTwoCharToken(.lessThanAt)
-    }
-    return makeSingleCharToken(.lessThan)
+  /// `$1`, `?1` or `:1`
+  private mutating func scanNumberedParam() -> SqlToken {
+    let start = currentPosition()
+    advanceSimple()
+    while !isAtEnd && isDigit(currentByte) { advanceSimple() }
+    let token = makeToken(.eof, from: start)
+    return SqlToken(kind: .numberedParam(token.text), text: token.text, range: token.range)
   }
 
   // MARK: - Colon
 
   private mutating func scanColon() -> SqlToken {
-    let start = currentPosition()
-    let next = peekNext()
-
-    // :: (double colon, PG cast)
-    if next == asciiColon && config.dialect == .postgresql {
-      return makeTwoCharToken(.doubleColon)
-    }
-
-    // :name (named parameter)
-    if let next = next, isIdentStart(next) {
-      advanceSimple() // consume :
-      let nameStart = currentPosition()
-      while !isAtEnd && isIdentContinue(currentByte) {
-        advanceSimple()
-      }
-      let end = currentPosition()
-      let range = SourceRange(start: start, end: end)
-      let text = range.substring(from: source)
-      let name = SourceRange(start: nameStart, end: end).substring(from: source)
-      return SqlToken(kind: .namedParam(name), text: text, range: range)
-    }
-
-    // Just a colon — treat as unknown
+    if peekNext() == asciiColon { return makeToken(.doubleColon, length: 2) }
+    if peekNext() == asciiEquals { return makeToken(.otherOperator(":="), length: 2) }
+    if let next = peekNext(), isIdentStart(next) { return scanNamedParam() }
+    // `a[1:2]` in PostgreSQL
+    if dialect == .postgresql { return makeSingleCharToken(.otherOperator(":")) }
+    if let next = peekNext(), isDigit(next) { return scanNumberedParam() }
     return scanUnknownChar()
   }
 
-  // MARK: - At-sign Parameter
+  // MARK: - Named Parameters
+
+  /// `:name`, `@name`, `$name`, or `@@name`, whose name is `@name`
+  private mutating func scanNamedParam() -> SqlToken {
+    let start = currentPosition()
+    advanceSimple()
+    let nameStart = currentPosition()
+    if currentByte == asciiAt { advanceSimple() }
+    while !isAtEnd && isIdentContinue(currentByte) { advanceSimple() }
+    return makeToken(.namedParam(makeToken(.eof, from: nameStart).text), from: start)
+  }
 
   private mutating func scanAtParam() -> SqlToken {
-    let start = currentPosition()
-
-    // @> (PostgreSQL contains operator)
-    if config.dialect == .postgresql && peekNext() == asciiGreaterThan {
-      return makeTwoCharToken(.atGreaterThan)
-    }
-
-    advanceSimple() // @
-
-    if !isAtEnd && isIdentStart(currentByte) {
-      while !isAtEnd && isIdentContinue(currentByte) {
-        advanceSimple()
-      }
-      let end = currentPosition()
-      let range = SourceRange(start: start, end: end)
-      let text = range.substring(from: source)
-      let name = String(text.dropFirst()) // drop @
-      return SqlToken(kind: .namedParam(name), text: text, range: range)
-    }
-
-    // @@ (SQL Server global variables)
-    if !isAtEnd && currentByte == asciiAt {
-      advanceSimple() // second @
-      while !isAtEnd && isIdentContinue(currentByte) {
-        advanceSimple()
-      }
-      let end = currentPosition()
-      let range = SourceRange(start: start, end: end)
-      let text = range.substring(from: source)
-      let name = String(text.dropFirst()) // drop first @
-      return SqlToken(kind: .namedParam(name), text: text, range: range)
-    }
-
-    let end = currentPosition()
-    let range = SourceRange(start: start, end: end)
-    return SqlToken(kind: .unknown("@"), text: "@", range: range)
+    if let next = peekNext(), isIdentStart(next) || next == asciiAt { return scanNamedParam() }
+    return scanUnknownChar()
   }
 
   // MARK: - Dollar
 
   private mutating func scanDollar() -> SqlToken {
-    let start = currentPosition()
-
-    // Check for $N (numbered param)
-    if let next = peekNext(), isDigit(next) {
-      advanceSimple() // $
-      while !isAtEnd && isDigit(currentByte) {
-        advanceSimple()
-      }
-      let end = currentPosition()
-      let range = SourceRange(start: start, end: end)
-      let text = range.substring(from: source)
-      return SqlToken(kind: .numberedParam(text), text: text, range: range)
-    }
-
-    // Check for $$ dollar-quoted string (PostgreSQL)
-    if config.dialect == .postgresql && peekNext() == asciiDollar {
-      return scanDollarQuotedString(start: start)
-    }
-
-    // Check for $tag$...$tag$ dollar-quoted string (PostgreSQL)
-    if config.dialect == .postgresql {
-      if let next = peekNext(), isIdentStart(next) || next == asciiDollar {
-        return scanDollarQuotedString(start: start)
-      }
-    }
-
-    // Unknown $
-    return scanUnknownChar()
+    guard let next = peekNext() else { return scanUnknownChar() }
+    if isDigit(next) { return scanNumberedParam() }
+    if dialect == .postgresql { return scanDollarQuotedString() ?? scanUnknownChar() }
+    return isIdentStart(next) ? scanNamedParam() : scanUnknownChar()
   }
 
-  // MARK: - Dollar-Quoted String (PostgreSQL)
-
-  private mutating func scanDollarQuotedString(start: SourcePosition) -> SqlToken {
-    // Read the opening tag: $tag$ or $$
-    advanceSimple() // first $
-    let tagContentStart = currentPosition()
-    while !isAtEnd && currentByte != asciiDollar {
-      advanceSimple()
+  /// `$$…$$` or `$tag$…$tag$`, or nil if no tag begins here
+  private mutating func scanDollarQuotedString() -> SqlToken? {
+    var tag = [asciiDollar]
+    while let byte = peekAt(tag.count), byte != asciiDollar {
+      guard tag.count == 1 ? isIdentStart(byte) : isIdentContinue(byte) else { return nil }
+      tag.append(byte)
     }
-    let tagContentEnd = currentPosition()
-
-    guard !isAtEnd else {
-      // Unterminated
-      let end = currentPosition()
-      let range = SourceRange(start: start, end: end)
-      let text = range.substring(from: source)
-      diagnostics.append(Diagnostic.error(
-        "Unterminated dollar-quoted string",
-        at: range,
-        code: SqlDiagnosticCode.unterminatedString.rawValue
-      ))
-      return SqlToken(kind: .stringLiteral(text), text: text, range: range)
-    }
-
-    advanceSimple() // closing $ of opening tag
-    let openTag = SourceRange(start: tagContentStart, end: tagContentEnd).substring(from: source)
-    let closeTag = "$" + openTag + "$"
-    let closeTagUTF8 = Array(closeTag.utf8)
-
-    // Scan body until we find the closing tag
-    while !isAtEnd {
-      if currentByte == asciiDollar && matchesSequence(closeTagUTF8) {
-        // Found closing tag — consume it
-        for _ in closeTagUTF8 {
-          if currentByte == asciiLF || currentByte == asciiCR {
-            advanceNewline()
-          } else {
-            advanceSimple()
-          }
-        }
-        let end = currentPosition()
-        let range = SourceRange(start: start, end: end)
-        let text = range.substring(from: source)
-        // Content is between opening and closing tags
-        let fullOpen = "$" + openTag + "$"
-        let fullClose = closeTag
-        let content = String(text.dropFirst(fullOpen.count).dropLast(fullClose.count))
-        return SqlToken(kind: .stringLiteral(content), text: text, range: range)
-      }
-
-      if currentByte == asciiLF || currentByte == asciiCR {
-        advanceNewline()
-      } else {
-        advanceSimple()
-      }
-    }
-
-    // Unterminated
-    let end = currentPosition()
-    let range = SourceRange(start: start, end: end)
-    let text = range.substring(from: source)
-    diagnostics.append(Diagnostic.error(
-      "Unterminated dollar-quoted string",
-      at: range,
-      code: SqlDiagnosticCode.unterminatedString.rawValue
-    ))
-    let fullOpen = "$" + openTag + "$"
-    let content = String(text.dropFirst(fullOpen.count))
-    return SqlToken(kind: .stringLiteral(content), text: text, range: range)
+    guard peekAt(tag.count) == asciiDollar else { return nil }
+    tag.append(asciiDollar)
+    let start = currentPosition()
+    for _ in tag { advanceSimple() }
+    return scanText(from: start, until: tag, name: "dollar-quoted string")
   }
 
   private func matchesSequence(_ seq: [UInt8]) -> Bool {
@@ -768,261 +568,209 @@ public struct SqlLexer: Sendable {
 
   // MARK: - String Literals
 
-  private mutating func scanStringLiteral() -> SqlToken {
-    let start = currentPosition()
-    advanceSimple() // opening '
-
-    var content = ""
-
-    while !isAtEnd {
-      let byte = currentByte
-
-      if byte == asciiSingleQuote {
-        // Check for escaped '' (doubled quote)
-        if peekNext() == asciiSingleQuote {
-          advanceSimple() // first '
-          advanceSimple() // second '
-          content.append("'")
-          continue
-        }
-        // End of string
-        advanceSimple() // closing '
-        let end = currentPosition()
-        let range = SourceRange(start: start, end: end)
-        let text = range.substring(from: source)
-        return SqlToken(kind: .stringLiteral(content), text: text, range: range)
-      }
-
-      if byte == asciiBackslash && config.stringEscapeStyle == .backslashAndDoubled {
-        // MySQL backslash escapes
-        advanceSimple() // backslash
-        if !isAtEnd {
-          let escaped = currentByte
-          switch escaped {
-          case asciiSingleQuote: content.append("'")
-          case asciiDoubleQuote: content.append("\"")
-          case asciiBackslash: content.append("\\")
-          case asciiLowerN: content.append("\n")
-          case asciiLowerR: content.append("\r")
-          case asciiLowerT: content.append("\t")
-          case asciiZero: content.append("\0")
-          default: content.append("\\"); content.append(Character(UnicodeScalar(escaped)))
-          }
-          advanceSimple()
-        }
-        continue
-      }
-
-      // Handle newlines inside strings (multi-line strings)
-      if byte == asciiLF || byte == asciiCR {
-        let nlStart = currentPosition()
-        advanceNewline()
-        let nlEnd = currentPosition()
-        content += SourceRange(start: nlStart, end: nlEnd).substring(from: source)
-        continue
-      }
-
-      // Regular character — may be multi-byte UTF-8
-      content += String(decodeUTF8Scalar())
-    }
-
-    // Unterminated string
-    let end = currentPosition()
-    let range = SourceRange(start: start, end: end)
-    let text = range.substring(from: source)
-    diagnostics.append(Diagnostic.error(
-      "Unterminated string literal",
-      at: range,
-      code: SqlDiagnosticCode.unterminatedString.rawValue
-    ))
-    return SqlToken(kind: .stringLiteral(content), text: text, range: range)
+  /// A text without escapes from the current character up to `end`. The token begins at `start`.
+  private mutating func scanText(from start: SourcePosition, until end: [UInt8], name: String) -> SqlToken {
+    let textStart = currentPosition()
+    while !isAtEnd && !matchesSequence(end) { advance() }
+    let text = makeToken(.eof, from: textStart).text
+    if isAtEnd { reportUnterminated(name, from: start) } else { for _ in end { advanceSimple() } }
+    return makeToken(.stringLiteral(text), from: start)
   }
 
-  // MARK: - PostgreSQL E'...' Escape Strings
+  private mutating func reportUnterminated(_ name: String, from start: SourcePosition) {
+    diagnostics.append(Diagnostic.error(
+      "Unterminated \(name)", at: SourceRange(start: start, end: currentPosition()), code: SqlDiagnosticCode.unterminatedString.rawValue))
+  }
 
-  private mutating func scanEscapeStringLiteral() -> SqlToken {
-    let start = currentPosition()
-    advanceSimple() // E or e
-    advanceSimple() // opening '
+  /// A literal that begins with a letter: `N'…'` for any alphabet, `X'…'` for bytes, `B'…'` for bits, `E'…'` with escapes
+  /// in PostgreSQL, `Q'[…]'` in Oracle. Nil if the letter begins a name.
+  private mutating func scanPrefixedLiteral() -> SqlToken? {
+    let start = currentPosition(), letter = currentByte | 0x20
+    if dialect == .oracle, let length = letter == asciiLowerQ ? 1 : letter == asciiLowerN && (peekNext() ?? 0) | 0x20 == asciiLowerQ ? 2 : nil,
+      peekAt(length) == asciiSingleQuote {
+      for _ in 0...length { advanceSimple() }
+      return scanAlternativeQuotes(from: start)
+    }
+    guard peekNext() == asciiSingleQuote else { return nil }
+    switch letter {
+    case asciiLowerN:
+      advanceSimple()
+      return scanStringLiteral(from: start)
+    case asciiLowerE where dialect == .postgresql:
+      advanceSimple()
+      return scanStringLiteral(from: start, isPostgresEscape: true)
+    case asciiLowerX, asciiLowerB:
+      return scanByteLiteral(isHex: letter == asciiLowerX)
+    default:
+      return nil
+    }
+  }
 
-    var content = ""
+  /// `[it's]'` with any other brackets or signs. The current character is the first behind the quote.
+  private mutating func scanAlternativeQuotes(from start: SourcePosition) -> SqlToken {
+    var end = [asciiSingleQuote]
+    if !isAtEnd {
+      let open = decodeUTF8Scalar()
+      let close: Unicode.Scalar = switch open { case "[": "]" case "{": "}" case "(": ")" case "<": ">" default: open }
+      end = Array(String(close).utf8) + end
+    }
+    return scanText(from: start, until: end, name: "string literal")
+  }
+
+  /// A text in quotes. The current character is the quote, and `start` the first character of the token.
+  private mutating func scanStringLiteral(from start: SourcePosition, isPostgresEscape: Bool = false) -> SqlToken {
+    let quote = currentByte, isMySQLEscape = config.stringEscapeStyle == .backslashAndDoubled
+    var content: [UInt8] = [], hasInvalidEscape = false
+    advanceSimple()
+    let textStart = currentPosition()
 
     while !isAtEnd {
       let byte = currentByte
-
-      if byte == asciiSingleQuote {
-        // Doubled quote
-        if peekNext() == asciiSingleQuote {
-          advanceSimple()
-          advanceSimple()
-          content.append("'")
-          continue
-        }
-        // End of string
-        advanceSimple()
-        let end = currentPosition()
-        let range = SourceRange(start: start, end: end)
-        let text = range.substring(from: source)
-        return SqlToken(kind: .stringLiteral(content), text: text, range: range)
-      }
-
-      if byte == asciiBackslash {
-        advanceSimple() // backslash
-        if !isAtEnd {
-          let escaped = currentByte
-          switch escaped {
-          case asciiSingleQuote: content.append("'")
-          case asciiBackslash: content.append("\\")
-          case asciiLowerN: content.append("\n")
-          case asciiLowerR: content.append("\r")
-          case asciiLowerT: content.append("\t")
-          case asciiLowerB: content.append("\u{08}")
-          case asciiLowerF: content.append("\u{0C}")
-          default: content.append("\\"); content.append(Character(UnicodeScalar(escaped)))
-          }
-          advanceSimple()
-        }
+      if byte == quote {
+        guard peekNext() == quote else { break }
+        advanceSimple() // the first of two
+      } else if byte == asciiBackslash && (isPostgresEscape || isMySQLEscape) {
+        guard peekNext() != nil else { advanceSimple(); break }
+        if let bytes = isPostgresEscape ? postgresEscape() : mysqlEscape() { content += bytes } else { hasInvalidEscape = true }
         continue
       }
-
-      if byte == asciiLF || byte == asciiCR {
-        let nlStart = currentPosition()
-        advanceNewline()
-        let nlEnd = currentPosition()
-        content += SourceRange(start: nlStart, end: nlEnd).substring(from: source)
-        continue
-      }
-
-      content += String(decodeUTF8Scalar())
+      content.append(currentByte)
+      advance()
     }
 
-    // Unterminated
-    let end = currentPosition()
-    let range = SourceRange(start: start, end: end)
-    let text = range.substring(from: source)
-    diagnostics.append(Diagnostic.error(
-      "Unterminated string literal",
-      at: range,
-      code: SqlDiagnosticCode.unterminatedString.rawValue
-    ))
-    return SqlToken(kind: .stringLiteral(content), text: text, range: range)
+    let source = makeToken(.eof, from: textStart).text
+    if isAtEnd { reportUnterminated("string literal", from: start) } else { advanceSimple() }
+    guard !hasInvalidEscape, let text = String(validating: content, as: UTF8.self) else {
+      diagnostics.append(Diagnostic.error(
+        "An escape sequence in this text is no character", at: SourceRange(start: start, end: currentPosition()),
+        code: SqlDiagnosticCode.invalidEscapeSequence.rawValue))
+      return makeToken(.stringLiteral(source), from: start)
+    }
+    return makeToken(.stringLiteral(text), from: start)
+  }
+
+  /// The bytes of the escape that begins at the current backslash. An unknown one is the character itself.
+  private mutating func mysqlEscape() -> [UInt8] {
+    advanceSimple() // backslash
+    let byte = currentByte
+    let known: UInt8? = switch byte {
+    case asciiZero: 0
+    case asciiLowerB: 0x08
+    case asciiLowerN: asciiLF
+    case asciiLowerR: asciiCR
+    case asciiLowerT: asciiTab
+    case asciiUpperZ: 0x1A
+    default: nil
+    }
+    advance()
+    // `\%` and `\_` keep their backslash for LIKE. Of a character with several bytes, the others follow as they are.
+    return byte == asciiPercent || byte == asciiUnderscore ? [asciiBackslash, byte] : [known ?? byte]
+  }
+
+  /// The same for PostgreSQL. Nil if the code is no character.
+  private mutating func postgresEscape() -> [UInt8]? {
+    advanceSimple() // backslash
+    let byte = currentByte
+    advance()
+    switch byte {
+    case asciiLowerB: return [0x08]
+    case asciiLowerF: return [0x0C]
+    case asciiLowerN: return [asciiLF]
+    case asciiLowerR: return [asciiCR]
+    case asciiLowerT: return [asciiTab]
+    case asciiZero...asciiSeven:
+      return [UInt8(truncatingIfNeeded: scanCode(upTo: 2, radix: 8, from: UInt32(byte - asciiZero)).code)]
+    case asciiLowerX:
+      let (code, digits) = scanCode(upTo: 2, radix: 16)
+      return digits == 0 ? [byte] : [UInt8(code)]
+    case asciiLowerU, asciiUpperU:
+      let length = byte == asciiLowerU ? 4 : 8
+      var (code, digits) = scanCode(upTo: length, radix: 16)
+      guard digits == length else { return nil }
+      if 0xD800..<0xDC00 ~= code, !isAtEnd, currentByte == asciiBackslash, peekNext() == asciiLowerU { // UTF-16: two codes
+        advanceSimple()
+        advanceSimple()
+        let (second, digits) = scanCode(upTo: 4, radix: 16)
+        guard digits == 4, 0xDC00..<0xE000 ~= second else { return nil }
+        code = 0x10000 + (code - 0xD800) << 10 + (second - 0xDC00)
+      }
+      return Unicode.Scalar(code).map { Array(String($0).utf8) }
+    default:
+      return [byte]
+    }
+  }
+
+  /// Reads up to `count` digits. Returns their value behind the digits of `first`, and how many there were.
+  private mutating func scanCode(upTo count: Int, radix: UInt32, from first: UInt32 = 0) -> (code: UInt32, digits: Int) {
+    var code = first, digits = 0
+    while digits < count, !isAtEnd, let digit = Character(Unicode.Scalar(currentByte)).hexDigitValue, digit < radix {
+      code = code * radix + UInt32(digit)
+      digits += 1
+      advanceSimple()
+    }
+    return (code, digits)
   }
 
   // MARK: - Hex Literals
 
-  /// Scan X'FF' or x'FF' style hex literals.
-  private mutating func scanHexStringLiteral() -> SqlToken {
-    let start = currentPosition()
-    advanceSimple() // X or x
-    advanceSimple() // opening '
-
-    var hexContent = ""
-
-    while !isAtEnd {
-      let byte = currentByte
-      if byte == asciiSingleQuote {
-        advanceSimple() // closing '
-        let end = currentPosition()
-        let range = SourceRange(start: start, end: end)
-        let text = range.substring(from: source)
-        return SqlToken(kind: .hexLiteral(hexContent), text: text, range: range)
-      }
-      if isHexDigit(byte) {
-        hexContent.append(Character(UnicodeScalar(byte)))
-        advanceSimple()
-      } else {
-        // Invalid hex char — keep consuming until quote
-        hexContent.append(Character(UnicodeScalar(byte)))
-        advanceSimple()
-      }
-    }
-
-    // Unterminated
-    let end = currentPosition()
-    let range = SourceRange(start: start, end: end)
-    let text = range.substring(from: source)
-    diagnostics.append(Diagnostic.error(
-      "Unterminated hex string literal",
-      at: range,
-      code: SqlDiagnosticCode.unterminatedString.rawValue
-    ))
-    return SqlToken(kind: .hexLiteral(hexContent), text: text, range: range)
-  }
-
-  /// Scan 0xFF style hex number literals.
-  private mutating func scanHexNumberLiteral() -> SqlToken {
-    let start = currentPosition()
-    advanceSimple() // 0
-    advanceSimple() // x or X
-
-    var hexContent = "0x"
-    while !isAtEnd && isHexDigit(currentByte) {
-      hexContent.append(Character(UnicodeScalar(currentByte)))
-      advanceSimple()
-    }
-
-    let end = currentPosition()
-    let range = SourceRange(start: start, end: end)
-    let text = range.substring(from: source)
-    return SqlToken(kind: .hexLiteral(hexContent), text: text, range: range)
+  /// `X'1F'` or `B'101'`, or nil if something else is in the quotes. Then the letter is a name.
+  private mutating func scanByteLiteral(isHex: Bool) -> SqlToken? {
+    var length = 2
+    while let byte = peekAt(length), isHex ? isHexDigit(byte) : byte == asciiZero || byte == asciiOne { length += 1 }
+    guard peekAt(length) == asciiSingleQuote else { return nil }
+    let token = makeToken(.eof, length: length + 1), digits = String(token.text.dropFirst(2).dropLast())
+    return SqlToken(kind: isHex ? .hexLiteral(digits) : .bitLiteral(digits), text: token.text, range: token.range)
   }
 
   // MARK: - Numbers
 
   private mutating func scanNumber() -> SqlToken {
-    let start = currentPosition()
-    var hasDecimalPoint = false
-    var hasExponent = false
-
-    // Leading dot (like .5)
-    if !isAtEnd && currentByte == asciiDot {
-      hasDecimalPoint = true
-      advanceSimple() // .
-      while !isAtEnd && isDigit(currentByte) {
-        advanceSimple()
-      }
-    } else {
-      // Integer part
-      while !isAtEnd && isDigit(currentByte) {
-        advanceSimple()
-      }
-
-      // Fractional part
-      if !isAtEnd && currentByte == asciiDot {
-        // Make sure it's not a method call like 5.something
-        // But we just consume the dot and digits
-        hasDecimalPoint = true
-        advanceSimple() // .
-        while !isAtEnd && isDigit(currentByte) {
-          advanceSimple()
-        }
-      }
+    if let token = scanRadixNumber() { return token }
+    let whole = digitCount(from: 0, isDigit)
+    var length = whole
+    if peekAt(length) == asciiDot { length += 1 + digitCount(from: length + 1, isDigit) }
+    if dialect == .mysql, length == whole, isIdentContinue(peekAt(length) ?? 0), !hasExponent(at: length) {
+      return scanIdentifierOrKeyword() // a name like `2020_sales`
     }
-
-    // Exponent part
-    if !isAtEnd && (currentByte == asciiLowerE || currentByte == asciiUpperE) {
-      hasExponent = true
-      advanceSimple() // e/E
-      if !isAtEnd && (currentByte == asciiPlus || currentByte == asciiDash) {
-        advanceSimple() // + or -
-      }
-      while !isAtEnd && isDigit(currentByte) {
-        advanceSimple()
-      }
+    if hasExponent(at: length) {
+      let sign = isDigit(peekAt(length + 1)!) ? 0 : 1
+      length += 1 + sign + digitCount(from: length + 1 + sign, isDigit)
     }
+    let token = makeToken(.eof, length: length)
+    return SqlToken(kind: length == whole ? .integerLiteral(token.text) : .decimalLiteral(token.text), text: token.text, range: token.range)
+  }
 
-    let end = currentPosition()
-    let range = SourceRange(start: start, end: end)
-    let text = range.substring(from: source)
+  /// `e5`, `E-5` or `e+5`
+  private func hasExponent(at offset: Int) -> Bool {
+    guard let letter = peekAt(offset), letter | 0x20 == asciiLowerE, let next = peekAt(offset + 1) else { return false }
+    return isDigit(next) || (next == asciiPlus || next == asciiDash) && isDigit(peekAt(offset + 2) ?? 0)
+  }
 
-    let kind: SqlTokenKind
-    if hasDecimalPoint || hasExponent {
-      kind = .decimalLiteral(text)
-    } else {
-      kind = .integerLiteral(text)
+  /// `0xFF`, `0b101`, `0o17`
+  private mutating func scanRadixNumber() -> SqlToken? {
+    guard currentByte == asciiZero, let letter = peekNext().map({ $0 | 0x20 }) else { return nil }
+    let highest: UInt8
+    switch letter {
+    case asciiLowerX: highest = asciiNine
+    case asciiLowerB: highest = asciiOne
+    case asciiLowerO: highest = asciiSeven
+    default: return nil
     }
+    let count = digitCount(from: 2) { letter == asciiLowerX ? isHexDigit($0) : asciiZero...highest ~= $0 }
+    guard count > 0 || letter == asciiLowerX && dialect == .sqlServer, !isIdentContinue(peekAt(2 + count) ?? 0) else { return nil }
+    let token = makeToken(.eof, length: 2 + count), text = token.text
+    let kind: SqlTokenKind = letter == asciiLowerX ? .hexLiteral(text) : letter == asciiLowerB ? .bitLiteral(text) : .integerLiteral(text)
+    return SqlToken(kind: kind, text: text, range: token.range)
+  }
 
-    return SqlToken(kind: kind, text: text, range: range)
+  /// How many digits stand at `offset`. They can be in groups: `1_000_000`.
+  private func digitCount(from offset: Int, _ isValid: (UInt8) -> Bool) -> Int {
+    var count = 0
+    while let byte = peekAt(offset + count) {
+      guard isValid(byte) || byte == asciiUnderscore && count > 0 && dialect != .mysql && isValid(peekAt(offset + count + 1) ?? 0) else { break }
+      count += 1
+    }
+    return count
   }
 
   // MARK: - Quoted Identifiers
@@ -1038,7 +786,7 @@ public struct SqlLexer: Sendable {
 
       if byte == close {
         // Check for doubled delimiter (escape)
-        if close != asciiRightBracket && peekNext() == close {
+        if (close != asciiRightBracket || dialect == .sqlServer) && peekNext() == close {
           advanceSimple() // first close
           advanceSimple() // second close
           content.append(Character(UnicodeScalar(close)))
@@ -1090,7 +838,7 @@ public struct SqlLexer: Sendable {
     let upper = text.uppercased()
 
     // Check for GO batch separator (SQL Server)
-    if config.dialect == .sqlServer && upper == "GO" {
+    if dialect == .sqlServer && upper == "GO" {
       return SqlToken(kind: .batchSeparator, text: text, range: range)
     }
 
@@ -1171,6 +919,10 @@ public struct SqlLexer: Sendable {
     || (byte >= asciiUpperA && byte <= asciiUpperF)
   }
 
+  private func isBlank(_ byte: UInt8) -> Bool {
+    byte == asciiSpace || byte == asciiTab || byte == 0x0B || byte == 0x0C // the last two: line and page
+  }
+
   private func isIdentStart(_ byte: UInt8) -> Bool {
     (byte >= asciiLowerA && byte <= asciiLowerZ)
     || (byte >= asciiUpperA && byte <= asciiUpperZ)
@@ -1179,7 +931,7 @@ public struct SqlLexer: Sendable {
   }
 
   private func isIdentContinue(_ byte: UInt8) -> Bool {
-    isIdentStart(byte) || isDigit(byte)
+    isIdentStart(byte) || isDigit(byte) || byte == asciiDollar || byte == asciiHash && (dialect == .sqlServer || dialect == .oracle)
   }
 }
 
@@ -1191,6 +943,7 @@ private let asciiSpace: UInt8 = 0x20
 private let asciiTab: UInt8 = 0x09
 private let asciiBang: UInt8 = 0x21      // !
 private let asciiDoubleQuote: UInt8 = 0x22 // "
+private let asciiHash: UInt8 = 0x23      // #
 private let asciiDollar: UInt8 = 0x24    // $
 private let asciiPercent: UInt8 = 0x25   // %
 private let asciiSingleQuote: UInt8 = 0x27 // '
@@ -1204,6 +957,7 @@ private let asciiDot: UInt8 = 0x2E       // .
 private let asciiSlash: UInt8 = 0x2F     // /
 private let asciiZero: UInt8 = 0x30      // 0
 private let asciiOne: UInt8 = 0x31       // 1
+private let asciiSeven: UInt8 = 0x37     // 7
 private let asciiNine: UInt8 = 0x39      // 9
 private let asciiColon: UInt8 = 0x3A     // :
 private let asciiSemicolon: UInt8 = 0x3B // ;
@@ -1213,8 +967,12 @@ private let asciiGreaterThan: UInt8 = 0x3E // >
 private let asciiQuestion: UInt8 = 0x3F  // ?
 private let asciiAt: UInt8 = 0x40        // @
 private let asciiUpperA: UInt8 = 0x41    // A
+private let asciiUpperB: UInt8 = 0x42    // B
 private let asciiUpperE: UInt8 = 0x45    // E
 private let asciiUpperF: UInt8 = 0x46    // F
+private let asciiUpperN: UInt8 = 0x4E    // N
+private let asciiUpperQ: UInt8 = 0x51    // Q
+private let asciiUpperU: UInt8 = 0x55    // U
 private let asciiUpperX: UInt8 = 0x58    // X
 private let asciiUpperZ: UInt8 = 0x5A    // Z
 private let asciiLeftBracket: UInt8 = 0x5B  // [
@@ -1227,8 +985,11 @@ private let asciiLowerB: UInt8 = 0x62    // b
 private let asciiLowerE: UInt8 = 0x65    // e
 private let asciiLowerF: UInt8 = 0x66    // f
 private let asciiLowerN: UInt8 = 0x6E    // n
+private let asciiLowerO: UInt8 = 0x6F    // o
+private let asciiLowerQ: UInt8 = 0x71    // q
 private let asciiLowerR: UInt8 = 0x72    // r
 private let asciiLowerT: UInt8 = 0x74    // t
+private let asciiLowerU: UInt8 = 0x75    // u
 private let asciiLowerX: UInt8 = 0x78    // x
 private let asciiLowerZ: UInt8 = 0x7A    // z
 private let asciiCaret: UInt8 = 0x5E     // ^

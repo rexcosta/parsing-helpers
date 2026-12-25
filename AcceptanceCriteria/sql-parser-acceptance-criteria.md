@@ -16,8 +16,8 @@ We are building a multi-dialect SQL parser in Swift that produces both lexer tok
 The lexer MUST produce tokens of the following categories:
 - **Keywords**: All reserved words per dialect (e.g., `SELECT`, `FROM`, `WHERE`, `JOIN`, `CREATE`, `GRANT`, `BEGIN`, `COMMIT`)
 - **Identifiers**: Unquoted names (`users`), quoted identifiers (`"column"`, `` `column` ``, `[column]`)
-- **Literals**: String (`'hello'`), numeric (`42`, `3.14`, `1.5e10`, `0xFF`), boolean (`TRUE`, `FALSE`), null (`NULL`), binary/blob (`X'FF'`, `0xDEAD`)
-- **Operators**: Arithmetic (`+`, `-`, `*`, `/`, `%`), comparison (`=`, `!=`, `<>`, `<`, `>`, `<=`, `>=`), logical (`AND`, `OR`, `NOT`, `IS`, `LIKE`, `IN`, `BETWEEN`, `EXISTS`), bitwise (`&`, `|`, `^`, `~`), string concatenation (`||`, `+` in SQL Server)
+- **Literals**: String (`'hello'`), numeric (`42`, `3.14`, `1.5e10`, `0xFF`), boolean (`TRUE`, `FALSE`), null (`NULL`), binary/blob (`X'FF'`, `0xDEAD`), bits (`B'101'`, `0b101`)
+- **Operators**: Arithmetic (`+`, `-`, `*`, `/`, `%`), comparison (`=`, `!=`, `<>`, `<`, `>`, `<=`, `>=`), logical (`AND`, `OR`, `NOT`, `IS`, `LIKE`, `IN`, `BETWEEN`, `EXISTS`), bitwise (`&`, `|`, `^`, `~`, `<<`, `>>`), string concatenation (`||`, `+` in SQL Server)
 - **Dialect-specific operators** (added from review):
   - `<=>` — MySQL NULL-safe equality operator
   - `~` — PostgreSQL regex match (case-sensitive)
@@ -29,10 +29,11 @@ The lexer MUST produce tokens of the following categories:
   - `?` — PostgreSQL JSON existence operator
   - `?|` — PostgreSQL JSON any-existence operator
   - `?&` — PostgreSQL JSON all-existence operator
-- **Punctuation**: `(`, `)`, `,`, `;`, `.`, `::` (PG cast), `=>` (named parameter)
+  - All other signs that stand together in PostgreSQL are one operator, because everybody can define more of them there: `#>>`, `@@`, `<->`, `&&`. A sign (`=-1`), a placeholder (`=?`, `=@name`) or a comment behind an operator is not a part of it
+- **Punctuation**: `(`, `)`, `,`, `;`, `.`, `::` (PG cast), `=>` (named parameter), `[` and `]` where they do not enclose a name
 - **Comments**: Single-line (`-- ...`), block (`/* ... */`), nested block comments (PostgreSQL)
 - **Whitespace**: Spaces, tabs, newlines — preserved as tokens (required for IDE tooling to reconstruct source)
-- **Placeholders/Parameters**: Positional (`?`, `$1`), named (`:name`, `@name`)
+- **Placeholders/Parameters**: Positional (`?`, `$1`, `?1`, `:1`), named (`:name`, `@name`, `$name`)
 - **Unknown/Error**: Any character sequence that cannot be classified
 
 ### AC 1.2 — Source Position Tracking
@@ -44,19 +45,21 @@ The lexer MUST produce tokens of the following categories:
 ### AC 1.3 — Dialect-Aware Keyword Recognition
 - The lexer MUST accept a `SqlDialect` parameter (enum: `.ansi`, `.mysql`, `.postgresql`, `.sqlite`, `.sqlServer`, `.oracle`)
 - Keywords that are reserved in one dialect but not another MUST be tokenized accordingly (e.g., `LIMIT` is a keyword in MySQL/PG/SQLite but not ANSI)
-- Dialect-specific operators MUST be recognized only when that dialect is active (e.g., `::` cast in PostgreSQL, `!<` `!>` in SQL Server)
+- An operator with one meaning MUST be recognized in every dialect, because an app does not always know the dialect of a text (`::`, `->`, `<<`, `&&`, `:=`, `==`). Signs that mean something else in another dialect MUST be recognized only in their own (`<=>` in MySQL, `?|` in PostgreSQL)
 
 ### AC 1.4 — String and Identifier Quoting
 | Dialect    | String Literal | Quoted Identifier | Escape Style          |
 |------------|---------------|-------------------|-----------------------|
 | ANSI       | `'...'`       | `"..."`           | `''` (double single)  |
-| MySQL      | `'...'` `"..."` (when `ansiQuotes = false`) | `` `...` `` (or `"..."` when `ansiQuotes = true`) | `\'` or `''`, `\\`    |
+| MySQL      | `'...'` `"..."` (when `ansiQuotes = false`) | `` `...` `` (or `"..."` when `ansiQuotes = true`) | `\'` or `''`, `\\`, `\n` and the others of its manual. `\d` is `d`; `\%` and `\_` keep their backslash |
 | PostgreSQL | `'...'`       | `"..."`           | `''`, `E'...'` escape strings, `$$...$$` dollar quoting |
 | SQLite     | `'...'`       | `"..."` `` `...` `` `[...]` | `''`       |
-| SQL Server | `'...'`       | `"..."` `[...]`   | `''`                  |
+| SQL Server | `'...'`       | `"..."` `[...]`   | `''`, `]]` in `[...]` |
 | Oracle     | `'...'`       | `"..."`           | `''`, `Q'[...]'` alternative quoting |
 
 - The lexer MUST correctly handle each dialect's quoting rules
+- `N'...'` is a string literal in every dialect
+- `E'...'` MUST read `\b`, `\f`, `\n`, `\r`, `\t`, octal (`\101`), hexadecimal (`\x41`) and Unicode codes (`\u00e9`, `\U0001F600`). A code that is no character MUST produce an error with code `invalidEscapeSequence`, and the text stays as it is written
 - Unterminated strings MUST produce an error token with the partial content and position
 - **MySQL `ANSI_QUOTES` mode:** MySQL `"..."` behavior depends on the `ANSI_QUOTES` SQL mode. A sub-flag `MySQLDialectOptions.ansiQuotes: Bool = false` controls this. When `false` (default), `"..."` is a string literal. When `true`, `"..."` is an identifier quote. The tokenizer must check this flag.
 
@@ -64,12 +67,14 @@ The lexer MUST produce tokens of the following categories:
 - Integers: `42`, `0`, `99999`
 - Decimals: `3.14`, `.5`, `5.`
 - Scientific notation: `1.5e10`, `2E-3`
-- Hex: `0xFF` (MySQL, SQL Server), `X'FF'` (ANSI, PG, SQLite, Oracle)
+- Hex: `0xFF`, `X'FF'`. In SQL Server, `0x` alone is an empty value
+- Bits: `B'101'`, `0b101`. Octal: `0o17`
+- Digits in groups: `1_000_000`. In MySQL, `2020_sales` is a name
 - The token MUST preserve the original textual representation
 - **Note:** Negative numbers like `-7` are parsed as a unary minus operator followed by a positive integer literal. The lexer does NOT produce a single negative integer token. See AC-EDG-004 and AC-LEX-NEW-01.
 
 ### AC 1.6 — Comment Handling
-- Single-line comments (`--`) MUST consume everything until end-of-line
+- Single-line comments (`--`) MUST consume everything until end-of-line. In MySQL, `--` needs a blank behind it (`5--1` is a subtraction), and `#` begins a comment too
 - Block comments (`/* */`) MUST handle nesting in PostgreSQL dialect, non-nesting in others
 - Comments MUST be preserved as tokens (IDE tooling needs them)
 - Unterminated block comments MUST produce an error token
@@ -240,7 +245,7 @@ public struct ErrorNode: Sendable, Equatable {
 | `unterminatedStringLiteral` | error | AC 1.4 | String literal not closed |
 | `unterminatedBlockComment` | error | AC 1.6 | Block comment `/* */` not closed |
 | `unterminatedQuotedIdentifier` | error | AC 1.4 | Quoted identifier not closed |
-| `invalidEscapeSequence` | error | AC 1.4 | Invalid escape in string literal |
+| `invalidEscapeSequence` | error | AC 1.4 | Escape in a string literal that is no character |
 | `invalidNumericLiteral` | error | AC 1.5 | Malformed number |
 | `dialectMismatch` | warning | AC 4.1 | Syntax valid in another dialect but not the active one |
 | `deprecatedSyntax` | warning | RQ-8 | Deprecated syntax (e.g., Oracle `(+)` outer join syntax, SQL Server `!<`/`!>` operators). Each warning includes the deprecated token's `SourceRange` and a suggested replacement in the message text. Consumers can suppress specific warning codes programmatically. |
@@ -450,7 +455,7 @@ public struct ExpressionResult: Sendable {
 | Type | Key Fields |
 |------|------------|
 | `Token` | `kind: TokenKind`, `text: String`, `range: SourceRange`, `leadingTrivia: [Trivia]`, `trailingTrivia: [Trivia]` |
-| `TokenKind` | Cases: keyword, identifier, stringLiteral, integerLiteral, decimalLiteral, hexLiteral, operator, punctuation, comment, whitespace, placeholder, batchSeparator, unknown |
+| `TokenKind` | Cases: keyword, identifier, stringLiteral, integerLiteral, decimalLiteral, hexLiteral, bitLiteral, operator (one case each, or `otherOperator` with its text), punctuation, comment, whitespace, placeholder, batchSeparator, unknown |
 | `SourceRange` | `startOffset`, `endOffset`, `startLine`, `startColumn`, `endLine`, `endColumn` (all 0-based, half-open `[start, end)`) |
 | `Diagnostic` | `severity: Severity`, `message: String`, `range: SourceRange`, `code: String?` (from ParserCore; SQL parser guarantees non-nil, always a `SqlDiagnosticCode` raw value) |
 | `SqlDiagnosticCode` | Enum: `unexpectedToken`, `expectedToken`, `unterminatedStringLiteral`, `unterminatedBlockComment`, `unterminatedQuotedIdentifier`, `invalidEscapeSequence`, `invalidNumericLiteral`, `dialectMismatch`, `deprecatedSyntax`, `nullComparisonWarning`, `implicitCrossJoin`, `incompleteInput`, `duplicateColumn`, `ambiguousColumnReference`, `unknownDialectFeature`, `depthLimitExceeded` |

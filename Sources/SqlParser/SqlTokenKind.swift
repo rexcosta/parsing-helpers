@@ -11,6 +11,7 @@ public enum SqlTokenKind: Sendable, Equatable, Codable {
   case integerLiteral(String)    // 42 — preserves original text
   case decimalLiteral(String)    // 3.14
   case hexLiteral(String)        // 0xFF or X'FF'
+  case bitLiteral(String)        // B'101' — value is the bits
 
   // Operators
   case plus                      // +
@@ -47,9 +48,15 @@ public enum SqlTokenKind: Sendable, Equatable, Codable {
   case questionPipe              // ?|
   case questionAmpersand         // ?&
 
+  /// All others, with their text: `<<`, `>>`, `&&` and `:=` in any dialect, and what PostgreSQL makes of
+  /// signs that stand together, such as `#>>` or `<->`.
+  case otherOperator(String)
+
   // Punctuation
   case leftParen                 // (
   case rightParen                // )
+  case leftBracket               // [ where it does not begin a name: PG arrays
+  case rightBracket              // ]
   case comma                     // ,
   case semicolon                 // ;
   case dot                       // .
