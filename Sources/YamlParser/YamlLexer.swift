@@ -15,6 +15,12 @@ struct YamlLexer: Sendable {
   private var place: Place
   private(set) var diagnostics = DiagnosticCollection()
   private var flowLevel = 0 // > 0 when inside { } or [ ]
+  /// The columns of the mappings and lists around this place, from the outside to the inside.
+  private var parents: [Int] = []
+  /// The column of the anchors right before this place. A key begins with its anchors.
+  private var anchorColumn: Int?
+  /// The last token that is no blank, line break or comment.
+  private var previous: YamlTokenKind?
 
   init(_ source: String) {
     utf8 = source.utf8
@@ -24,7 +30,11 @@ struct YamlLexer: Sendable {
   mutating func tokenize() -> [YamlToken] {
     var tokens: [YamlToken] = []
 
-    while !isAtEnd { tokens.append(scanToken()) }
+    while !isAtEnd {
+      let token = scanToken()
+      tokens.append(token)
+      if token.kind != .whitespace && token.kind != .newline && token.kind != .comment { previous = token.kind }
+    }
     tokens.append(makeToken(.eof, from: place))
     return tokens
   }
@@ -35,19 +45,14 @@ struct YamlLexer: Sendable {
     let start = place
     let c = peek()
 
-    // Newline
-    if c == UInt8(ascii: "\n") {
-      advance()
-      return makeToken(.newline, from: start)
-    }
-    if c == UInt8(ascii: "\r") {
-      advance()
-      if !isAtEnd && peek() == UInt8(ascii: "\n") { advance() }
+    if isNewline(c) {
+      skipNewline()
+      anchorColumn = nil
       return makeToken(.newline, from: start)
     }
 
     // Whitespace (spaces and tabs, not newlines)
-    if c == UInt8(ascii: " ") || c == UInt8(ascii: "\t") {
+    if isBlank(c) {
       return scanWhitespace(from: start)
     }
 
@@ -57,14 +62,19 @@ struct YamlLexer: Sendable {
     }
 
     // Document markers
-    if place.column == 0 && c == UInt8(ascii: "-") && remainingStartsWith("---") && (peekAt(3) == nil || isWhitespaceOrNewline(peekAt(3)!)) {
+    if isAtDocumentMarker {
       advance(); advance(); advance()
-      return makeToken(.documentStart, from: start)
+      flowLevel = 0
+      parents = []
+      return makeToken(c == UInt8(ascii: "-") ? .documentStart : .documentEnd, from: start)
     }
-    if place.column == 0 && c == UInt8(ascii: ".") && remainingStartsWith("...") && (peekAt(3) == nil || isWhitespaceOrNewline(peekAt(3)!)) {
-      advance(); advance(); advance()
-      return makeToken(.documentEnd, from: start)
+
+    // What stands farther to the left closes the collections on its right.
+    if flowLevel == 0 {
+      while let column = parents.last, column > start.column { parents.removeLast() }
     }
+    let nodeColumn = anchorColumn ?? start.column
+    anchorColumn = nil
 
     // Flow indicators
     if c == UInt8(ascii: "{") {
@@ -89,7 +99,7 @@ struct YamlLexer: Sendable {
     }
 
     // Mapping value indicator
-    if c == UInt8(ascii: ":") && (isAtEnd(offset: 1) || isWhitespaceOrNewline(peekAt(1)!) || flowLevel > 0) {
+    if isMappingValue(at: place.index) || c == UInt8(ascii: ":") && flowLevel > 0 && isBehindQuotesOrBrackets {
       advance()
       return makeToken(.mappingValue, from: start)
     }
@@ -97,6 +107,7 @@ struct YamlLexer: Sendable {
     // Sequence entry indicator (block only)
     if c == UInt8(ascii: "-") && flowLevel == 0 && (isAtEnd(offset: 1) || isWhitespaceOrNewline(peekAt(1)!)) {
       advance()
+      openCollection(at: start.column)
       return makeToken(.sequenceEntry, from: start)
     }
 
@@ -110,24 +121,23 @@ struct YamlLexer: Sendable {
 
     // Anchor
     if c == UInt8(ascii: "&") {
+      anchorColumn = nodeColumn
       return scanAnchorOrAlias(from: start, kind: .anchor)
     }
 
-    // Alias
-    if c == UInt8(ascii: "*") {
-      return scanAnchorOrAlias(from: start, kind: .alias)
+    // Texts and aliases. Each of them can be a key.
+    let token = switch c {
+    case UInt8(ascii: "*"): scanAnchorOrAlias(from: start, kind: .alias)
+    case UInt8(ascii: "'"): scanQuotedScalar(from: start, kind: .singleQuotedScalar)
+    case UInt8(ascii: "\""): scanQuotedScalar(from: start, kind: .doubleQuotedScalar)
+    default: scanPlainScalar(from: start)
     }
+    if flowLevel == 0 && start.line == place.line && isBeforeMappingValue { openCollection(at: nodeColumn) }
+    return token
+  }
 
-    // Quoted strings
-    if c == UInt8(ascii: "'") {
-      return scanSingleQuotedString(from: start)
-    }
-    if c == UInt8(ascii: "\"") {
-      return scanDoubleQuotedString(from: start)
-    }
-
-    // Plain scalar (everything else)
-    return scanPlainScalar(from: start)
+  private mutating func openCollection(at column: Int) {
+    if parents.last ?? -1 < column { parents.append(column) }
   }
 
   // MARK: - Scanning helpers
@@ -158,39 +168,35 @@ struct YamlLexer: Sendable {
 
   // MARK: - Quoted texts
 
-  private mutating func scanSingleQuotedString(from start: Place) -> YamlToken {
-    advance() // skip opening '
+  private mutating func scanQuotedScalar(from start: Place, kind: YamlTokenKind) -> YamlToken {
+    let quote = peek()
+    advance()
     var value = "", piece = place
-    while !isAtEnd {
-      guard peek() == UInt8(ascii: "'") else { advance(); continue }
-      value += text(from: piece)
-      advance()
-      // Two of them are one that belongs to the text.
-      guard !isAtEnd && peek() == UInt8(ascii: "'") else { return makeToken(.singleQuotedScalar, from: start, stringValue: value) }
-      piece = place
-      advance()
-    }
-    return unterminated(.singleQuotedScalar, from: start, value: value + text(from: piece))
-  }
-
-  private mutating func scanDoubleQuotedString(from start: Place) -> YamlToken {
-    advance() // skip opening "
-    var value = "", piece = place
-    while !isAtEnd {
-      switch peek() {
-      case UInt8(ascii: "\""):
+    while !isAtEnd && !isAtDocumentMarker {
+      let c = peek()
+      if c == quote {
         value += text(from: piece)
         advance()
-        return makeToken(.doubleQuotedScalar, from: start, stringValue: value)
-      case UInt8(ascii: "\\"):
+        // Two single quotes are one that belongs to the text.
+        guard kind == .singleQuotedScalar && !isAtEnd && peek() == quote else { return makeToken(kind, from: start, stringValue: value) }
+        piece = place
+        advance()
+      } else if c == UInt8(ascii: "\\") && kind == .doubleQuotedScalar {
         value += text(from: piece)
         value += scanEscape()
         piece = place
-      default:
+      } else if isWhitespaceOrNewline(c) {
+        let end = place
+        let breaks = skipBreaks()
+        guard breaks > 0 else { continue } // blanks inside of a line
+        value += text(from: piece, to: end)
+        if !isAtEnd && !isAtDocumentMarker { value += folded(breaks) }
+        piece = place
+      } else {
         advance()
       }
     }
-    return unterminated(.doubleQuotedScalar, from: start, value: value + text(from: piece))
+    return unterminated(kind, from: start, value: value + text(from: piece))
   }
 
   private mutating func unterminated(_ kind: YamlTokenKind, from start: Place, value: String) -> YamlToken {
@@ -209,6 +215,8 @@ struct YamlLexer: Sendable {
     advance() // skip the backslash
     guard !isAtEnd else { return text(from: start) }
     let c = peek()
+    // At the end of a line it joins this one with the next.
+    if isNewline(c) { return String(repeating: "\n", count: skipBreaks() - 1) }
     switch c {
     case UInt8(ascii: "x"): if let character = scanCode(digits: 2) { return character }
     case UInt8(ascii: "u"): if let character = scanCode(digits: 4) { return character }
@@ -277,12 +285,7 @@ struct YamlLexer: Sendable {
     while !isAtEnd && !isNewline(peek()) { advance() }
 
     // Skip the newline after header
-    if !isAtEnd && peek() == UInt8(ascii: "\n") {
-      advance()
-    } else if !isAtEnd && peek() == UInt8(ascii: "\r") {
-      advance()
-      if !isAtEnd && peek() == UInt8(ascii: "\n") { advance() }
-    }
+    if !isAtEnd { skipNewline() }
 
     // Determine block indentation from first non-empty line
     var blockIndent = -1
@@ -355,25 +358,61 @@ struct YamlLexer: Sendable {
   // MARK: - Plain texts
 
   private mutating func scanPlainScalar(from start: Place) -> YamlToken {
-    // The blanks behind the text are no part of it.
-    var end = start
-    while !isAtEnd {
+    skipPlainLine()
+    var value = text(from: start)
+    while true {
+      let end = place
+      let breaks = skipBreaks()
+      let line = place
+      // Only a line farther to the right than the collection around it belongs to the text. Inside of brackets, all do.
+      let goesOn = breaks > 0 && !isAtEnd && peek() != UInt8(ascii: "#") && !isAtDocumentMarker && (flowLevel > 0 || line.column > parents.last ?? -1)
+      if goesOn { skipPlainLine() }
+      guard goesOn && place.index > line.index && !isBeforeMappingValue else {
+        place = end
+        return makeToken(.plainScalar, from: start, stringValue: value)
+      }
+      value += folded(breaks) + text(from: line)
+    }
+  }
+
+  /// Goes to the end of the text in this line. The blanks behind it are no part of it.
+  private mutating func skipPlainLine() {
+    var end = place
+    while !isAtEnd && !isNewline(peek()) {
       let c = peek()
-      if isNewline(c) { break }
       if isBlank(c) { advance(); continue }
       // A comment has a blank before it.
       if c == UInt8(ascii: "#") && end.index != place.index { break }
-      if flowLevel > 0 && isFlowIndicator(c) && c != UInt8(ascii: "[") && c != UInt8(ascii: "{") { break }
-      // A colon with a blank behind it ends a key.
-      if c == UInt8(ascii: ":") {
-        guard let next = peekAt(1), !isWhitespaceOrNewline(next) else { break }
-        if flowLevel > 0 && isFlowIndicator(next) && next != UInt8(ascii: "[") && next != UInt8(ascii: "{") { break }
-      }
+      if flowLevel > 0 && isFlowIndicator(c) || isMappingValue(at: place.index) { break }
       advance()
       end = place
     }
     place = end
-    return makeToken(.plainScalar, from: start, stringValue: text(from: start))
+  }
+
+  // MARK: - Line breaks
+
+  /// What line breaks inside of a text stand for: one is a blank, and more of them are one line break less.
+  private func folded(_ breaks: Int) -> String { breaks == 1 ? " " : String(repeating: "\n", count: breaks - 1) }
+
+  /// Goes over blanks and line breaks, and counts the line breaks.
+  private mutating func skipBreaks() -> Int {
+    var breaks = 0
+    while !isAtEnd && isWhitespaceOrNewline(peek()) {
+      if isNewline(peek()) {
+        skipNewline()
+        breaks += 1
+      } else {
+        advance()
+      }
+    }
+    return breaks
+  }
+
+  private mutating func skipNewline() {
+    let isReturn = peek() == UInt8(ascii: "\r")
+    advance()
+    if isReturn && !isAtEnd && peek() == UInt8(ascii: "\n") { advance() }
   }
 
   // MARK: - Position Helpers
@@ -403,30 +442,50 @@ struct YamlLexer: Sendable {
 
   private mutating func advance() {
     guard !isAtEnd else { return }
-    if peek() == UInt8(ascii: "\n") {
+    let c = peek()
+    place.offset += 1
+    place.index = utf8.index(after: place.index)
+    if c == UInt8(ascii: "\n") || c == UInt8(ascii: "\r") && (isAtEnd || peek() != UInt8(ascii: "\n")) {
       place.line += 1
       place.column = 0
     } else {
       place.column += 1
     }
-    place.offset += 1
-    place.index = utf8.index(after: place.index)
   }
 
-  /// The source from a place up to here.
-  private func text(from start: Place) -> String { String(Substring(utf8[start.index..<place.index])) }
+  /// The source from a place up to another one, or up to here.
+  private func text(from start: Place, to end: Place? = nil) -> String { String(Substring(utf8[start.index..<(end ?? place).index])) }
 
   private func makeToken(_ kind: YamlTokenKind, from start: Place, stringValue: String? = nil) -> YamlToken {
     YamlToken(kind: kind, literal: text(from: start), range: SourceRange(start: start.position, end: place.position), stringValue: stringValue)
   }
 
-  private func remainingStartsWith(_ prefix: String) -> Bool {
-    var idx = place.index
-    for byte in prefix.utf8 {
-      guard idx < utf8.endIndex, utf8[idx] == byte else { return false }
-      idx = utf8.index(after: idx)
+  /// `---` or `...` at the beginning of a line, with nothing right behind it.
+  private var isAtDocumentMarker: Bool {
+    guard place.column == 0, !isAtEnd, peek() == UInt8(ascii: "-") || peek() == UInt8(ascii: ".") else { return false }
+    return peekAt(1) == peek() && peekAt(2) == peek() && peekAt(3).map(isWhitespaceOrNewline) != false
+  }
+
+  /// A colon that divides a key from its value: a blank follows, or in brackets one of their signs.
+  private func isMappingValue(at index: String.Index) -> Bool {
+    guard index < utf8.endIndex, utf8[index] == UInt8(ascii: ":") else { return false }
+    let next = utf8.index(after: index)
+    return next == utf8.endIndex || isWhitespaceOrNewline(utf8[next]) || flowLevel > 0 && isFlowIndicator(utf8[next])
+  }
+
+  /// In brackets, a colon that follows quotes or brackets needs no blank behind it, as in JSON.
+  private var isBehindQuotesOrBrackets: Bool {
+    switch previous {
+    case .singleQuotedScalar, .doubleQuotedScalar, .flowSequenceEnd, .flowMappingEnd: true
+    default: false
     }
-    return true
+  }
+
+  /// Whether the text that ends here is a key.
+  private var isBeforeMappingValue: Bool {
+    var index = place.index
+    while index < utf8.endIndex && isBlank(utf8[index]) { index = utf8.index(after: index) }
+    return isMappingValue(at: index)
   }
 
   private func isBlank(_ c: UInt8) -> Bool { c == UInt8(ascii: " ") || c == UInt8(ascii: "\t") }

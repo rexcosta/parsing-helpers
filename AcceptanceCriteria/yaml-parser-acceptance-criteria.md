@@ -12,8 +12,8 @@
 | L-01 | Document start `---` at column 0 followed by whitespace or newline produces a `.documentStart` token |
 | L-02 | Document end `...` at column 0 followed by whitespace or newline produces a `.documentEnd` token |
 | L-03 | `---` not at column 0 (e.g., inside a value) is treated as a plain scalar, not a document marker |
-| L-04 | Mapping value indicator `:` followed by whitespace or end-of-input produces a `.mappingValue` token |
-| L-05 | `:` not followed by whitespace (e.g., `http://`) is part of a plain scalar, not a mapping indicator |
+| L-04 | Mapping value indicator `:` followed by whitespace or end-of-input produces a `.mappingValue` token. Inside a flow collection it does so also before `,`, `[`, `]`, `{`, `}`, and behind a quoted scalar or a closing bracket (`{"a":1}`) |
+| L-05 | `:` not followed by whitespace (e.g., `http://`, `:symbol`) is part of a plain scalar, not a mapping indicator |
 | L-06 | Sequence entry indicator `-` followed by whitespace produces a `.sequenceEntry` token (block context only) |
 | L-07 | `-` inside a flow collection is part of a plain scalar, not a sequence entry |
 | L-08 | Flow indicators `{`, `}`, `[`, `]` each produce their corresponding token kind |
@@ -21,7 +21,7 @@
 | L-10 | `,` outside a flow collection is part of a plain scalar |
 | L-11 | An EOF token is always appended as the last token |
 | L-12 | Whitespace (spaces, tabs) between tokens produces `.whitespace` tokens |
-| L-13 | Newlines (`\n`, `\r\n`) produce `.newline` tokens |
+| L-13 | Newlines (`\n`, `\r\n`, `\r`) produce `.newline` tokens |
 
 ## 2. Lexer — Scalars
 
@@ -31,12 +31,13 @@
 | L-20 | A plain scalar `hello world` produces a `.plainScalar` token with `stringValue` equal to the trimmed text |
 | L-21 | A plain scalar stops at `:` followed by whitespace (mapping value context) |
 | L-22 | A plain scalar stops at `#` preceded by whitespace (comment context) |
-| L-23 | A plain scalar in flow context stops at `,`, `}`, `]` |
+| L-23 | A plain scalar in flow context stops at `,`, `[`, `]`, `{`, `}` |
 | L-24 | A single-quoted string `'hello'` produces a `.singleQuotedScalar` token with `stringValue` equal to the unquoted content |
 | L-25 | Escaped single quote `''` inside a single-quoted string decodes to a literal `'` in `stringValue` |
 | L-26 | A double-quoted string `"hello"` produces a `.doubleQuotedScalar` token with `stringValue` equal to the unquoted content |
-| L-27 | All escape sequences of YAML 1.2 in double-quoted strings decode to their characters in `stringValue`: `\0`, `\a`, `\b`, `\t`, `\n`, `\v`, `\f`, `\r`, `\e`, `\ `, `\"`, `\/`, `\\`, `\N`, `\_`, `\L`, `\P`, and the codes `\x41`, `\u00e9`, `\U0001F600`. As in JSON, two `\u` codes in a row can stand for one character (`\ud83d\ude00`) |
+| L-27 | All escape sequences of YAML 1.2 in double-quoted strings decode to their characters in `stringValue`: `\0`, `\a`, `\b`, `\t`, `\n`, `\v`, `\f`, `\r`, `\e`, `\ `, `\"`, `\/`, `\\`, `\N`, `\_`, `\L`, `\P`, and the codes `\x41`, `\u00e9`, `\U0001F600`. As in JSON, two `\u` codes in a row can stand for one character (`\ud83d\ude00`). A backslash at the end of a line joins it with the next line, without a space |
 | L-28 | An unrecognized escape sequence (e.g., `\q`, or `\x` without two hexadecimal digits) preserves the backslash and character literally in `stringValue`, and produces an error diagnostic with code `invalidEscapeSequence` |
+| L-29 | Plain and quoted scalars can go on in the next lines. One line break, with the blanks around it, becomes a space; *n* line breaks become *n* − 1 `\n`. A plain scalar goes on as long as the lines are indented farther than the mapping or list around it (inside a flow collection: in any case). It ends before a comment, before a document marker, and before a line with a key of its own |
 
 ## 3. Lexer — Block Scalars
 
@@ -63,8 +64,8 @@
 
 | ID | Criteria |
 |----|----------|
-| LR-01 | An unterminated single-quoted string produces the partial token and an error diagnostic with code `unterminatedString` |
-| LR-02 | An unterminated double-quoted string produces the partial token and an error diagnostic with code `unterminatedString` |
+| LR-01 | An unterminated single-quoted string ends at the next document marker or at the end of the input. It produces the partial token and an error diagnostic with code `unterminatedString` |
+| LR-02 | An unterminated double-quoted string ends at the next document marker or at the end of the input. It produces the partial token and an error diagnostic with code `unterminatedString` |
 
 ## 6. Parser — Scalar Values
 
