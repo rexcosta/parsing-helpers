@@ -119,12 +119,14 @@ struct SqlParserState {
   }
 
   /// The tokens from the one at `first` on as they are written, with one blank for all that stands between two of them.
-  func text(from first: Int) -> String {
+  ///
+  /// - Parameter isCapital: Whether to make the letters of words capital that do not stand in quotes.
+  func text(from first: Int, isCapital: Bool = false) -> String {
     var text = "", end: SourcePosition?
-    for token in tokens(from: first) {
-      if let end, end != token.range.start { text += " " }
-      text += token.text
-      end = token.range.end
+    for item in items[first..<position] {
+      if let end, end != item.token.range.start { text += " " }
+      text += isCapital && !item.word.isEmpty ? item.word : item.token.text
+      end = item.token.range.end
     }
     return text
   }
@@ -332,6 +334,9 @@ struct SqlParserState {
     case "START": isWord("TRANSACTION", at: offset + 1)
     case "DROP": !isWord("STORAGE", at: offset + 1)
     case "SAVE": isTransact && (isWord("TRAN", at: offset + 1) || isWord("TRANSACTION", at: offset + 1))
+    case "SET": // but not `ON DELETE SET NULL`, `ALTER COLUMN a SET DEFAULT 1` and `ALTER INDEX a ON b SET (c = 1)`
+      !["NOT", "NULL"].contains(self.word(at: offset + 1)) && kind(at: offset + 1) != .leftParen
+        && (!isWord("DEFAULT", at: offset + 1) || isWord("ROLE", at: offset + 2))
     case "RELEASE": isName(at: offset + 1)
     case "BEGIN": isTransact || !isBlockWord(at: offset) // In the others, a block is always a part of a program.
     case "ABORT": false
@@ -342,19 +347,55 @@ struct SqlParserState {
   /// Whether the next statement begins here, though there is no `;` before it. In the middle of a line, some words need one.
   var isNextStatement: Bool { isStatementWord() && (isFirstInLine() || !isWord("DESC")) || isLabel() }
 
-  /// Goes on to the end of the statement that began at `first`: a `;`, or a word that begins the next one.
-  mutating func skipStatement(from first: Int) {
-    while !isAtStatementEnd && !(position > first && beginsStatement(behind: items[first].word)) { advanceOverGroup() }
+  /// Whether the next statement begins in the line here, behind the one that began at `first`. A line for SQL*Plus needs no `;`.
+  func isNextLine(from first: Int) -> Bool {
+    guard isFirstInLine() else { return false }
+    return isNextStatement || dialect.isAny(of: .oracle) && lineWords.contains(items[first].word) && statementWords.contains(word)
   }
 
-  /// Whether the current word begins a statement, and does not belong to the one that began with `firstWord`.
-  func beginsStatement(behind firstWord: String = "") -> Bool {
-    let last = items[position - 1]
-    guard isStatementWord(), last.token.kind != .comma else { return false }
-    if leadingWords.contains(last.word) && (last.word != "ALL" || isWord("SELECT")) { return false }
-    if last.word == "ON" && ["COMMIT", "DELETE", "INSERT", "SELECT", "TRUNCATE", "UPDATE"].contains(word) { return false }
-    if word == "SET" && ["ALTER", "INSERT", "LOAD", "MERGE", "REPLACE", "UPDATE", "WITH"].contains(firstWord) { return false }
-    return isFirstInLine() || !ambiguousWords.contains(word)
+  /// Goes on to the end of the statement that began at `first`: a `;`, or a word that begins the next one.
+  mutating func skipStatement(from first: Int) {
+    let needsNoEnd = self.needsNoEnd(from: first)
+    while !isAtStatementEnd && !(position > first && beginsStatement(behind: first, needsNoEnd: needsNoEnd)) { advanceOverGroup() }
+  }
+
+  /// Whether the current word begins a statement, and does not belong to the one that began at `first`. `needsNoEnd(from:)` reads the
+  /// whole first word, so it is asked once for a statement, and not here for each word.
+  func beginsStatement(behind first: Int? = nil, needsNoEnd: Bool? = nil) -> Bool {
+    let last = items[position - 1], isFirst = isFirstInLine()
+    guard last.token.kind != .comma else { return false }
+    if isFirst && isLabel() { return true }
+    guard isStatementWord() else { return false }
+    let previous = position > 1 ? items[position - 2].word : ""
+    if leadingWords.contains(last.word == "ALL" ? previous : last.word) { return false } // `UNION ALL`, but `CHECK CONSTRAINT ALL`
+    if last.word == "ON" && !(isFirst && isTransact) // `SET a ON`
+      && ["COMMIT", "DELETE", "INSERT", "SELECT", "TRUNCATE", "UPDATE"].contains(word) { return false }
+    if !isFirst && ambiguousWords.contains(word) { return false }
+    if !isFirst && reservedWords.contains(word) && !((needsNoEnd ?? (dialect == .sqlServer)) && isReserved) { return false }
+    if word == "SET", let first { return (last.word != "UPDATE" || previous == "FOR") && !lacksSet(from: first) }
+    return true
+  }
+
+  /// Whether one of `reservedWords` begins a statement here, also in the middle of a line. The `SET` of an `UPDATE`,
+  /// `(EXECUTE AS a)` and the right `EXECUTE ON a` belong to what stands before them.
+  private var isReserved: Bool { previousKind != .leftParen && !isSetClause(at: 0) && !["ON", "TO"].contains(word(at: 1)) }
+
+  /// Whether the statement that began at `first` can have a `SET`, and had none so far. `UPDATE STATISTICS` has none.
+  private func lacksSet(from first: Int) -> Bool {
+    let word = items[first].word
+    guard word == "ALTER" ? isAlterSet : ["INSERT", "LOAD", "MERGE", "REPLACE", "UPDATE", "WITH"].contains(word) else { return false }
+    return !items[first..<position].contains { $0.word == "SET" || $0.word == "STATISTICS" }
+  }
+
+  /// Whether the `SET` here, behind an `ALTER`, belongs to it, and is no statement such as `SET @a = 1`. In T-SQL, `SET a ON`
+  /// belongs to it only behind the name of a database or `CONFIGURATION`, and in `ALTER FULLTEXT INDEX`.
+  private var isAlterSet: Bool {
+    let setting = word(at: 1)
+    if case .namedParam = kind(at: 1) { return false }
+    if !isTransact || isSetClause(at: 0) || ["CHANGE_TRACKING", "SEARCH", "STOPLIST"].contains(setting) { return true }
+    if word(at: -1) == "CONFIGURATION" || position > 1 && word(at: -2) == "DATABASE" { return true }
+    let isTransactSetting = ["IDENTITY_INSERT", "TRANSACTION"].contains(setting) || ["OFF", "ON"].contains(word(at: 2)) || kind(at: 2) == .comma
+    return dialect == .ansi && !isTransactSetting // `ALTER COLUMN a SET STATISTICS 5` of PostgreSQL
   }
 
   // MARK: - Overly deep nesting
@@ -400,9 +441,15 @@ struct SqlParserState {
 
 /// Words behind which a word such as `DELETE` does not begin a statement: `ON DELETE`, `FOR UPDATE`, `UNION ALL SELECT`.
 private let leadingWords: Set<String> = [
-  "FOR", "OR", "OF", "AS", "TO", "WITH", "AFTER", "BEFORE", "INSTEAD", "ALSO", "BULK", "THEN", "DO", "COMMIT", "UNION", "ALL",
+  "FOR", "OR", "OF", "AS", "TO", "WITH", "AFTER", "BEFORE", "INSTEAD", "ALSO", "BULK", "THEN", "DO", "COMMIT", "UNION",
   "INTERSECT", "EXCEPT", "MINUS",
 ]
 
+/// The words that SQL*Plus has in a line of their own.
+private let lineWords: Set<String> = ["DESC", "DESCRIBE", "EXEC", "EXECUTE", "SET", "SHOW"]
+
 /// Words that begin a statement, but often stand inside of others too: `ORDER BY a DESC`.
-private let ambiguousWords: Set<String> = ["CALL", "DESC", "EXEC", "EXECUTE", "RELEASE", "SET", "SHOW", "START", "USE", "WITH"]
+private let ambiguousWords: Set<String> = ["CALL", "DESC", "RELEASE", "SHOW", "START", "WITH"]
+
+/// Those that T-SQL reserves. Where it needs no `;`, they begin a statement in the middle of a line too.
+private let reservedWords: Set<String> = ["EXEC", "EXECUTE", "SET", "USE"]

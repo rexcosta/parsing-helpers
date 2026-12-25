@@ -296,7 +296,9 @@ private func parseLimit(_ state: inout SqlParserState, into node: inout SelectNo
     state.advance()
     node.offset = parseExpression(&state)
     _ = state.skipWord("ROWS") || state.skipWord("ROW")
-  case "FETCH" where node.limit == nil && (state.isWord("FIRST", at: 1) || state.isWord("NEXT", at: 1)): parseFetch(&state, into: &node)
+  case "FETCH" where node.limit == nil && (state.isWord("FIRST", at: 1) || state.isWord("NEXT", at: 1)):
+    if state.isTransact && state.isWord("FROM", at: 2) { return false } // the next statement: `FETCH NEXT FROM a`
+    parseFetch(&state, into: &node)
   default: return false
   }
   return true

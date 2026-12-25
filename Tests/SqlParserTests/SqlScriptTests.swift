@@ -59,6 +59,9 @@ struct SqlScriptTests {
     (.oracle, "SET DEFINE OFF\nPROMPT It's a table\nDROP TABLE a;\nREM done\nSpool off\n@@other.sql\nWHENEVER SQLERROR EXIT 1\nexit", "SET DEFINE = OFF; DROP TABLE a"),
     (.oracle, "SELECT rem,\nprompt,\nspool FROM a", "SELECT rem, prompt, spool FROM a"), // names
     (.oracle, "@a.sql\nexit;\n/ -- again\nSELECT 1", "SELECT 1"), (.ansi, "@a.sql\n@@b/C.SQL x\n@c\nSELECT 1", "ERROR(@c); SELECT 1 !! 3:1 Unexpected '@c'"),
+    (.oracle, "CREATE TYPE a AS OBJECT (b INT)\n/\nPROMPT it's\nCREATE TYPE c AS TABLE OF a;\nPROMPT it's", "RAW(CREATE TYPE a AS OBJECT ( b INT )); RAW(CREATE TYPE c AS TABLE OF a)"),
+    (.ansi, "CREATE TYPE a AS OBJECT (b INT)\n/\nPROMPT it's\nCREATE TYPE c AS ENUM ('d');\nPROMPT it's", "RAW(CREATE TYPE a AS OBJECT ( b INT )); RAW(CREATE TYPE c AS ENUM ( 'd' ))"),
+    (.oracle, "CREATE TYPE BODY a AS\nexit;\nEND;\n/\nexit;", "RAW(CREATE TYPE BODY a AS exit ; END ;)"),
     (.oracle, "BEGIN\nexit;\nEND;\n/\nexit;", "RAW(BEGIN exit ; END ;)"), (.ansi, "SET a = 1\nprompt b", "SET a = 1; ERROR(prompt b) !! 2:1 Unexpected 'prompt'"),
     (.mysql, "source a.sql\nSELECT 1\\G\nSELECT source FROM a \\g -- b\nSOURCE", "SELECT 1; SELECT source FROM a; ERROR(SOURCE) !! 4:1 Unexpected 'SOURCE'"),
     (.sqlite, ".mode csv\n.import 'a b.csv' a\nSELECT 1;\n.quit", "SELECT 1"), (.sqlite, "SELECT a\n.b FROM c;\n.5", "SELECT a.b FROM c; ERROR(.5) !! 3:1 Unexpected '.5'"),
@@ -70,6 +73,7 @@ struct SqlScriptTests {
     (.oracle, "BEGIN\na;\nexit;\nEND;\n/\nexit;", "RAW(BEGIN a ; exit ; END ;)"),
     (.oracle, "DECLARE\na INT;\nprompt INT;\nBEGIN\nb;\nEND;\n/\nexit;", "RAW(DECLARE a INT ; prompt INT ; BEGIN b ; END ;)"),
     (.oracle, "CREATE TABLE body (a INT);\nexit;", "CREATE TABLE body (a INT)"), (.oracle, "CREATE TYPE BODY a AS\nb;\nexit;\nEND;\n/\nexit;", "RAW(CREATE TYPE BODY a AS b ; exit ; END ;)"),
+    (.oracle, "CREATE TYPE a AS OBJECT (body INT);\nexit;", "RAW(CREATE TYPE a AS OBJECT ( body INT ))"),
     (.sqlite, "SELECT 1; .tables", "SELECT 1; ERROR(. tables) !! 1:11 Unexpected '.'"),
     (.ansi, "@a b.sql", "ERROR(@a b . sql) !! 1:1 Unexpected '@a'"),
   ])
@@ -201,6 +205,9 @@ struct SqlScriptTests {
     (.oracle, "CREATE PROCEDURE p AS BEGIN FOR r IN (SELECT 1 FROM a) LOOP b; END LOOP; DELETE FROM c; END; DROP TABLE d",
       "CREATE PROCEDURE p RAW(AS BEGIN FOR r IN ( SELECT 1 FROM a ) LOOP b ; END LOOP ; DELETE FROM c ; END); DROP TABLE d"),
     (.mysql, "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW SET NEW.x = 1; SELECT 1", "CREATE TRIGGER t RAW(BEFORE INSERT ON a FOR EACH ROW SET NEW . x = 1); SELECT 1"),
+    (.sqlite, "CREATE TRIGGER t INSERT ON a BEGIN SELECT 2; SELECT 1 AS begin; END; SELECT 1", "CREATE TRIGGER t RAW(INSERT ON a BEGIN SELECT 2 ; SELECT 1 AS begin ; END); SELECT 1"),
+    (.sqlServer, "CREATE PROCEDURE p AS BEGIN\n;WITH a AS (SELECT 1) SELECT 2; END\nGO\nSELECT 1", "CREATE PROCEDURE p RAW(AS BEGIN ; WITH a AS ( SELECT 1 ) SELECT 2 ; END); SELECT 1"),
+    (.ansi, "CREATE PROCEDURE p AS BEGIN\n;WITH a AS (SELECT 1) SELECT 2; END;\nSELECT 1", "CREATE PROCEDURE p RAW(AS BEGIN ; WITH a AS ( SELECT 1 ) SELECT 2 ; END); SELECT 1"),
     (.sqlite, "CREATE TEMP TRIGGER IF NOT EXISTS t AFTER INSERT ON a WHEN NEW.b BEGIN UPDATE c SET d = 1; DELETE FROM e; END; SELECT 1",
       "CREATE TRIGGER t RAW(AFTER INSERT ON a WHEN NEW . b BEGIN UPDATE c SET d = 1 ; DELETE FROM e ; END); SELECT 1"),
     (.postgresql, "CREATE FUNCTION f(a int) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END; SELECT 1",
@@ -239,6 +246,7 @@ struct SqlScriptTests {
     ("IF OBJECT_ID('a') IS NULL BEGIN CREATE TABLE a (b INT); INSERT INTO a VALUES (1) END", // as EF Core writes it
       "RAW(IF OBJECT_ID ( 'a' ) IS NULL); RAW(BEGIN); CREATE TABLE a (b INT); INSERT INTO a VALUES (1); RAW(END)"),
     ("IF @a = 1 BEGIN TRAN\nIF @a = 1 EXEC p\nIF @@TRANCOUNT > 0 COMMIT", "RAW(IF @a = 1); BEGIN; RAW(IF @a = 1); CALL p(); RAW(IF @@TRANCOUNT > 0); COMMIT"),
+    ("IF 1 = 1 (SELECT 1) ELSE (SELECT 2)\nBEGIN\n(SELECT 3)\n(SELECT 4)\nEND", "RAW(IF 1 = 1); (SELECT 1); RAW(ELSE); (SELECT 2); RAW(BEGIN); (SELECT 3); (SELECT 4); RAW(END)"),
     ("IF SELECT 1", "ERROR(IF); SELECT 1 !! 1:4 Expected an expression before 'SELECT'"),
   ])
   func controlFlow(source: String, tree: String) {
@@ -288,15 +296,46 @@ struct SqlScriptTests {
     ("DECLARE c CURSOR FOR\nSELECT a FROM b\nOPEN c\nFETCH NEXT FROM c INTO @a\nWHILE @@FETCH_STATUS = 0\nBEGIN\nFETCH NEXT FROM c INTO @a\nEND\nCLOSE c\nDEALLOCATE c",
       "RAW(DECLARE c CURSOR FOR SELECT a FROM b); RAW(OPEN c); RAW(FETCH NEXT FROM c INTO @a); RAW(WHILE @@FETCH_STATUS = 0); RAW(BEGIN); RAW(FETCH NEXT FROM c INTO @a); RAW(END); RAW(CLOSE c); RAW(DEALLOCATE c)"),
     ("SELECT * FROM a\nIF 1 = 1 PRINT 'x'\nALTER PROCEDURE p AS SELECT 1; SELECT 2;\nGO\nSELECT 3", "SELECT * FROM a; RAW(IF 1 = 1); RAW(PRINT 'x'); RAW(ALTER PROCEDURE p AS SELECT 1 ; SELECT 2 ;); SELECT 3"),
+    ("ALTER DATABASE a\nSET b OFF\nSET NOCOUNT ON\nUPDATE STATISTICS c\nSET ANSI_NULLS ON\nUPDATE STATISTICS d\nSET @e = 1\nUPDATE statistics f\nSET f.g = 1",
+      "RAW(ALTER DATABASE a SET b OFF); SET NOCOUNT = ON; RAW(UPDATE STATISTICS c); SET ANSI_NULLS = ON; RAW(UPDATE STATISTICS d); SET @e = 1; UPDATE statistics AS f SET f.g = 1"),
     ("ALTER DATABASE a SET b ON\nCREATE USER c\nDROP LOGIN d\nUPDATE STATISTICS e\nUPDATE statistics SET f = 1", "RAW(ALTER DATABASE a SET b ON); RAW(CREATE USER c); RAW(DROP LOGIN d); RAW(UPDATE STATISTICS e); UPDATE statistics SET f = 1"),
-    ("SELECT 1\nFETCH c INTO @a", "SELECT 1; RAW(FETCH c INTO @a)"),
+    ("SELECT 1\nFETCH c INTO @a", "SELECT 1; RAW(FETCH c INTO @a)"), ("SELECT a fetch, b FROM c", "SELECT a; ERROR(fetch , b FROM c) !! 1:10 Unexpected 'fetch'"),
+    ("WHILE @@FETCH_STATUS = 0\nBEGIN\n  UPDATE a SET b = 1 WHERE c = @d\n  FETCH NEXT FROM e INTO @d\nEND",
+      "RAW(WHILE @@FETCH_STATUS = 0); RAW(BEGIN); UPDATE a SET b = 1 WHERE {c = :d}; RAW(FETCH NEXT FROM e INTO @d); RAW(END)"),
+    ("UPDATE a SET b = 1\nIF @@ERROR <> 0 GOTO failed\nCOMMIT\nRETURN\nfailed:\nROLLBACK\nRETURN -1",
+      "UPDATE a SET b = 1; RAW(IF @@ERROR <> 0); RAW(GOTO failed); COMMIT; RAW(RETURN); RAW(failed :); ROLLBACK; RAW(RETURN - 1)"),
+    ("SELECT a FROM b ORDER BY a OFFSET 1 ROWS\nFETCH NEXT 5 ROWS ONLY\nFETCH NEXT FROM c INTO @a", "SELECT a FROM b ORDER BY a LIMIT 5 OFFSET 1; RAW(FETCH NEXT FROM c INTO @a)"),
+    ("UPDATE a SET b = (SELECT 1)\nFETCH FIRST FROM c", "UPDATE a SET b = (SELECT 1); RAW(FETCH FIRST FROM c)"),
+    ("SELECT (SELECT a ORDER BY a OFFSET 1 ROWS FETCH NEXT ROW) FROM b", "SELECT (SELECT a ORDER BY a LIMIT 1 OFFSET 1) FROM b !! 1:57 Expected 'ONLY' before ')'"),
     ("DECLARE c CURSOR FOR\nWITH a AS (SELECT 1)\nSELECT * FROM a\nOPEN c", "RAW(DECLARE c CURSOR FOR WITH a AS ( SELECT 1 ) SELECT * FROM a); RAW(OPEN c)"),
     ("DECLARE c CURSOR FOR WITH a AS (SELECT 1); OPEN c", "RAW(DECLARE c CURSOR FOR WITH a AS ( SELECT 1 )); RAW(OPEN c)"),
     ("PRINT 'a' SELECT 2", "RAW(PRINT 'a'); SELECT 2"),
+    ("DECLARE @a INT SET @a = 1 EXEC p @a PRINT 'x' EXECUTE q OPEN c USE b", "RAW(DECLARE @a INT); SET @a = 1; CALL p(:a); RAW(PRINT 'x'); CALL q(); RAW(OPEN c); USE b"),
+    ("DECLARE c CURSOR FOR SELECT a FROM b FOR UPDATE SET @a = 1", "RAW(DECLARE c CURSOR FOR SELECT a FROM b FOR UPDATE); SET @a = 1"),
+    ("ALTER INDEX ALL ON a DISABLE\nSET IDENTITY_INSERT a ON\nALTER ROLE b ADD MEMBER c\nSET NOCOUNT OFF\nALTER DATABASE a SET b ON\nSET NOCOUNT ON",
+      "RAW(ALTER INDEX ALL ON a DISABLE); SET IDENTITY_INSERT = a ON; RAW(ALTER ROLE b ADD MEMBER c); SET NOCOUNT = OFF; RAW(ALTER DATABASE a SET b ON); SET NOCOUNT = ON"),
   ])
   func withoutSemicolons(source: String, tree: String) {
     #expect(read(source, .sqlServer) == tree)
     #expect(read(source, .ansi) == tree)
+  }
+
+  @Test("AC 3.1: a long first word is not read again for each word behind it", .timeLimit(.minutes(1)))
+  func longFirstWord() {
+    let result = SqlParser(dialect: .ansi).parse(String(repeating: "a", count: 1_000_000) + String(repeating: " EXEC", count: 100_000))
+    #expect(result.statements.count == 1)
+  }
+
+  @Test("AC 3.1: a SET that belongs to the statement before it (SQL Server)", arguments: [
+    "ALTER DATABASE a\nSET ANSI_NULLS ON", "ALTER DATABASE CURRENT SET b OFF", "ALTER DATABASE SCOPED CONFIGURATION\nSET MAXDOP = 4",
+    "ALTER DATABASE SCOPED CONFIGURATION FOR SECONDARY SET MAXDOP = PRIMARY", "ALTER SERVER CONFIGURATION\nSET PROCESS AFFINITY CPU = 0", "ALTER INDEX a ON b.c\nSET (d = ON)",
+    "ALTER AVAILABILITY GROUP a SET (b = c)", "ALTER FULLTEXT INDEX ON a.b\nSET CHANGE_TRACKING OFF", "ALTER FULLTEXT INDEX ON a SET STOPLIST = SYSTEM",
+    "ALTER FULLTEXT INDEX ON a SET SEARCH PROPERTY LIST = b", "ALTER EXTERNAL DATA SOURCE a\nSET LOCATION = 'b'",
+    "CREATE BROKER PRIORITY a FOR CONVERSATION SET (b = 5)", "ALTER BROKER PRIORITY a FOR CONVERSATION\nSET (b = 5)",
+  ])
+  func innerSettings(statement: String) {
+    let tree = "RAW(\(SqlParser(dialect: .sqlServer).tokenize(statement).dropLast().map(\.text).joined(separator: " ")))"
+    for space in [" ", "\n"] { #expect(read("\(statement)\(space)SET NOCOUNT ON\(space)SET @a = 1", .sqlServer) == "\(tree); SET NOCOUNT = ON; SET @a = 1") }
   }
 
   @Test("AC 3.1: a block needs no semicolon before it", arguments: [
@@ -305,15 +344,23 @@ struct SqlScriptTests {
     "UPDATE a SET b = NULL WHERE c = @d", "DELETE FROM a", "DELETE FROM a WHERE b IS NULL", "CREATE TABLE a (b INT)", "CREATE TABLE a (b INT) ON [c]", "CREATE INDEX a ON b (c)",
     "CREATE INDEX a ON b (c) WITH (d = ON)", "ALTER TABLE a ADD b INT", "ALTER TABLE a ADD CONSTRAINT b CHECK (c > 1)", "ALTER TABLE a DROP COLUMN b", "DROP TABLE a", "DROP INDEX a ON b",
     "TRUNCATE TABLE a", "TRUNCATE TABLE a WITH (PARTITIONS (1))", "EXEC a", "EXEC a 1, @b = 2", "SET a ON", "SET @a = 1", "USE a", "COMMIT", "COMMIT TRAN a", "PRINT 'a'", "DECLARE @a int",
-    "OPEN a", "UPDATE STATISTICS a", "GRANT SELECT ON a TO b", "IF 1 = 1", "WHILE @a < 5", "ELSE", "THROW", "RETURN", "RETURN 1", "GOTO a", "a:", "SAVE TRAN a", "ALTER DATABASE a SET b ON",
+    "OPEN a", "UPDATE STATISTICS a", "GRANT SELECT ON a TO b", "IF 1 = 1", "IF -1 = @a", "WHILE @a < 5", "ELSE", "THROW", "RETURN", "RETURN -1", "GOTO a", "a:", "SAVE TRAN a", "ALTER DATABASE a SET b ON",
+    "ALTER TABLE a NOCHECK CONSTRAINT ALL", "ENABLE TRIGGER ALL ON a", "ALTER ROLE a ADD MEMBER b", "DECLARE a CURSOR FOR SELECT 1 UNION ALL SELECT 2 FOR UPDATE",
   ])
   func blocksBehind(statement: String) {
     let block = "BEGIN\nSELECT 1\nEND", tree = "RAW(BEGIN); SELECT 1; RAW(END)"
     for dialect in [SqlDialect.sqlServer, .ansi] {
       let source = dialect == .ansi ? statement.replacing("[c]", with: "c") : statement, first = read(source, dialect)
       #expect(read("\(source)\n\(block)\n\(source)\n\(block)", dialect) == "\(first); \(tree); \(first); \(tree)")
+      #expect(read("COMMIT\n\(source)\nb:", dialect) == "COMMIT; \(first); RAW(b :)")
       #expect(read("\(source) \(block) \(source)\n\(block)", dialect) == "\(first); \(tree); \(first); \(tree)")
-      #expect(read("\(source)\nPRINT 'x'", dialect) == "\(first); RAW(PRINT 'x')")
+      for next in ["PRINT 'x'", "SELECT 2", "UPDATE b SET c = 2", "SET @b = 2", "RETURN", "FETCH NEXT FROM b INTO @c", "FETCH RELATIVE -2 FROM b", "CLOSE b", "b:"] {
+        #expect(read("\(source)\n\(next)", dialect) == "\(first); \(read(next, dialect))")
+      }
+      for next in ["SET @b = 2", "SET NOCOUNT ON", "SET b, c OFF", "SET IDENTITY_INSERT b.c ON", "SET TRANSACTION ISOLATION LEVEL SNAPSHOT", "EXEC b 2", "USE b"] {
+        if dialect == .sqlServer { #expect(read("\(source) \(next)", dialect) == "\(first); \(read(next, dialect))") }
+        #expect(read("\(source)\n\(next)", dialect) == "\(first); \(read(next, dialect))")
+      }
       if !statement.hasPrefix("SELECT 1") { #expect(read("\(source)\nWITH a AS (SELECT 1) SELECT 2", dialect) == "\(first); WITH a AS (SELECT 1) SELECT 2") }
     }
   }
@@ -338,6 +385,8 @@ struct SqlScriptTests {
     (.mysql, "IF a = 1 SELECT 1", "ERROR(IF a = 1); SELECT 1 !! 1:1 Unexpected 'IF'"),
     (.sqlServer, "SELECT a,\nPRINT 'x'", "SELECT a, PRINT AS x"),
     (.ansi, "x BEGIN SELECT 1; END; SELECT 2", "ERROR(x); RAW(BEGIN); SELECT 1; RAW(END); SELECT 2 !! 1:1 Unexpected 'x'"),
+    (.ansi, "MERGE INTO a USING b ON c WHEN MATCHED THEN UPDATE\nSET d = 1 x\nWHEN NOT MATCHED BY SOURCE THEN UPDATE\nSET e = 2\nSET f = 3",
+      "MERGE INTO a USING b ON c WHEN MATCHED THEN UPDATE SET d = 1; ERROR(x WHEN NOT MATCHED BY SOURCE THEN UPDATE SET e = 2); SET f = 3 !! 2:11 Unexpected 'x'"),
     (.ansi, "SELECT 1; DROP", "SELECT 1; ERROR(DROP) !! 1:15 Unexpected end of the text"), (.sqlServer, "CREATE\nGO\nSELECT 1", "ERROR(CREATE); SELECT 1 !! 2:1 Unexpected 'GO'"),
     (.ansi, "CREATE SCHEMA a\nGO\nb", "CREATE SCHEMA a; ERROR(b) !! 3:1 Unexpected 'b'"),
     (.mysql, "x BEGIN SELECT 1; END; SELECT 2", "ERROR(x BEGIN SELECT 1 ; END); SELECT 2 !! 1:1 Unexpected 'x'"),
@@ -352,6 +401,19 @@ struct SqlScriptTests {
     (.ansi, "x {a: 1,\nb: 2}", "ERROR(x { a : 1 , b : 2 }) !! 1:1 Unexpected 'x'"),
     (.sqlServer, "UPDATE a b c\nSET @d = 1\nSELECT 2", "ERROR(UPDATE a b c SET @d = 1); SELECT 2 !! 1:12 Expected 'SET' before 'c'"),
     (.ansi, "SELECT 1; ALTER 5", "SELECT 1; ERROR(ALTER 5) !! 1:17 Unexpected '5'"),
+    (.sqlServer, "ALTER TABLE a ADD b INT 5 REFERENCES c ON DELETE SET NULL ON UPDATE SET DEFAULT; SELECT 1",
+      "ALTER TABLE a ADD COLUMN b INT; ERROR(5 REFERENCES c ON DELETE SET NULL ON UPDATE SET DEFAULT); SELECT 1 !! 1:25 Unexpected '5'"),
+    (.postgresql, "ALTER TABLE a ADD b int 5 REFERENCES c ON DELETE\nSET NULL, ALTER d\nSET NOT NULL, ALTER e\nSET DEFAULT 1; SELECT 1",
+      "ALTER TABLE a ADD COLUMN b INT; ERROR(5 REFERENCES c ON DELETE SET NULL , ALTER d SET NOT NULL , ALTER e SET DEFAULT 1); SELECT 1 !! 1:25 Unexpected '5'"),
+    (.sqlServer, "UPDAT a SET b = 1 WHERE c = 2", "ERROR(UPDAT a SET b = 1 WHERE c = 2) !! 1:1 Unexpected 'UPDAT'"),
+    (.sqlServer, "UPDAT a SET a.b = 1 WHERE c = 2", "ERROR(UPDAT a SET a . b = 1 WHERE c = 2) !! 1:1 Unexpected 'UPDAT'"),
+    (.sqlServer, "UPDAT a SET b += 1 WHERE c = 2", "ERROR(UPDAT a SET b += 1 WHERE c = 2) !! 1:1 Unexpected 'UPDAT'"),
+    (.sqlServer, "SELEC 1 SET @a = 2 SET NOCOUNT ON", "ERROR(SELEC 1); SET @a = 2; SET NOCOUNT = ON !! 1:1 Unexpected 'SELEC'"),
+    (.sqlServer, "GRNT EXECUTE ON a TO b", "ERROR(GRNT EXECUTE ON a TO b) !! 1:1 Unexpected 'GRNT'"), (.sqlServer, "GRNT EXEC TO a", "ERROR(GRNT EXEC TO a) !! 1:1 Unexpected 'GRNT'"),
+    (.sqlServer, "CREATE QUEUE a WITH ACTIVATION (EXECUTE AS SELF; SELECT 1",
+      "RAW(CREATE QUEUE a WITH ACTIVATION ( EXECUTE AS SELF); SELECT 1 !! 1:48 Expected ')' before ';'"),
+    (.mysql, "SELECT 1 a b\nSET DEFAULT ROLE c TO d", "SELECT 1 AS a; ERROR(b); SET DEFAULT ROLE = c TO d !! 1:12 Unexpected 'b'"),
+    (.sqlServer, "ALTER\nSET NOCOUNT ON", "ERROR(ALTER); SET NOCOUNT = ON !! 2:1 Unexpected 'SET'"), (.ansi, "ALTER SET a ON", "ERROR(ALTER SET a ON) !! 1:7 Unexpected 'SET'"),
     (.postgresql, "DELIMITER //\nSELECT 1;\nSELECT 2", "ERROR(DELIMITER //); SELECT 1; SELECT 2 !! 1:1 Unexpected 'DELIMITER'"),
     (.postgresql, "SELECT a b CASE c; SELECT 1; END; BEGIN", "SELECT a AS b; ERROR(CASE c); SELECT 1; COMMIT; BEGIN !! 1:12 Unexpected 'CASE'"),
     (.postgresql, "x; CREATE TYPE a AS (b int)\nSELECT 1", "ERROR(x); RAW(CREATE TYPE a AS ( b int )); SELECT 1 !! 1:1 Unexpected 'x'"),

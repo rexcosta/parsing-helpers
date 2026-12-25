@@ -77,6 +77,8 @@ struct SqlChangeTests {
   @Test("AC 2.1: a change that reads other tables", arguments: [
     (SqlDialect.postgresql, "UPDATE t SET a = u.a FROM u JOIN v ON u.b = v.b WHERE t.c = u.c", "UPDATE t SET a = u.a FROM u INNER JOIN v ON {u.b = v.b} WHERE {t.c = u.c}"),
     (.postgresql, "UPDATE ONLY t AS x SET a = 1", "UPDATE t AS x SET a = 1"), (.ansi, "UPDATE ONLY t SET a = 1", "UPDATE t SET a = 1"), (.ansi, "UPDATE only SET a = 1", "UPDATE only SET a = 1"),
+    (.ansi, "UPDATE statistics AS x SET a = 1", "UPDATE statistics AS x SET a = 1"), (.ansi, "UPDATE statistics\nSET a += 1, b = 2", "UPDATE statistics SET a += 1, b = 2"),
+    (.ansi, "UPDATE statistics x\nSET (a, b) = (1, 2)", "UPDATE statistics AS x SET (a, b) = ROW(1, 2)"),
     (.sqlServer, "UPDATE x SET x.a = u.a FROM t AS x, u WHERE x.b = u.b", "UPDATE x SET x.a = u.a FROM t AS x CROSS JOIN u WHERE {x.b = u.b}"),
     (.mysql, "UPDATE t AS x LEFT JOIN u ON x.a = u.a SET x.b = 1, u.b = 2 WHERE u.c", "UPDATE t AS x LEFT JOIN u ON {x.a = u.a} SET x.b = 1, u.b = 2 WHERE u.c"),
     (.mysql, "UPDATE t, u SET t.a = u.a", "UPDATE t CROSS JOIN u SET t.a = u.a"),

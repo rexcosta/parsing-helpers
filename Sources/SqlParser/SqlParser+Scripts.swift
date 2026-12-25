@@ -186,6 +186,9 @@ extension SqlParserState {
   /// Whether statements can stand here as SQL Server has them: without a `;`, and in `IF` and `BEGIN … END`.
   var isTransact: Bool { dialect == .sqlServer || dialect == .ansi }
 
+  /// Whether the statement that began at `first` needs no `;` behind it, also if the next one stands in the same line.
+  func needsNoEnd(from first: Int) -> Bool { dialect == .sqlServer || isTransactStatement(at: first - position) }
+
   /// Whether the word there, one of `rawWords`, begins a statement that needs no `;` before it. If what stands behind it does not
   /// go with that, it is a name: `SELECT open, close`.
   func isTransactStatement(at offset: Int) -> Bool {
@@ -194,13 +197,25 @@ extension SqlParserState {
     switch word {
     case "ELSE": return true
     case "END": return isBlockWord(at: offset)
-    case "FETCH": return isWord("INTO", at: offset + 2) || (1...3).contains { isWord("FROM", at: offset + $0) } // or `FETCH NEXT 5 ROWS`
+    case "FETCH": // or `FETCH NEXT 5 ROWS`
+      let hasSign = [.minus, .plus].contains(kind(at: offset + 2)) // `FETCH RELATIVE -2 FROM a`
+      return isWord("INTO", at: offset + 2) || kind(at: next) != .comma && (1...(hasSign ? 4 : 3)).contains { isWord("FROM", at: offset + $0) }
     case "BULK": return isWord("INSERT", at: next)
     case "DISABLE", "ENABLE": return isWord("TRIGGER", at: next)
     default:
-      if lonelyWords.contains(word) && (isStatementEnd(at: next) || statementWords.contains(self.word(at: next))) { return true }
-      return isOperand(at: next) && ![.plus, .minus, .tilde].contains(kind(at: next))
+      let isLonely = isStatementEnd(at: next) || statementWords.contains(self.word(at: next)) || isLabel(at: next)
+      if isLonely && lonelyWords.contains(word) { return true }
+      let hasSign = [.plus, .minus, .tilde].contains(kind(at: next)) // `RETURN -1`, but `close - open` is a value
+      return isOperand(at: next) && (!hasSign || ["IF", "PRINT", "RETURN", "WHILE"].contains(word))
     }
+  }
+
+  /// Whether the name of a system procedure stands at the beginning of a batch, where it needs no `EXEC`: `sys.sp_help 'a'`.
+  var isSystemProcedure: Bool {
+    guard isTransact && [nil, .batchSeparator].contains(previousKind) else { return false }
+    var last = 0
+    while !isStatementEnd(at: last) && [kind(at: last), kind(at: last + 1)].contains(.dot) { last += 1 }
+    return ["SP_", "XP_"].contains(word(at: last).prefix(3))
   }
 
   /// Whether `name:` stands there.
@@ -238,8 +253,8 @@ extension SqlParserState {
 
   /// Whether the `BEGIN` there can begin a block, and is no name and no transaction.
   private func beginsBlock(at offset: Int) -> Bool {
-    let next = offset + 1
-    guard isBlockPlace(at: offset) || ["AS", "ELSE", "IS", "THEN"].contains(word(at: offset - 1)) else { return false }
+    let next = offset + 1, leaders: Set = dialect.isAny(of: .oracle, .sqlServer) ? ["AS", "ELSE", "IS", "THEN"] : ["ELSE", "THEN"]
+    guard isBlockPlace(at: offset) || leaders.contains(word(at: offset - 1)) else { return false }
     switch kind(at: next) {
     case .semicolon, .quotedIdentifier, .namedParam, .leftParen, .otherOperator("<<"): return true
     case .identifier, .keyword:
@@ -302,10 +317,10 @@ extension SqlParserState {
 
   /// Goes on to the end of a statement whose tokens are all that is kept of it. In the middle of a line, only T-SQL can begin
   /// the next one.
-  fileprivate mutating func skipRaw(from first: Int) {
-    let firstWord = word(at: first - position), needsNoEnd = dialect == .sqlServer || isTransactStatement(at: first - position)
+  mutating func skipRaw(from first: Int) {
+    let needsNoEnd = self.needsNoEnd(from: first)
     while !isAtStatementEnd {
-      if (needsNoEnd || isFirstInLine() || isBlockWord()) && beginsStatement(behind: firstWord) { return }
+      if (needsNoEnd || isFirstInLine() || isBlockWord()) && beginsStatement(behind: first, needsNoEnd: needsNoEnd) { return }
       if isWord("WITH"), let end = endOfWith(at: 0), !isStatementEnd(at: end) { advance(by: end) }
       if currentKind == .rightParen { skipUnexpected() } else { skipPart() }
     }

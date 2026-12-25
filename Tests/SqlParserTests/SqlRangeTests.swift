@@ -121,6 +121,30 @@ struct SqlRangeTests {
     #expect(ranges.count > 3 && ranges.allSatisfy { $0.start < $0.end } && zip(ranges, ranges.dropFirst()).allSatisfy { $0.end <= $1.start })
   }
 
+  @Test("AC 1.2: each part of a setting or a call lies inside of it", arguments: [
+    (SqlDialect.mysql, "SET @a = 1, SESSION b = DEFAULT, NAMES utf8 COLLATE c"), (.postgresql, "SET a TO b, 'c', d.e"), (.postgresql, "SET a TO , b"), (.sqlServer, "SET a, b ON"),
+    (.sqlServer, "SET @c = CURSOR FOR SELECT a FROM b"), (.sqlServer, "EXEC @a = b @c = 1, @d OUTPUT, DEFAULT WITH RECOMPILE"),
+    (.sqlServer, "EXEC ('a' + @b, 1, c) AT d"), (.oracle, "CALL a(b => 1) INTO :c"), (.oracle, "EXEC :a := b(1) + 2"), (.mysql, "EXECUTE a USING @b, @c"),
+    (.postgresql, "EXPLAIN (ANALYZE, COSTS off) SELECT a, b FROM c"), (.oracle, "EXPLAIN PLAN SET STATEMENT_ID = 'a' FOR SELECT b FROM c"),
+    (.sqlite, "VACUUM a INTO 'b' || c"), (.sqlite, "PRAGMA a = DELETE"), (.sqlite, "PRAGMA a.b('c')"),
+  ])
+  func settings(dialect: SqlDialect, source: String) {
+    #expect(Self.mistakes(source, dialect, atLeast: 2) == [])
+  }
+
+  @Test("A statement goes up to the last word of it", arguments: [
+    "GRANT SELECT, UPDATE (a) ON TABLE b, c TO d, 'e'@'f' WITH GRANT OPTION", "REVOKE GRANT OPTION FOR SELECT ON ALL TABLES IN SCHEMA a FROM b CASCADE",
+    "DENY a ON OBJECT::b.c TO d CASCADE", "SHOW FULL COLUMNS FROM a WHERE b = 1", "SHOW CREATE TABLE a.b", "SHOW a", "DESCRIBE a.b c", "EXPLAIN a", "VACUUM (FULL, ANALYZE) a, b (c, d)", "USE a",
+    "SET TRANSACTION ISOLATION LEVEL READ COMMITTED,\n  READ ONLY", "SET LINESIZE 200 PAGESIZE 100", "EXECUTE AS USER = 'a'", "EXEC a 1, 2 WITH RESULT SETS ((b int), (c int))",
+    "CREATE VIEW a AS SELECT 1 WITH CHECK OPTION",
+  ])
+  func utilities(source: String) {
+    for text in [source + " ; SELECT 1", source + " -- x\nSELECT 1"] {
+      let result = SqlParser().parse(text)
+      #expect(result.statements.map { String($0.range.substring(from: text)) } == [source, "SELECT 1"] && result.diagnostics.isEmpty)
+    }
+  }
+
   @Test("AC 1.2: each part of a definition lies inside of it", arguments: definitionSources)
   func definitions(dialect: SqlDialect, source: String) {
     #expect(SqlParser(dialect: dialect).parse(source).diagnostics.errors.map(\.message) == [])

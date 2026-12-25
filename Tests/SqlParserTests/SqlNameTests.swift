@@ -178,7 +178,7 @@ struct SqlNameTests {
   }
 
   @Test("ON is the value of a setting", arguments: [
-    ("SET NOCOUNT ON", "SET NOCOUNT = ON"), ("SET a = on, b", "SET a = on; ERROR(, b) !! 1:11 Unexpected ','"), ("SET a TO OFF", "SET a = OFF"),
+    ("SET NOCOUNT ON", "SET NOCOUNT = ON"), ("SET a = on, b", "SET a = ROW(on, b)"), ("SET a TO OFF", "SET a = OFF"),
     ("PRAGMA foreign_keys = ON", "PRAGMA foreign_keys = ON"), ("PRAGMA foreign_keys(ON)", "PRAGMA foreign_keys = ON"),
     ("SET a", "SET a =  !! 1:6 Expected an expression"),
   ])

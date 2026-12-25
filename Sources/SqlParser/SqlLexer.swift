@@ -917,7 +917,7 @@ public struct SqlLexer: Sendable {
   private enum StatementHead {
     /// A statement begins here.
     case none
-    case set, create, copy, copyFrom, copyFromStdin
+    case set, create, createType, copy, copyFrom, copyFromStdin
     case other
   }
 
@@ -939,7 +939,10 @@ public struct SqlLexer: Sendable {
       isProgram = isProgram || dialect.isAny(of: .oracle) && (word == "DECLARE" || word == "BEGIN")
     case .create:
       if ["OR", "REPLACE", "EDITIONABLE", "NONEDITIONABLE"].contains(word) { break }
-      isProgram = isProgram || dialect.isAny(of: .oracle) && ["FUNCTION", "PROCEDURE", "TRIGGER", "PACKAGE", "TYPE"].contains(word)
+      isProgram = isProgram || dialect.isAny(of: .oracle) && ["FUNCTION", "PROCEDURE", "TRIGGER", "PACKAGE"].contains(word)
+      head = word == "TYPE" ? .createType : .other
+    case .createType:
+      isProgram = isProgram || dialect.isAny(of: .oracle) && word == "BODY"
       head = .other
     case .copy: if word == "FROM" { head = .copyFrom }
     case .copyFrom: head = word == "STDIN" ? .copyFromStdin : .copy
@@ -1020,7 +1023,7 @@ public struct SqlLexer: Sendable {
     if dialect == .oracle || head == .none { return true }
     var ahead = self
     ahead.advanceSimple()
-    ahead.head = .none
+    (ahead.head, ahead.isProgram) = (.none, false)
     _ = ahead.collectTrivia(stopAtNewline: false)
     return ahead.isAtEnd || statementWords.contains(ahead.word(at: 0))
   }
@@ -1161,11 +1164,6 @@ private let oracleCommands: Set = [
   "ACCEPT", "CLEAR", "COLUMN", "CONNECT", "DEFINE", "EXIT", "HOST", "PAUSE", "PROMPT", "QUIT", "REM", "REMARK", "SPOOL", "UNDEFINE",
   "VARIABLE", "WHENEVER",
 ]
-
-private extension SqlDialect {
-  /// Whether this is one of `dialects`. `.ansi` is, as it reads the scripts of all.
-  func isAny(of dialects: SqlDialect...) -> Bool { self == .ansi || dialects.contains(self) }
-}
 
 // MARK: - ASCII Constants
 

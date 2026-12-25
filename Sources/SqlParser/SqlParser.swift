@@ -101,7 +101,8 @@ func parseStatement(_ state: inout SqlParserState) -> SqlStatement? {
     return nil
   }
   if let parse = statementParsers[state.word] { return parse(&state) }
-  return state.isNestedQuery() ? parseSelectStatement(&state) : parseLabel(&state) // `(SELECT 1) UNION …`, `VALUES (1)`
+  if state.isNestedQuery() { return parseSelectStatement(&state) } // `(SELECT 1) UNION …`, `VALUES (1)`
+  return state.isSystemProcedure ? parseProcedure(&state, from: state.position) : parseLabel(&state)
 }
 
 func parseStatementList(_ state: inout SqlParserState) -> [SqlStatement] {
@@ -116,7 +117,8 @@ func parseStatementList(_ state: inout SqlParserState) -> [SqlStatement] {
     let first = state.position, messages = state.diagnostics.count
     if let statement = parseStatement(&state) {
       statements.append(statement)
-      if !state.isAtStatementEnd && !state.isNextStatement {
+      let isNextQuery = state.isTransact && state.currentKind == .leftParen && state.isNestedQuery()
+      if !state.isAtStatementEnd && !state.isNextStatement && !state.isNextLine(from: first) && !isNextQuery {
         statements.append(skipRest(&state, of: first, from: state.position, messages))
       }
     } else {

@@ -813,10 +813,14 @@ public struct TruncateTableNode: Sendable, Equatable, Codable {
   public internal(set) var range: SourceRange
 }
 
+/// `CALL a(1)`, `EXEC a 1` (SQL Server), `EXECUTE a USING @b` (a prepared statement in MySQL)
 public struct CallNode: Sendable, Equatable, Codable {
-  public let procedureName: String
-  public let arguments: [SqlExpression]
-  public let range: SourceRange
+  public internal(set) var procedureName: String
+  /// In SQL Server, `@b OUTPUT` is a `unary` with this word.
+  public internal(set) var arguments: [SqlExpression]
+  /// What gets the result: `EXEC @a = b` (SQL Server), `CALL b() INTO :a` (Oracle)
+  public internal(set) var into: SqlExpression?
+  public internal(set) var range: SourceRange
 }
 
 public struct MergeNode: Sendable, Equatable, Codable {
@@ -980,24 +984,47 @@ public struct RawBodyNode: Sendable, Equatable, Codable {
 // MARK: - DCL
 
 public struct GrantNode: Sendable, Equatable, Codable {
-  public let privileges: [String]
-  public let onObject: String?
-  public let toGrantee: String
-  public let range: SourceRange
+  /// In capital letters, with the columns if there are any: `SELECT`, `UPDATE (a, b)`, `CREATE ANY TABLE`. A role is one too.
+  public internal(set) var privileges: [String]
+  /// The words before the name: `SCHEMA`, `ALL TABLES IN SCHEMA`. Nil if there are none.
+  public internal(set) var objectType: String?
+  /// `a.b`, `a.*`, `f(int, text)`. Nil if the privileges are for no single thing: `GRANT CREATE SESSION TO a`
+  public internal(set) var onObject: String?
+  /// `b` and `c` in `GRANT SELECT ON a, b, c TO d`
+  public internal(set) var otherObjects: [String] = []
+  /// `app`, or `root@localhost` in MySQL
+  public internal(set) var toGrantee: String
+  /// `c` and `d` in `GRANT SELECT ON a TO b, c, d`
+  public internal(set) var otherGrantees: [String] = []
+  /// `WITH GRANT OPTION`, or `WITH ADMIN OPTION` for a role
+  public internal(set) var isGrantable = false
+  public internal(set) var range: SourceRange
 }
 
+/// The names are the same as in `GrantNode`.
 public struct RevokeNode: Sendable, Equatable, Codable {
-  public let privileges: [String]
-  public let onObject: String?
-  public let fromGrantee: String
-  public let range: SourceRange
+  public internal(set) var privileges: [String]
+  public internal(set) var objectType: String?
+  public internal(set) var onObject: String?
+  public internal(set) var otherObjects: [String] = []
+  public internal(set) var fromGrantee: String
+  public internal(set) var otherGrantees: [String] = []
+  /// `REVOKE GRANT OPTION FOR SELECT`: they keep the privilege, but can no longer give it to others.
+  public internal(set) var isOptionOnly = false
+  public internal(set) var isCascade = false
+  public internal(set) var range: SourceRange
 }
 
+/// The names are the same as in `GrantNode`.
 public struct DenyNode: Sendable, Equatable, Codable {
-  public let privileges: [String]
-  public let onObject: String?
-  public let toGrantee: String
-  public let range: SourceRange
+  public internal(set) var privileges: [String]
+  public internal(set) var objectType: String?
+  public internal(set) var onObject: String?
+  public internal(set) var otherObjects: [String] = []
+  public internal(set) var toGrantee: String
+  public internal(set) var otherGrantees: [String] = []
+  public internal(set) var isCascade = false
+  public internal(set) var range: SourceRange
 }
 
 // MARK: - TCL
@@ -1028,9 +1055,11 @@ public struct ReleaseSavepointNode: Sendable, Equatable, Codable {
 // MARK: - Utility
 
 public struct ExplainNode: Sendable, Equatable, Codable {
-  public let isAnalyze: Bool
-  public let statement: Box<SqlStatement>
-  public let range: SourceRange
+  public internal(set) var isAnalyze = false
+  /// In capital letters, but without `ANALYZE`: `VERBOSE`, `FORMAT JSON`, `QUERY PLAN` (SQLite), `PLAN` (Oracle)
+  public internal(set) var options: [String] = []
+  public internal(set) var statement: Box<SqlStatement>
+  public internal(set) var range: SourceRange
 }
 
 public struct UseNode: Sendable, Equatable, Codable {
@@ -1039,26 +1068,45 @@ public struct UseNode: Sendable, Equatable, Codable {
 }
 
 public struct SetNode: Sendable, Equatable, Codable {
-  public let variable: String
+  /// `GLOBAL`, `SESSION`, `LOCAL` and the like in capital letters, if it stands before the name
+  public internal(set) var scope: String?
+  /// `a.b`, `@a`, `NAMES`, `TIME ZONE`
+  public internal(set) var variable: String
   /// `=`, `:=`, or in SQL Server also `+=` and the like. Where the text has no sign, it is `=`.
-  public let op: String
-  public let value: SqlExpression
-  public let range: SourceRange
+  public internal(set) var op = "="
+  /// A list is a `row`: `SET search_path = a, b`. What is no expression is an `identifier` with its text: the
+  /// `ISOLATION LEVEL READ COMMITTED` behind `SET TRANSACTION`.
+  public internal(set) var value: SqlExpression
+  /// The settings behind the first one: `b = 2` in `SET a = 1, b = 2`
+  public internal(set) var others: [SetNode] = []
+  public internal(set) var range: SourceRange
 }
 
 public struct ShowNode: Sendable, Equatable, Codable {
-  public let objectType: String
-  public let range: SourceRange
+  /// In capital letters: `FULL COLUMNS`, `CREATE TABLE`, `SEARCH_PATH`
+  public internal(set) var objectType: String
+  /// What follows, as it is written: `FROM a LIKE 'b'`, or the name in `SHOW CREATE TABLE a`
+  public internal(set) var rest: String?
+  public internal(set) var range: SourceRange
 }
 
 public struct DescribeNode: Sendable, Equatable, Codable {
-  public let tableName: String
-  public let range: SourceRange
+  public internal(set) var tableName: String
+  /// The column, or a pattern for the names of columns (MySQL): `DESCRIBE a b`
+  public internal(set) var column: String?
+  public internal(set) var range: SourceRange
 }
 
 public struct VacuumNode: Sendable, Equatable, Codable {
-  public let tableName: String?
-  public let range: SourceRange
+  /// In capital letters: `FULL`, `ANALYZE` (PostgreSQL)
+  public internal(set) var options: [String] = []
+  /// The table, or the schema in SQLite. Nil for the whole database
+  public internal(set) var tableName: String?
+  /// `b` and `c` in `VACUUM a, b, c`
+  public internal(set) var otherTables: [String] = []
+  /// The name of the new file: `VACUUM INTO 'a'` (SQLite)
+  public internal(set) var into: SqlExpression?
+  public internal(set) var range: SourceRange
 }
 
 public struct PragmaNode: Sendable, Equatable, Codable {

@@ -424,6 +424,7 @@ struct SqlDefinitionTests {
     (.postgresql, "ALTER TABLE t RENAME b", "ALTER TABLE t RENAME TO b !! 1:22 Expected 'TO' before 'b'"),
     (.sqlServer, "CREATE TABLE a (b INT IDENTITY(1, 1; SELECT 1", "CREATE TABLE a (b INT AUTO_INCREMENT); SELECT 1 !! 1:36 Expected ')' before ';'"),
     (.oracle, "CREATE TABLE a (b INT) STORAGE (INITIAL 1; SELECT 1", "CREATE TABLE a (b INT); SELECT 1 !! 1:42 Expected ')' before ';'"),
+    (.sqlServer, "ALTER TABLE a REBUILD WITH (ONLINE = ON\nSELECT f(1); SELECT 2", "ALTER TABLE a REBUILD WITH (ONLINE = ON; SELECT F(1); SELECT 2 !! 2:1 Expected ')' before 'SELECT'"),
     (.sqlServer, "DROP INDEX a ON b WITH (ONLINE = ON; SELECT 1", "DROP INDEX a ON b; SELECT 1 !! 1:36 Expected ')' before ';'"),
     (.postgresql, "CREATE INDEX a ON b (c) WITH (d = f(1), e = g(2); SELECT 1", "CREATE INDEX a ON b (c); SELECT 1 !! 1:49 Expected ')' before ';'"),
     (.mysql, "CREATE TABLE t IF NOT EXISTS (a INT) (SELECT 1)", "CREATE TABLE IF NOT EXISTS t (a INT) AS (SELECT 1) !! 1:16 Unexpected 'IF'"),

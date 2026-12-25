@@ -300,7 +300,7 @@ enum SqlText {
     case .error(let node): return "ERROR(\(node.rawTokens.map(\.text).joined(separator: " ")))"
     case .raw(let tokens): return "RAW(\(tokens.map(\.text).joined(separator: " ")))"
     case .truncateTable(let node): return "TRUNCATE TABLE \(([node.tableName] + node.otherTables).joined(separator: ", "))"
-    case .call(let node): return "CALL \(node.procedureName)(\(list(node.arguments)))"
+    case .call(let node): return "CALL \(node.procedureName)(\(list(node.arguments)))\(part("INTO", node.into, expression))"
     case .merge(let node): return merge(node)
     case .executeImmediate(let node):
       return "EXECUTE IMMEDIATE \(expression(node.dynamicSql))\(part("INTO", node.intoVariables) { list($0) })\(part("USING", node.usingArguments) { list($0) })"
@@ -317,22 +317,41 @@ enum SqlText {
     case .createSchema(let node): return "CREATE SCHEMA \(node.ifNotExists ? "IF NOT EXISTS " : "")\(node.name)"
     case .dropSchema(let node): return drop("SCHEMA", node.ifExists, [node.name] + node.otherNames, node.isCascade)
     case .createProgram(let node): return "CREATE \(node.kind.rawValue.uppercased()) \(node.name) RAW(\(node.body.tokens.map(\.text).joined(separator: " ")))"
-    case .grant(let node): return "GRANT \(node.privileges.joined(separator: ", "))\(part("ON", node.onObject) { $0 }) TO \(node.toGrantee)"
-    case .revoke(let node): return "REVOKE \(node.privileges.joined(separator: ", "))\(part("ON", node.onObject) { $0 }) FROM \(node.fromGrantee)"
-    case .deny(let node): return "DENY \(node.privileges.joined(separator: ", "))\(part("ON", node.onObject) { $0 }) TO \(node.toGrantee)"
+    case .grant(let node):
+      return "GRANT " + rights(node.privileges, node.objectType, node.onObject, node.otherObjects, "TO", [node.toGrantee] + node.otherGrantees)
+        + (node.isGrantable ? " WITH GRANT OPTION" : "")
+    case .revoke(let node):
+      return (node.isOptionOnly ? "REVOKE GRANT OPTION FOR " : "REVOKE ")
+        + rights(node.privileges, node.objectType, node.onObject, node.otherObjects, "FROM", [node.fromGrantee] + node.otherGrantees) + (node.isCascade ? " CASCADE" : "")
+    case .deny(let node):
+      return "DENY " + rights(node.privileges, node.objectType, node.onObject, node.otherObjects, "TO", [node.toGrantee] + node.otherGrantees)
+        + (node.isCascade ? " CASCADE" : "")
     case .beginTransaction: return "BEGIN"
     case .commit: return "COMMIT"
     case .rollback(let node): return "ROLLBACK\(part("TO", node.toSavepoint) { $0 })"
     case .savepoint(let node): return "SAVEPOINT \(node.name)"
     case .releaseSavepoint(let node): return "RELEASE SAVEPOINT \(node.name)"
-    case .explain(let node): return "EXPLAIN \(node.isAnalyze ? "ANALYZE " : "")\(Self.statement(node.statement.value))"
+    case .explain(let node): return "EXPLAIN \(node.isAnalyze ? "ANALYZE " : "")\(options(node.options))\(Self.statement(node.statement.value))"
     case .use(let node): return "USE \(node.databaseName)"
-    case .set(let node): return "SET \(node.variable) \(node.op) \(expression(node.value))"
-    case .show(let node): return "SHOW \(node.objectType)"
-    case .describe(let node): return "DESCRIBE \(node.tableName)"
-    case .vacuum(let node): return "VACUUM\(node.tableName.map { " \($0)" } ?? "")"
+    case .set(let node):
+      return "SET " + ([node] + node.others).map { "\($0.scope.map { "\($0) " } ?? "")\($0.variable) \($0.op) \(expression($0.value))" }.joined(separator: ", ")
+    case .show(let node): return "SHOW \(node.objectType)\(node.rest.map { " [\($0)]" } ?? "")"
+    case .describe(let node): return "DESCRIBE \(node.tableName)\(node.column.map { " \($0)" } ?? "")"
+    case .vacuum(let node):
+      let tables = (node.tableName.map { [$0] } ?? []) + node.otherTables
+      return "VACUUM" + (node.options.isEmpty ? "" : " [\(node.options.joined(separator: ", "))]") + (tables.isEmpty ? "" : " ")
+        + tables.joined(separator: ", ") + part("INTO", node.into, expression)
     case .pragma(let node): return "PRAGMA \(node.name)\(part("=", node.value, expression))"
     }
+  }
+}
+
+private extension SqlText {
+  static func options(_ options: [String]) -> String { options.isEmpty ? "" : "[\(options.joined(separator: ", "))] " }
+
+  static func rights(_ privileges: [String], _ type: String?, _ object: String?, _ others: [String], _ word: String, _ users: [String]) -> String {
+    let objects = object.map { " ON " + (type.map { "\($0) " } ?? "") + ([$0] + others).joined(separator: ", ") } ?? ""
+    return "\(privileges.joined(separator: ", "))\(objects) \(word) \(users.joined(separator: ", "))"
   }
 }
 

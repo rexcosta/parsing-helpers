@@ -197,12 +197,13 @@ extension SqlParserState {
   /// Reads the kind of an index: `USING gin`. Nil if there is none.
   fileprivate mutating func readMethod() -> String? { skipWord("USING") ? readName()?.uppercased() : nil }
 
-  /// Reads the name of a user: `joe`, and in MySQL also `'joe'@'localhost'` and `CURRENT_USER()`.
-  mutating func readUser() -> String? {
-    guard let name = readName() else { return nil }
+  /// Reads the name of a user or a role: `joe`, and in MySQL also `'joe'@'localhost'` and `CURRENT_USER()`.
+  mutating func readUser(_ description: String = "a name") -> String? {
+    guard let name = nameText, word.isEmpty || isName else { return readName(description) } // A parameter, or nothing
+    advance()
     if currentKind == .leftParen { skipGroup() }
-    guard currentToken.text.hasPrefix("@") else { return name }
-    let host = advance().text
-    return name + (host == "@" ? "@" + (readColumnName("a host") ?? "") : host)
+    if skip(.unknown("@")) { return "\(name)@\(readColumnName("a host") ?? "")" }
+    guard case .namedParam = currentKind, currentToken.text.hasPrefix("@") else { return name }
+    return name + advance().text
   }
 }

@@ -124,7 +124,7 @@ private func parseTarget(_ state: inout SqlParserState, into clause: inout SqlCo
 
 func parseUpdateStatement(_ state: inout SqlParserState) -> SqlStatement? {
   let first = state.position
-  if state.isTransact && state.isWord("STATISTICS", at: 1) && !state.isWord("SET", at: 2) && !state.isWord("SET", at: 3) {
+  if state.isTransact && state.isWord("STATISTICS", at: 1) && !state.isWord("AS", at: 2) && !state.isSetClause(at: 2) && !state.isSetClause(at: 3) {
     return parseRawStatement(&state)
   }
   state.advance()
@@ -239,6 +239,15 @@ private func parseSetClauses(_ state: inout SqlParserState) -> [SetClause] {
 }
 
 extension SqlParserState {
+  /// Whether the `SET` of an `UPDATE` stands there: `SET a.b = 1`, `SET (a, b) = c`. As a statement of T-SQL, `SET` has a `=` only
+  /// behind a variable: `SET NOCOUNT ON`, `SET @a = 1`.
+  func isSetClause(at offset: Int) -> Bool {
+    guard isWord("SET", at: offset) else { return false }
+    guard isName(at: offset + 1) else { return kind(at: offset + 1) == .leftParen }
+    if case .otherOperator = kind(at: offset + 2) { return true } // `a += 1`, which has two signs in ANSI
+    return [.dot, .equals].contains(kind(at: offset + 2)) || kind(at: offset + 3) == .equals
+  }
+
   /// Consumes `:=` of MySQL, or `+=` and the like of SQL Server. Nil if there is none.
   mutating func skipAssignment() -> String? {
     if case .otherOperator(let sign) = currentKind, sign == ":=" || dialect == .sqlServer && sign.hasSuffix("=") { return advance().text }
@@ -296,7 +305,8 @@ func parseCallStatement(_ state: inout SqlParserState) -> SqlStatement? {
   state.advance()
   guard let name = state.readName() else { return nil }
   let arguments = state.currentKind == .leftParen ? parseArguments(&state) : []
-  return .call(CallNode(procedureName: name, arguments: arguments, range: state.range(from: first)))
+  let result = state.dialect.isAny(of: .oracle) && state.skipWord("INTO") ? parseExpression(&state) : nil
+  return .call(CallNode(procedureName: name, arguments: arguments, into: result, range: state.range(from: first)))
 }
 
 /// Reads `(1, a => 2)` or `()`.
@@ -313,12 +323,62 @@ private func parseArguments(_ state: inout SqlParserState) -> [SqlExpression] {
 func parseExecuteStatement(_ state: inout SqlParserState) -> SqlStatement? {
   if state.isWord("IMMEDIATE", at: 1) { return parseExecuteImmediate(&state) }
   let first = state.position
+  if state.isTransact {
+    if state.isWord("AS", at: 1) { return parseRawStatement(&state) } // `EXECUTE AS USER = 'a'`
+    if state.kind(at: 1) == .leftParen { return parseExecuteText(&state) }
+  }
+  if state.dialect.isAny(of: .oracle), case .namedParam = state.kind(at: 1), state.kind(at: 2) == .otherOperator(":=") {
+    return parseSetStatement(&state) // SQL*Plus runs `:a := b;`.
+  }
   state.advance()
+  var result: SqlExpression?
+  if state.isTransact, case .namedParam = state.currentKind, state.kind(at: 1) == .equals {
+    result = parseOperand(&state)
+    state.advance()
+  }
+  return parseProcedure(&state, from: first, into: result)
+}
+
+/// Reads the name and the arguments of a procedure that a statement of SQL Server calls.
+func parseProcedure(_ state: inout SqlParserState, from first: Int, into result: SqlExpression? = nil) -> SqlStatement? {
   guard let name = state.readName() else { return nil }
-  // SQL Server has no parentheses here: `EXEC name 1, 2`.
-  let hasArguments = !state.isAtStatementEnd && !state.isNextStatement
-  let arguments = state.currentKind == .leftParen ? parseArguments(&state) : hasArguments ? parseExpressionList(&state) : []
-  return .call(CallNode(procedureName: name, arguments: arguments, range: state.range(from: first)))
+  let arguments = parseExecuteArguments(&state, from: first)
+  return .call(CallNode(procedureName: name, arguments: arguments, into: result, range: state.range(from: first)))
+}
+
+/// Reads `(1, 2)`, `USING @a, @b` (MySQL), or `1, @a OUTPUT` (SQL Server).
+///
+/// - Parameter first: The position of the `EXEC`.
+private func parseExecuteArguments(_ state: inout SqlParserState, from first: Int) -> [SqlExpression] {
+  if state.currentKind == .leftParen { return parseArguments(&state) }
+  if state.dialect.isAny(of: .mysql) && state.skipWord("USING") { return parseExpressionList(&state) }
+  guard state.isTransact else { return [] }
+  var arguments: [SqlExpression] = []
+  if !state.isAtStatementEnd && !state.isNextStatement && !state.isNextLine(from: first) && !state.isWord("WITH") {
+    repeat {
+      let argument = parseExpression(&state), isOutput = state.skipWord("OUTPUT") || state.skipWord("OUT")
+      arguments.append(isOutput ? .unary("OUTPUT", argument, state.range(with: argument)) : argument)
+    } while state.skip(.comma)
+  }
+  if state.isWord("WITH") && !state.isNextStatement {
+    state.advance()
+    repeat { // `RECOMPILE`, `RESULT SETS ((a int))`
+      if state.skipWord("RESULT") { state.expectWord("SETS") }
+      if state.isAtStatementEnd { state.reportMissing("an option") } else { state.advanceOverGroup() }
+    } while state.skip(.comma)
+  }
+  return arguments
+}
+
+/// Reads `EXEC ('SELECT ' + @a) AT b` of SQL Server.
+private func parseExecuteText(_ state: inout SqlParserState) -> SqlStatement {
+  let first = state.position
+  state.advance()
+  let arguments = parseArguments(&state)
+  if state.skipWord("AT") { _ = state.readName() }
+  return .executeImmediate(ExecuteImmediateNode(
+    dynamicSql: arguments.first ?? missingExpression(&state), intoVariables: nil,
+    usingArguments: arguments.count > 1 ? Array(arguments.dropFirst()) : nil, range: state.range(from: first)))
 }
 
 private func parseExecuteImmediate(_ state: inout SqlParserState) -> SqlStatement {
