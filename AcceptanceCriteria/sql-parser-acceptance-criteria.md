@@ -122,11 +122,14 @@ The lexer MUST produce tokens of the following categories:
 - `CALL procedure(args)` — All dialects (MySQL, PostgreSQL, Oracle, SQL Server as `EXEC`/`EXECUTE`). Produces `CallNode`.
 
 #### DDL (Data Definition Language)
-- `CREATE TABLE` — columns, data types, constraints (`PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL`, `CHECK`, `DEFAULT`), `IF NOT EXISTS`
-- `ALTER TABLE` — `ADD COLUMN`, `DROP COLUMN`, `RENAME`, `MODIFY`/`ALTER COLUMN`
-- `DROP TABLE` — `IF EXISTS`, `CASCADE`/`RESTRICT`
-- `CREATE`/`ALTER`/`DROP VIEW`
-- `CREATE`/`DROP INDEX` — including expression indexes (PG)
+- `CREATE TABLE` — columns, data types, constraints (`PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL`, `CHECK`, `DEFAULT`), `IF NOT EXISTS`, `TEMPORARY`, the tables whose columns it has too (`LIKE a`, `INHERITS (a)`, `PARTITION OF a`), and a query: `AS SELECT ...`, in MySQL also without the `AS`
+- A column also has a `COLLATE`, a `COMMENT` (MySQL) and a value that is computed from others: `GENERATED ALWAYS AS (a + b)`, `AS (a + b)`, in SQL Server also `AS a + b`. `AUTO_INCREMENT` (MySQL), `AUTOINCREMENT` (SQLite), `IDENTITY(1, 1)` (SQL Server) and `GENERATED ... AS IDENTITY` are the same constraint. `REFERENCES` has what happens `ON DELETE` and `ON UPDATE`
+- A key that is no constraint is an `.index` of the table: `KEY a (b)` and `FULLTEXT KEY (b)` (MySQL), `INDEX a (b)` (MySQL, SQL Server). But `key TEXT` is a column. In the columns of a key, `b(10)` and `b DESC` are the column `b`, and an expression is its text
+- What the tree has no place for is left out without a message: the names of constraints, how and where the data is stored (`ENGINE=InnoDB`, `TABLESPACE a`, `PARTITION BY ...`, `WITH (...)`, `CLUSTERED`), and words such as `DEFERRABLE`, `ENABLE`, `NO INHERIT` and `ON UPDATE CURRENT_TIMESTAMP`
+- `ALTER TABLE` — `ADD COLUMN`, `ADD CONSTRAINT`, `DROP COLUMN`, `DROP CONSTRAINT`, `RENAME`, `MODIFY`/`ALTER COLUMN`. Any other change is its text: `OWNER TO a`. `CHANGE a b INT` (MySQL) is a `RENAME` and a `MODIFY`, `ADD a INT, b INT` (SQL Server) and `ADD (a INT, b INT)` (Oracle) are two `ADD`. A changed column has only what the change says: in `ALTER COLUMN a SET NOT NULL`, its type is unknown and has no name
+- `DROP TABLE` — `IF EXISTS`, `CASCADE`/`RESTRICT`, and more than one table. This is so for views, indexes and schemas too
+- `CREATE`/`DROP VIEW`, also `MATERIALIZED` and `TEMPORARY` ones
+- `CREATE`/`DROP INDEX` — what it sorts by, with expressions and their order, the kind of index (`USING gin`, `FULLTEXT`), the columns that it only carries along (`INCLUDE`), and its `WHERE`
 - `CREATE`/`DROP SCHEMA`/`DATABASE`
 - `CREATE`/`ALTER`/`DROP TRIGGER`, `FUNCTION`, `PROCEDURE` (body may be opaque/unparsed in v1)
 
@@ -212,6 +215,9 @@ public enum DataType: Sendable, Equatable {
 }
 ```
 
+- A type can have more than one word, an array, and a list of values. If it is not exactly one of the types above, it is unknown and has its text in capital letters: `INT UNSIGNED`, `TEXT[]`, `NVARCHAR(MAX)`, `TIMESTAMP WITH TIME ZONE`, `ENUM('a','b')`. In SQLite, all words up to the first constraint belong to the type
+- `CHARACTER VARYING(5)` is `.varchar`, and `TIMESTAMP WITHOUT TIME ZONE` is `.timestamp`. In SQL Server, the quotes in `[int]` say nothing
+
 ### AC 2.4 — CST Node Requirements
 - Every CST node MUST carry a `SourceRange` mapping back to the original source
 - Every CST node MUST be representable as a Swift `enum` or `struct` with associated values
@@ -228,7 +234,7 @@ public enum DataType: Sendable, Equatable {
 - A name is a word, or any text in quotes. The tree has it as it is written, but without the quotes: `SELECT Date FROM "My Data"` has the names `Date` and `My Data`. This is so in every dialect, also for a word that is a keyword in some of them
 - Only the names of functions that do not stand in quotes, privileges, and the words of `SHOW` are in capital letters
 - A name can have any number of parts: `db.schema.table`. The tree has them as one text with dots between. A part that has a dot itself stays in quotes (`"a.b".c`), so there is one way to read each name. In an expression, `a.b.c` is `.qualifiedIdentifier("a.b", "c")`
-- These words are names only in quotes: `SELECT`, `FROM`, `WHERE`, `GROUP`, `HAVING`, `ORDER`, `UNION`, `INTERSECT`, `EXCEPT`, `ON`, `AS`, `AND`, `OR`, `IN`, `IS`, `LIKE`, `BETWEEN`, `WHEN`, `THEN`, `ELSE`, `INTO`, `JOIN`, `USING`, `CREATE`, `DROP`, `ALTER`, `INSERT`, `UPDATE`, `DELETE`, `ALL`, `DISTINCT`, `NOT`, `NULL`. Behind a dot or `AS`, and in a list of columns, every word is a name. In SQLite, `like` is one wherever a name or a value is expected: `WHERE like = 1`, `like('a%', b)`. Only PostgreSQL has a table `SET` in `UPDATE set ...` or `VALUES` in `INSERT INTO values ...`; in the other dialects, the name is missing there
+- These words are names only in quotes: `SELECT`, `FROM`, `WHERE`, `GROUP`, `HAVING`, `ORDER`, `UNION`, `INTERSECT`, `EXCEPT`, `ON`, `AS`, `AND`, `OR`, `IN`, `IS`, `LIKE`, `BETWEEN`, `WHEN`, `THEN`, `ELSE`, `INTO`, `JOIN`, `USING`, `CREATE`, `DROP`, `ALTER`, `INSERT`, `UPDATE`, `DELETE`, `ALL`, `DISTINCT`, `NOT`, `NULL`. Behind a dot or `AS`, and in a list of columns, every word is a name. In SQLite, `like` is one wherever a name or a value is expected: `CREATE TABLE a (like INT)`, `like('a%', b)`. Only PostgreSQL has a table `SET` in `UPDATE set ...` or `VALUES` in `INSERT INTO values ...`; in the other dialects, the name is missing there
 - An alias without `AS` cannot be a word that goes on with the query (`LIMIT`, `LEFT`), or a word that begins a statement if it is the first one in its line
 - Where nothing but a name can stand, a text in quotes is one: `FROM 'users'`. As an alias (`a AS 'x'`) it gives an error in Oracle and PostgreSQL
 - In the place of a table there can also be a variable (`@rows`, SQL Server) or a parameter (`:rows`). The name of a table can lie in another database (`users@remote`, Oracle)
@@ -243,6 +249,10 @@ public enum DataType: Sendable, Equatable {
 - The parser MUST produce a partial CST containing all successfully parsed nodes
 - Unparseable regions MUST be represented as `ErrorNode` CST nodes containing the raw tokens
 - A missing word or sign MUST NOT hide the rest of its statement. The parser goes on as if it were there. What does not fit in parentheses is left out, up to the `)`
+- In the columns of a table, what does not fit is left out only up to the next comma. If the comma is missing, the next column is read too: one that begins a line, or has a type of AC 2.3. SQLite needs no comma between the constraints of a table
+- In what the tree has as text, or not at all, only the parentheses are checked: `WITH (a = 1` gives an error. The bodies of programs are not checked
+- A name of two words needs quotes. In `CREATE TABLE my table (a INT)` the second word is an error and is left out. The same goes for a sign or a number there, and for a view and an index
+- `IF NOT EXISTS` behind the name of a new table, view, index or schema is an error, and means the same as before it. What can follow the name or the columns begins with a word, so a sign there is an error: `CREATE DATABASE my-db`, `CREATE TABLE a (b INT), c INT`
 - The parser MUST continue parsing after encountering an error (statement-level recovery at minimum — skip to next `;` or keyword boundary)
 
 **Statement Boundary Keywords for Error Recovery (panic-mode recovery sync points):**
@@ -441,7 +451,7 @@ public struct ExpressionResult: Sendable {
 |----|-------------|--------|
 | AC-GAP-001 | **No `CREATE TYPE` (P1/P2)** — PG, Oracle, SQL Server UDTs produce `ErrorNode` | Structural type definitions deferred |
 | AC-GAP-002 | **No `CREATE SEQUENCE` / `ALTER SEQUENCE` (P1/P2)** — Tokens emitted but no typed node | Sequence-dependent schemas incomplete |
-| AC-GAP-003 | **No `CREATE MATERIALIZED VIEW` (P1/P2)** — Produces `ErrorNode` | Materialized view refactoring deferred |
+| AC-GAP-003 | **No `REFRESH MATERIALIZED VIEW` (P1/P2)** — Produces `ErrorNode`. `CREATE MATERIALIZED VIEW` is read since then: AC 2.1 | Materialized view refactoring deferred |
 | AC-GAP-004 | **No `PIVOT`/`UNPIVOT` (unscheduled)** — Placeholder `.pivot(PivotNode)` and `.unpivot(UnpivotNode)` cases exist in `FromClauseItem` enum; produce `ErrorNode` | Cross-tabulation queries unstructured |
 | AC-GAP-005 | **No `FOR UPDATE` / locking (P1)** — Deferred to P2; `ErrorNode` if encountered | Transaction analysis deferred |
 | AC-GAP-006 | **No `GROUPING SETS`/`ROLLUP`/`CUBE` (P1)** — Deferred to P2; `groupingKind: GroupingKind` enum field reserved in GROUP BY node | Analytical GROUP BY deferred |
@@ -454,7 +464,7 @@ public struct ExpressionResult: Sendable {
 |-----------|----------|
 | `CREATE TYPE` | PostgreSQL (composite, enum), Oracle (object), SQL Server (UDT) |
 | `CREATE SEQUENCE` / `ALTER SEQUENCE` | PostgreSQL, Oracle, SQL Server 2012+ |
-| `CREATE MATERIALIZED VIEW` / `REFRESH MATERIALIZED VIEW` | PostgreSQL, Oracle |
+| `REFRESH MATERIALIZED VIEW` | PostgreSQL, Oracle |
 | `CREATE EXTENSION` | PostgreSQL |
 
 **Queries:** `TABLE a` in the place of `SELECT * FROM a`, `INTO OUTFILE`, `SEARCH` and `CYCLE` behind a table of `WITH`, `GROUP BY a WITH ROLLUP`, `GROUP BY ALL a`, `GROUP BY DISTINCT a`, `ORDER BY a USING <`, `LOCK IN SHARE MODE`, and in Oracle `MODEL` and `WITH FUNCTION` give an error, and the next statement is read.
@@ -462,6 +472,8 @@ public struct ExpressionResult: Sendable {
 **Changes:** The same goes for `DELETE a.* FROM b` (MySQL), `RETURNING WITH (OLD AS a)` (PostgreSQL), `SET a.WRITE(...)` (SQL Server), `WHERE CURRENT OF a`, and in Oracle `INSERT ALL`, `LOG ERRORS`, `BULK COLLECT INTO` and a query in the place of the table: `UPDATE (SELECT ...)`.
 
 **Tables:** `JSON_TABLE(... COLUMNS (...))`, `XMLTABLE`, `ROWS FROM (...)`, `TABLESAMPLE`, `SAMPLE (...)`, `PARTITION (...)`, `PARTITION BY (...)` behind a joined table (Oracle), `FOR SYSTEM_TIME` and `AS OF ...` give an error, and the next statement is read.
+
+**Definitions:** So do `ALTER TABLE a ORDER BY b, c` (MySQL), `CREATE TABLE a AS EXECUTE b` (PostgreSQL), `CREATE FULLTEXT INDEX ... (a LANGUAGE 1033)` and a constraint of the table without its `,` (SQL Server), and in Oracle `CREATE INDEX a ON CLUSTER b`, constraints for the columns of a view, `DROP CONSTRAINT a CASCADE DROP INDEX`, and `UPDATE INDEXES` behind the change of a partition.
 
 ## 13. File Reader
 
@@ -534,7 +546,16 @@ public struct ExpressionResult: Sendable {
 | `SqlOrAction` | Enum: `.replace`, `.ignore`, `.abort`, `.fail`, `.rollback` (SQLite conflict-algorithm keywords), `.mysqlIgnore` (MySQL `INSERT IGNORE`). The `orAction` of `InsertNode`, `UpdateNode` and `DeleteNode`. |
 | `StatementListNode` | CST root node. `children: [Statement]`, `range: SourceRange`. `ParseResult.statements` returns children of this node for convenience. |
 | `EmptyStatementNode` | Represents a bare `;` with no statement. `range: SourceRange`. |
-| `TruncateTableNode` | `tableName: String`, `range: SourceRange`. Produced by `TRUNCATE TABLE`. |
+| `CreateTableNode` | `ifNotExists`, `isTemporary`, `name`, `columns: [SqlColumnDefinition]`, `constraints: [TableConstraint]`, `likeTables: [String]`, `query: Statement?`, `range` |
+| `ColumnConstraint` | Enum: `.primaryKey`, `.notNull`, `.unique`, `.defaultValue`, `.references(table, column, onDelete, onUpdate)`, `.check`, `.autoIncrement`, `.generated`, `.collate`, `.comment` |
+| `TableConstraint` | Enum: `.primaryKey`, `.unique`, `.foreignKey(columns, table, columns, onDelete, onUpdate)`, `.check`, `.index(name, columns)`, `.defaultValue(value, column)` (`ADD DEFAULT 1 FOR a` in SQL Server), `.other` (its text: `EXCLUDE ...`) |
+| `SqlReferenceAction` | Enum: `.cascade`, `.restrict`, `.noAction`, `.setNull`, `.setDefault` |
+| `AlterTableNode` | `tableName`, `ifExists`, `actions: [AlterTableAction]`, `range` |
+| `AlterTableAction` | Enum: `.addColumn`, `.addConstraint`, `.dropColumn`, `.dropConstraint`, `.renameColumn`, `.renameTable`, `.modifyColumn`, `.other` (its text) |
+| `CreateViewNode` | `name`, `ifNotExists`, `isTemporary`, `isMaterialized`, `columns: [String]?`, `query: Statement`, `range` |
+| `CreateIndexNode` | `name`, `ifNotExists`, `tableName`, `columns: [String]`, `parts: [OrderByItem]`, `included: [String]`, `isUnique`, `method: String?`, `whereClause`, `range` |
+| `DropTableNode`, `DropViewNode`, `DropIndexNode`, `DropSchemaNode` | `name`, `otherNames: [String]`, `ifExists`, `isCascade`, `range`. An index also has a `tableName` if it is named |
+| `TruncateTableNode` | `tableName: String`, `otherTables: [String]`, `range: SourceRange`. Produced by `TRUNCATE TABLE`. |
 | `CallNode` | `procedureName: String`, `arguments: [Expression]`, `range: SourceRange`. Produced by `CALL` (or `EXEC`/`EXECUTE` in SQL Server). |
 | `ReturningClauseNode` | `columns: [Expression]` (one with a name is `aliased`), `into: [Expression]`, `intoColumns: [String]?`, `range: SourceRange`. Child of `InsertNode`, `UpdateNode`, `DeleteNode` and `MergeNode`. |
 | `ExecuteImmediateNode` | `dynamicSql: Expression`, `intoVariables: [Expression]?`, `usingArguments: [Expression]?`, `range: SourceRange`. Top-level only; inside `BEGIN...END` blocks, handled as raw tokens per `RawBodyNode`. |

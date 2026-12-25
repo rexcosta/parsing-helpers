@@ -102,6 +102,7 @@ struct SqlMistakeTests {
     ("SELECT (1; SELECT 2", "SELECT (1); SELECT 2", "1:10 Expected ')' before ';'"),
     ("SELECT a IN 1 FROM t", "SELECT {a IN (1)} FROM t", "1:13 Expected '(' before '1'"),
     ("CREATE TABLE t a INT, b INT); SELECT 1", "CREATE TABLE t (a INT, b INT); SELECT 1", "1:16 Expected '(' before 'a'"),
+    ("CREATE TABLE t a INT NOT NULL, b INT); SELECT 1", "CREATE TABLE t (a INT NOT NULL, b INT); SELECT 1", "1:16 Expected '(' before 'a'"),
     ("CREATE TABLE t (a INT, b INT; SELECT 1", "CREATE TABLE t (a INT, b INT); SELECT 1", "1:29 Expected ')' before ';'"),
     ("INSERT INTO t VALUES 1, 2) RETURNING a", "INSERT INTO t VALUES (1, 2) RETURNING a", "1:22 Expected '(' before '1'"),
   ])
@@ -119,7 +120,7 @@ struct SqlMistakeTests {
     ("SELECT (a b [1) + 2, c", "SELECT {(a) + 2}, c", "1:11 Expected ')' before 'b'"),
     ("SELECT a FROM t WHERE b IN (SELECT c FROM d e f) AND g", "SELECT a FROM t WHERE {{b IN (SELECT c FROM d AS e)} AND g}", "1:47 Expected ')' before 'f'"),
     ("INSERT INTO t (a b) VALUES (1)", "INSERT INTO t (a) VALUES (1)", "1:18 Expected ')' before 'b'"),
-    ("CREATE TABLE t (a INT x y, b INT) SELECT 1", "CREATE TABLE t (a INT); SELECT 1", "1:23 Expected ')' before 'x'"),
+    ("CREATE TABLE t (a INT x y, b INT) SELECT 1", "CREATE TABLE t (a INT, b INT); SELECT 1", "1:23 Unexpected 'x'"),
   ])
   func misfitsInParentheses(source: String, tree: String, mistake: String) {
     #expect(read(source) == "\(tree) !! \(mistake)")

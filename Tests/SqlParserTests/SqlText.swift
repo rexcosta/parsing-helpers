@@ -241,8 +241,12 @@ enum SqlText {
       case .notNull: " NOT NULL"
       case .unique: " UNIQUE"
       case .defaultValue(let value): " DEFAULT \(expression(value))"
-      case .references(let table, let column): " REFERENCES \(table)\(columns(column.map { [$0] }))"
+      case .references(let table, let column, let onDelete, let onUpdate): " " + reference(table, column.map { [$0] } ?? [], onDelete, onUpdate)
       case .check(let condition): " CHECK (\(expression(condition)))"
+      case .autoIncrement: " AUTO_INCREMENT"
+      case .generated(let value): " AS (\(expression(value)))"
+      case .collate(let name): " COLLATE \(name)"
+      case .comment(let text): " COMMENT '\(text)'"
       }
     }.joined()
   }
@@ -251,19 +255,33 @@ enum SqlText {
     switch constraint {
     case .primaryKey(let names): "PRIMARY KEY\(columns(names))"
     case .unique(let names): "UNIQUE\(columns(names))"
-    case .foreignKey(let names, let table, let others): "FOREIGN KEY\(columns(names)) REFERENCES \(table)\(others.isEmpty ? "" : columns(others))"
+    case .foreignKey(let names, let table, let others, let onDelete, let onUpdate): "FOREIGN KEY\(columns(names)) \(reference(table, others, onDelete, onUpdate))"
     case .check(let condition): "CHECK (\(expression(condition)))"
+    case .index(let name, let names): "INDEX\(name.map { " \($0)" } ?? "")\(columns(names))"
+    case .defaultValue(let value, let column): "DEFAULT \(expression(value)) FOR \(column)"
+    case .other(let text): text
     }
+  }
+
+  private static func reference(_ table: String, _ names: [String], _ onDelete: SqlReferenceAction?, _ onUpdate: SqlReferenceAction?) -> String {
+    "REFERENCES \(table)\(names.isEmpty ? "" : columns(names))\(part("ON DELETE", onDelete) { $0.rawValue })\(part("ON UPDATE", onUpdate) { $0.rawValue })"
   }
 
   private static func action(_ action: AlterTableAction) -> String {
     switch action {
     case .addColumn(let definition): "ADD COLUMN \(column(definition))"
+    case .addConstraint(let constraint): "ADD \(Self.constraint(constraint))"
     case .dropColumn(let name): "DROP COLUMN \(name)"
+    case .dropConstraint(let name): "DROP CONSTRAINT \(name)"
+    case .other(let text): text
     case .renameColumn(let old, let new): "RENAME COLUMN \(old) TO \(new)"
     case .renameTable(let name): "RENAME TO \(name)"
     case .modifyColumn(let definition): "MODIFY COLUMN \(column(definition))"
     }
+  }
+
+  private static func drop(_ kind: String, _ ifExists: Bool, _ names: [String], _ isCascade: Bool) -> String {
+    "DROP \(kind) \(ifExists ? "IF EXISTS " : "")\(names.joined(separator: ", "))\(isCascade ? " CASCADE" : "")"
   }
 
   static func statement(_ statement: SqlStatement) -> String {
@@ -273,24 +291,31 @@ enum SqlText {
     case .update(let node): return update(node)
     case .delete(let node): return delete(node)
     case .createTable(let node):
-      let parts = node.columns.map(column) + node.constraints.map(constraint)
-      return "CREATE TABLE \(node.ifNotExists ? "IF NOT EXISTS " : "")\(node.name) (\(parts.joined(separator: ", ")))"
-    case .dropTable(let node): return "DROP TABLE \(node.ifExists ? "IF EXISTS " : "")\(node.name)"
+      let parts = node.columns.map(column) + node.constraints.map(constraint), isOther = !node.likeTables.isEmpty || node.query != nil
+      let text = "CREATE \(node.isTemporary ? "TEMPORARY " : "")TABLE \(node.ifNotExists ? "IF NOT EXISTS " : "")\(node.name)"
+      return text + (parts.isEmpty && isOther ? "" : " (\(parts.joined(separator: ", ")))") + part("LIKE", node.likeTables.isEmpty ? nil : node.likeTables) { $0.joined(separator: ", ") }
+        + part("AS", node.query) { Self.statement($0.value) }
+    case .dropTable(let node): return drop("TABLE", node.ifExists, [node.name] + node.otherNames, node.isCascade)
     case .empty: return "EMPTY"
     case .error(let node): return "ERROR(\(node.rawTokens.map(\.text).joined(separator: " ")))"
     case .raw(let tokens): return "RAW(\(tokens.map(\.text).joined(separator: " ")))"
-    case .truncateTable(let node): return "TRUNCATE TABLE \(node.tableName)"
+    case .truncateTable(let node): return "TRUNCATE TABLE \(([node.tableName] + node.otherTables).joined(separator: ", "))"
     case .call(let node): return "CALL \(node.procedureName)(\(list(node.arguments)))"
     case .merge(let node): return merge(node)
     case .executeImmediate(let node):
       return "EXECUTE IMMEDIATE \(expression(node.dynamicSql))\(part("INTO", node.intoVariables) { list($0) })\(part("USING", node.usingArguments) { list($0) })"
-    case .alterTable(let node): return "ALTER TABLE \(node.tableName) \(list(node.actions, action))"
-    case .createView(let node): return "CREATE VIEW \(node.name)\(columns(node.columns)) AS \(Self.statement(node.query.value))"
-    case .dropView(let node): return "DROP VIEW \(node.ifExists ? "IF EXISTS " : "")\(node.name)"
-    case .createIndex(let node): return "CREATE \(node.isUnique ? "UNIQUE " : "")INDEX \(node.name) ON \(node.tableName)\(columns(node.columns))"
-    case .dropIndex(let node): return "DROP INDEX \(node.ifExists ? "IF EXISTS " : "")\(node.name)"
-    case .createSchema(let node): return "CREATE SCHEMA \(node.name)"
-    case .dropSchema(let node): return "DROP SCHEMA \(node.ifExists ? "IF EXISTS " : "")\(node.name)"
+    case .alterTable(let node): return "ALTER TABLE \(node.ifExists ? "IF EXISTS " : "")\(node.tableName) \(list(node.actions, action))"
+    case .createView(let node):
+      let text = "CREATE \(node.isTemporary ? "TEMPORARY " : "")\(node.isMaterialized ? "MATERIALIZED " : "")VIEW \(node.ifNotExists ? "IF NOT EXISTS " : "")"
+      return "\(text)\(node.name)\(columns(node.columns)) AS \(Self.statement(node.query.value))"
+    case .dropView(let node): return drop("VIEW", node.ifExists, [node.name] + node.otherNames, node.isCascade)
+    case .createIndex(let node):
+      let text = "CREATE \(node.isUnique ? "UNIQUE " : "")INDEX \(node.ifNotExists ? "IF NOT EXISTS " : "")\(node.name) ON \(node.tableName)"
+      return text + part("USING", node.method) { $0 } + " (\(order(node.parts)))" + (node.included.isEmpty ? "" : " INCLUDE\(columns(node.included))")
+        + part("WHERE", node.whereClause, expression)
+    case .dropIndex(let node): return drop("INDEX", node.ifExists, [node.name] + node.otherNames, node.isCascade) + part("ON", node.tableName) { $0 }
+    case .createSchema(let node): return "CREATE SCHEMA \(node.ifNotExists ? "IF NOT EXISTS " : "")\(node.name)"
+    case .dropSchema(let node): return drop("SCHEMA", node.ifExists, [node.name] + node.otherNames, node.isCascade)
     case .createProgram(let node): return "CREATE \(node.kind.rawValue.uppercased()) \(node.name) RAW(\(node.body.tokens.map(\.text).joined(separator: " ")))"
     case .grant(let node): return "GRANT \(node.privileges.joined(separator: ", "))\(part("ON", node.onObject) { $0 }) TO \(node.toGrantee)"
     case .revoke(let node): return "REVOKE \(node.privileges.joined(separator: ", "))\(part("ON", node.onObject) { $0 }) FROM \(node.fromGrantee)"

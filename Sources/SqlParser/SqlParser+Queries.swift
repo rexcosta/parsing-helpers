@@ -268,12 +268,17 @@ func parseOrderByList(_ state: inout SqlParserState) -> [OrderByItem] {
   var items: [OrderByItem] = []
   repeat {
     let expression = parseExpression(&state)
-    let direction: SortDirection? = state.skipWord("ASC") ? .asc : state.skipWord("DESC") ? .desc : nil
-    let nulls = state.isWord("NULLS") ? SqlNullsOrder(rawValue: state.word(at: 1)) : nil
-    if nulls != nil { state.advance(by: 2) }
-    items.append(OrderByItem(expression: expression, direction: direction, nulls: nulls, range: state.range(with: expression)))
+    items.append(parseOrder(&state, of: expression))
   } while state.skip(.comma)
   return items
+}
+
+/// Reads the `DESC NULLS LAST` behind `expression`, if it is there.
+func parseOrder(_ state: inout SqlParserState, of expression: SqlExpression) -> OrderByItem {
+  let direction: SortDirection? = state.skipWord("ASC") ? .asc : state.skipWord("DESC") ? .desc : nil
+  let nulls = state.isWord("NULLS") ? SqlNullsOrder(rawValue: state.word(at: 1)) : nil
+  if nulls != nil { state.advance(by: 2) }
+  return OrderByItem(expression: expression, direction: direction, nulls: nulls, range: state.range(with: expression))
 }
 
 /// Reads one of `LIMIT 10`, `LIMIT 5, 10`, `OFFSET 5 ROWS` and `FETCH FIRST 10 ROWS ONLY`. False if there is none.

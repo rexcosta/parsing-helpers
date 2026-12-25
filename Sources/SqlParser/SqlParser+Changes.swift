@@ -287,16 +287,6 @@ private extension SqlParserState {
 
 // MARK: - TRUNCATE
 
-func parseTruncateStatement(_ state: inout SqlParserState) -> SqlStatement? {
-  let first = state.position
-  state.advance()
-  _ = state.skipWord("TABLE")
-  guard let table = state.readName("a table name") else { return nil }
-  return .truncateTable(TruncateTableNode(tableName: table, range: state.range(from: first)))
-}
-
-// MARK: - CALL, EXECUTE
-
 func parseCallStatement(_ state: inout SqlParserState) -> SqlStatement? {
   let first = state.position
   state.advance()
@@ -403,20 +393,20 @@ private let changeWords: Set = ["INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE"
 
 extension SqlParserState {
   /// Whether a change begins here, also behind a `WITH`.
-  var isChange: Bool { changeWords.contains(word) || isWord("WITH") && changeWords.contains(word(at: withLength)) }
+  var isChange: Bool { changeWords.contains(word) || isWord("WITH") && changeWords.contains(word(at: endOfWith(at: 0) ?? 0)) }
 
-  /// How many tokens `WITH a (b) AS (SELECT …), c AS (…)` has. 0 if a part is missing.
-  private var withLength: Int {
-    var length = 0
+  /// Where the `WITH a (b) AS (SELECT …), c AS (…)` ends that begins `offset` places on. Nil if a part is missing.
+  func endOfWith(at offset: Int) -> Int? {
+    var end = offset
     repeat {
-      length += isWord("RECURSIVE", at: length + 1) && isName(at: length + 2) ? 3 : 2 // `WITH` or the comma, and the name
-      length += groupLength(at: length)
-      guard isWord("AS", at: length) else { return 0 }
-      length += isWord("NOT", at: length + 1) ? 3 : isWord("MATERIALIZED", at: length + 1) ? 2 : 1
-      guard groupLength(at: length) > 0 else { return 0 }
-      length += groupLength(at: length)
-    } while kind(at: length) == .comma
-    return length
+      end += isWord("RECURSIVE", at: end + 1) && isName(at: end + 2) ? 3 : 2 // `WITH` or the comma, and the name
+      end += groupLength(at: end)
+      guard isWord("AS", at: end) else { return nil }
+      end += isWord("NOT", at: end + 1) ? 3 : isWord("MATERIALIZED", at: end + 1) ? 2 : 1
+      guard groupLength(at: end) > 0 else { return nil }
+      end += groupLength(at: end)
+    } while kind(at: end) == .comma
+    return end
   }
 }
 

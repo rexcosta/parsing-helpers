@@ -600,11 +600,16 @@ public struct DeleteNode: Sendable, Equatable, Codable {
 // MARK: - CREATE TABLE
 
 public struct CreateTableNode: Sendable, Equatable, Codable {
-  public let ifNotExists: Bool
-  public let name: String
-  public let columns: [SqlColumnDefinition]
-  public let constraints: [TableConstraint]
-  public let range: SourceRange
+  public internal(set) var ifNotExists: Bool
+  public internal(set) var isTemporary = false
+  public internal(set) var name: String
+  public internal(set) var columns: [SqlColumnDefinition]
+  public internal(set) var constraints: [TableConstraint]
+  /// The tables whose columns this one has too: `LIKE a`, `INHERITS (a)`, `PARTITION OF a`
+  public internal(set) var likeTables: [String] = []
+  /// The query of `CREATE TABLE a AS SELECT …`
+  public internal(set) var query: Box<SqlStatement>?
+  public internal(set) var range: SourceRange
 
   public init(ifNotExists: Bool = false, name: String, columns: [SqlColumnDefinition], constraints: [TableConstraint] = [], range: SourceRange) {
     self.ifNotExists = ifNotExists
@@ -634,23 +639,50 @@ public enum ColumnConstraint: Sendable, Equatable, Codable {
   case notNull
   case unique
   case defaultValue(SqlExpression)
-  case references(String, String?)     // table, column?
+  /// The table and its column, if it is named
+  case references(String, String?, onDelete: SqlReferenceAction? = nil, onUpdate: SqlReferenceAction? = nil)
   case check(SqlExpression)
+  /// `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1, 1)`, `GENERATED ALWAYS AS IDENTITY`
+  case autoIncrement
+  /// `GENERATED ALWAYS AS (a + b)`, or only `AS (a + b)`
+  case generated(SqlExpression)
+  case collate(String)
+  case comment(String)
 }
 
+/// In a list of columns, what is no column stands as its text: `lower(name)`.
 public enum TableConstraint: Sendable, Equatable, Codable {
   case primaryKey([String])
   case unique([String])
-  case foreignKey([String], String, [String])  // columns, refTable, refColumns
+  /// The columns, the other table, and its columns
+  case foreignKey([String], String, [String], onDelete: SqlReferenceAction? = nil, onUpdate: SqlReferenceAction? = nil)
   case check(SqlExpression)
+  /// `KEY a (b)` or `INDEX a (b)`: the name, if it has one, and the columns
+  case index(String?, [String])
+  /// `DEFAULT 1 FOR a` in the `ALTER TABLE` of SQL Server: the value and the column
+  case defaultValue(SqlExpression, String)
+  /// Any other, as its text: `EXCLUDE USING gist (a WITH &&)`
+  case other(String)
+}
+
+/// What happens to a row when the one is deleted or changed that it refers to
+public enum SqlReferenceAction: String, Sendable, Equatable, Codable {
+  case cascade = "CASCADE"
+  case restrict = "RESTRICT"
+  case noAction = "NO ACTION"
+  case setNull = "SET NULL"
+  case setDefault = "SET DEFAULT"
 }
 
 // MARK: - DROP TABLE
 
 public struct DropTableNode: Sendable, Equatable, Codable {
-  public let ifExists: Bool
-  public let name: String
-  public let range: SourceRange
+  public internal(set) var ifExists: Bool
+  public internal(set) var name: String
+  /// `b` and `c` in `DROP TABLE a, b, c`
+  public internal(set) var otherNames: [String] = []
+  public internal(set) var isCascade = false
+  public internal(set) var range: SourceRange
 
   public init(ifExists: Bool = false, name: String, range: SourceRange) {
     self.ifExists = ifExists
@@ -733,8 +765,10 @@ public struct StatementListNode: Sendable, Equatable, Codable {
 // MARK: - DML Additions
 
 public struct TruncateTableNode: Sendable, Equatable, Codable {
-  public let tableName: String
-  public let range: SourceRange
+  public internal(set) var tableName: String
+  /// `b` and `c` in `TRUNCATE a, b, c`
+  public internal(set) var otherTables: [String] = []
+  public internal(set) var range: SourceRange
 }
 
 public struct CallNode: Sendable, Equatable, Codable {
@@ -802,13 +836,19 @@ public struct ExecuteImmediateNode: Sendable, Equatable, Codable {
 // MARK: - DDL Additions
 
 public struct AlterTableNode: Sendable, Equatable, Codable {
-  public let tableName: String
-  public let actions: [AlterTableAction]
-  public let range: SourceRange
+  public internal(set) var tableName: String
+  public internal(set) var ifExists = false
+  public internal(set) var actions: [AlterTableAction]
+  public internal(set) var range: SourceRange
 }
 
 public enum AlterTableAction: Sendable, Equatable, Codable {
   case addColumn(SqlColumnDefinition)
+  case addConstraint(TableConstraint)
+  /// `DROP CONSTRAINT a`, also the `DROP FOREIGN KEY a` and `DROP CHECK a` of MySQL
+  case dropConstraint(String)
+  /// Any other, as its text: `OWNER TO a`
+  case other(String)
   case dropColumn(String)
   case renameColumn(from: String, to: String)
   case renameTable(to: String)
@@ -816,41 +856,67 @@ public enum AlterTableAction: Sendable, Equatable, Codable {
 }
 
 public struct CreateViewNode: Sendable, Equatable, Codable {
-  public let name: String
-  public let columns: [String]?
-  public let query: Box<SqlStatement>
-  public let range: SourceRange
+  public internal(set) var name: String
+  public internal(set) var ifNotExists = false
+  public internal(set) var isTemporary = false
+  public internal(set) var isMaterialized = false
+  public internal(set) var columns: [String]?
+  public internal(set) var query: Box<SqlStatement>
+  public internal(set) var range: SourceRange
 }
 
 public struct DropViewNode: Sendable, Equatable, Codable {
-  public let name: String
-  public let ifExists: Bool
-  public let range: SourceRange
+  public internal(set) var name: String
+  /// `b` and `c` in `DROP VIEW a, b, c`
+  public internal(set) var otherNames: [String] = []
+  public internal(set) var ifExists: Bool
+  public internal(set) var isCascade = false
+  public internal(set) var range: SourceRange
 }
 
 public struct CreateIndexNode: Sendable, Equatable, Codable {
-  public let name: String
-  public let tableName: String
-  public let columns: [String]
-  public let isUnique: Bool
-  public let range: SourceRange
+  /// Empty if it has none. PostgreSQL finds a name itself then.
+  public internal(set) var name: String
+  public internal(set) var ifNotExists = false
+  public internal(set) var tableName: String
+  /// The names of `parts`. What is no column has its text here: `lower(name)`.
+  public internal(set) var columns: [String]
+  /// What the index sorts by
+  public internal(set) var parts: [OrderByItem] = []
+  /// The columns that it only carries along: `INCLUDE (a)`
+  public internal(set) var included: [String] = []
+  public internal(set) var isUnique: Bool
+  /// The kind of index in capital letters: `GIN` in `USING gin`, `FULLTEXT` in `CREATE FULLTEXT INDEX`
+  public internal(set) var method: String?
+  /// The rows that are in it, if not all are
+  public internal(set) var whereClause: SqlExpression?
+  public internal(set) var range: SourceRange
 }
 
 public struct DropIndexNode: Sendable, Equatable, Codable {
-  public let name: String
-  public let ifExists: Bool
-  public let range: SourceRange
+  public internal(set) var name: String
+  /// `b` and `c` in `DROP INDEX a, b, c`
+  public internal(set) var otherNames: [String] = []
+  public internal(set) var ifExists: Bool
+  public internal(set) var isCascade = false
+  /// The table, if it is named: `DROP INDEX a ON b`
+  public internal(set) var tableName: String?
+  public internal(set) var range: SourceRange
 }
 
 public struct CreateSchemaNode: Sendable, Equatable, Codable {
-  public let name: String
-  public let range: SourceRange
+  public internal(set) var name: String
+  public internal(set) var ifNotExists = false
+  public internal(set) var range: SourceRange
 }
 
 public struct DropSchemaNode: Sendable, Equatable, Codable {
-  public let name: String
-  public let ifExists: Bool
-  public let range: SourceRange
+  public internal(set) var name: String
+  /// `b` and `c` in `DROP SCHEMA a, b, c`
+  public internal(set) var otherNames: [String] = []
+  public internal(set) var ifExists: Bool
+  public internal(set) var isCascade = false
+  public internal(set) var range: SourceRange
 }
 
 public struct CreateProgramNode: Sendable, Equatable, Codable {

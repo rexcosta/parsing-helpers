@@ -466,7 +466,7 @@ final class SqlParserTests: XCTestCase {
         if case .createTable(let node) = firstStatement(sql) {
             let constraints = node.columns[1].constraints
             XCTAssertTrue(constraints.contains(where: {
-                if case .references(let table, _) = $0, table == "users" { return true }
+                if case .references(let table, _, _, _) = $0, table == "users" { return true }
                 return false
             }))
         } else {
@@ -493,7 +493,7 @@ final class SqlParserTests: XCTestCase {
             if case .primaryKey(let cols) = node.constraints[0] {
                 XCTAssertEqual(cols, ["id"])
             }
-            if case .foreignKey(let cols, let refTable, _) = node.constraints[1] {
+            if case .foreignKey(let cols, let refTable, _, _, _) = node.constraints[1] {
                 XCTAssertEqual(cols, ["user_id"])
                 XCTAssertEqual(refTable, "users")
             }

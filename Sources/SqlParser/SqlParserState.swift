@@ -64,6 +64,9 @@ struct SqlParserState {
   var currentKind: SqlTokenKind { items[position].token.kind }
   var isAtEnd: Bool { position == items.count - 1 }
 
+  /// Whether the statement ends here for sure.
+  var isAtStatementEnd: Bool { isAtEnd || currentKind == .semicolon || currentKind == .batchSeparator }
+
   /// The position `offset` places on, or that of the end of the text if it is nearer.
   private func index(at offset: Int) -> Int { min(position + offset, items.count - 1) }
 
@@ -83,6 +86,21 @@ struct SqlParserState {
   }
 
   mutating func advance(by count: Int) { position = index(at: count) }
+
+  func isInteger(at offset: Int) -> Bool {
+    if case .integerLiteral = kind(at: offset) { true } else { false }
+  }
+
+  /// The tokens from the one at `first` on as they are written, with one blank for all that stands between two of them.
+  func text(from first: Int) -> String {
+    var text = "", end: SourcePosition?
+    for token in tokens(from: first) {
+      if let end, end != token.range.start { text += " " }
+      text += token.text
+      end = token.range.end
+    }
+    return text
+  }
 
   /// Consumes the token if it is of this kind.
   mutating func skip(_ kind: SqlTokenKind) -> Bool {
@@ -133,6 +151,28 @@ struct SqlParserState {
     return true
   }
 
+  /// Consumes `IF NOT EXISTS`, if it stands here.
+  mutating func skipIfNotExists() -> Bool {
+    guard skipWord("IF") else { return false }
+    expectWord("NOT")
+    expectWord("EXISTS")
+    return true
+  }
+
+  /// Consumes `IF NOT EXISTS` behind the name of what is made, with an error. With a query, it begins the next statement there.
+  mutating func skipLateIfNotExists() -> Bool {
+    guard (0..<3).map(word(at:)) == ["IF", "NOT", "EXISTS"] && !isNestedQuery(at: 3) else { return false }
+    reportUnexpected()
+    return skipIfNotExists()
+  }
+
+  /// Consumes `IF EXISTS`, if it stands here.
+  mutating func skipIfExists() -> Bool {
+    guard isWord("EXISTS", at: 1) && skipWord("IF") else { return false }
+    advance()
+    return true
+  }
+
   /// Whether the token `offset` places on is the first one in its line.
   func isFirstInLine(at offset: Int = 0) -> Bool {
     let index = index(at: offset)
@@ -158,6 +198,13 @@ struct SqlParserState {
   }
 
   mutating func reportUnexpected() { report("Unexpected '\(shortText)'", .unexpectedToken) }
+
+  /// Leaves out what does not fit behind a name, with an error: the second word in `CREATE TABLE my table (…)`.
+  mutating func skipUnexpected() {
+    guard !isAtStatementEnd else { return }
+    reportUnexpected()
+    advance()
+  }
 
   /// Warns of the token at `position`, which fits, but does not do what one may think.
   ///
@@ -217,21 +264,38 @@ struct SqlParserState {
     closeGroup(group)
   }
 
+  /// Leaves out the token here, or the group in parentheses that begins here, in a part that the tree has as text or not at all.
+  /// Without its `)`, a group goes on to the end of the statement.
+  mutating func skipPart() {
+    let first = position
+    advance(by: max(groupLength(at: 0), 1))
+    guard items[first].token.kind == .leftParen && !isClosed(first) else { return }
+    while !isAtStatementEnd && !beginsStatement() { advance(by: max(groupLength(at: 0), 1)) }
+    closeGroup(first)
+  }
+
   /// The word behind the group that begins at `opening`: `OVER` in `f(a) OVER (…)`. Empty if there is none.
   func wordBehindGroup(_ opening: Int) -> String { isClosed(opening) ? word(at: items[opening].partner + 1 - position) : "" }
 
   /// Whether the parenthesis at `opening` has another one that closes it.
   func isClosed(_ opening: Int) -> Bool { items[opening].partner > opening }
 
-  /// Whether a statement can begin with the word there. In `comment.a` it is the name of a table, and `REPLACE(a, b, c)` is a
-  /// function.
+  /// Whether a statement begins with the word there. In `comment.a` it is the name of a table, `REPLACE(a, b, c)` is a function,
+  /// and `WITH NO DATA`, `START WITH 1` and `DROP STORAGE` belong to the statement before them.
   func isStatementWord(at offset: Int = 0) -> Bool {
-    guard statementWords.contains(word(at: offset)) else { return false }
-    return isWord("REPLACE", at: offset) ? isWord("INTO", at: offset + 1) : kind(at: offset + 1) != .dot
+    let word = word(at: offset)
+    guard statementWords.contains(word), kind(at: offset + 1) != .dot else { return false }
+    return switch word {
+    case "REPLACE": isWord("INTO", at: offset + 1)
+    case "WITH": endOfWith(at: offset) != nil
+    case "START": isWord("TRANSACTION", at: offset + 1)
+    case "DROP": !isWord("STORAGE", at: offset + 1)
+    default: true
+    }
   }
 
   /// Whether the next statement begins here, though there is no `;` before it. In the middle of a line, some words need one.
-  var isNextStatement: Bool { isStatementWord() && (isFirstInLine() || !["DESC", "START", "WITH"].contains(word)) }
+  var isNextStatement: Bool { isStatementWord() && (isFirstInLine() || !isWord("DESC")) }
 
   /// Goes on to the end of the statement that began at `first`: a `;`, or a word that begins the next one.
   mutating func skipStatement(from first: Int) {
@@ -242,9 +306,9 @@ struct SqlParserState {
   }
 
   /// Whether the current word begins a statement, and does not belong to the one that began with `firstWord`.
-  private func beginsStatement(behind firstWord: String) -> Bool {
+  func beginsStatement(behind firstWord: String = "") -> Bool {
     let last = items[position - 1]
-    guard isStatementWord(), last.token.kind != .comma, !leadingWords.contains(last.word) else { return false }
+    guard isStatementWord(), last.token.kind != .comma, !leadingWords.contains(last.word) || last.word == "ALL" && !isWord("SELECT") else { return false }
     if word == "SET" && ["ALTER", "INSERT", "MERGE", "REPLACE", "UPDATE", "WITH"].contains(firstWord) { return false }
     return isFirstInLine() || !ambiguousWords.contains(word)
   }

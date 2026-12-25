@@ -32,7 +32,9 @@ extension SqlParserState {
     while kind(at: length) == .dot && isName(at: length + 1) { length += 2 }
     switch (word, word(at: 1)) {
     case ("NATIONAL", "CHAR"), ("NATIONAL", "CHARACTER"): length = isWord("VARYING", at: 2) ? 3 : 2
-    case ("DOUBLE", "PRECISION"), ("BIT", "VARYING"), ("CHAR", "VARYING"), ("CHARACTER", "VARYING"), ("NCHAR", "VARYING"): length = 2
+    case ("DOUBLE", "PRECISION"), ("LONG", "RAW"), ("LONG", "VARCHAR"), ("LONG", "VARBINARY"), ("BIT", "VARYING"), ("BINARY", "VARYING"),
+      ("CHAR", "VARYING"), ("CHARACTER", "VARYING"), ("NCHAR", "VARYING"), ("NATIONAL", "VARCHAR"): length = 2
+    case ("CHARACTER", "LARGE"), ("CHAR", "LARGE"), ("BINARY", "LARGE"): length = 3 // `LARGE OBJECT`
     case ("INTERVAL", _): length += unitLength(at: 1)
     default: break
     }
@@ -65,7 +67,8 @@ extension SqlParserState {
       switch token.kind {
       case .keyword, .identifier, .quotedIdentifier, .integerLiteral:
         name += hasSpace ? " " : ""
-        if case .quotedIdentifier(let text) = token.kind { name += text } else { name += token.text.uppercased() }
+        // In SQL Server, quotes say nothing about a type: `[int]` is the same as `int`.
+        if case .quotedIdentifier(let text) = token.kind { name += dialect == .sqlServer ? text.uppercased() : text } else { name += token.text.uppercased() }
         hasSpace = true
       default:
         name += token.text

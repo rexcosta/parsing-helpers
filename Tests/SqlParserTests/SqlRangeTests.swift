@@ -108,6 +108,23 @@ struct SqlRangeTests {
     }
   }
 
+  @Test("AC 1.2: each part of a definition lies inside of it", arguments: definitionSources)
+  func definitions(dialect: SqlDialect, source: String) {
+    #expect(SqlParser(dialect: dialect).parse(source).diagnostics.errors.map(\.message) == [])
+    #expect(Self.mistakes(source, dialect, atLeast: 2) == [])
+  }
+
+  @Test("AC 1.2: the parts lie inside too where the rest of a definition is missing", arguments: definitionSources)
+  func missingPartsOfDefinitions(dialect: SqlDialect, source: String) {
+    for token in SqlParser(dialect: dialect).tokenize(source) {
+      let start = String(source.prefix(token.range.start.offset))
+      for dialect in [dialect, .ansi] {
+        #expect(Self.mistakes(start, dialect, atLeast: 0) == [])
+        #expect(Self.mistakes(start + ";\n" + source, dialect, atLeast: 0) == [])
+      }
+    }
+  }
+
   @Test("AC 1.2: a part that is missing lies inside too", arguments: [
     "SELECT a +  FROM t", "SELECT  FROM t", "SELECT a,  FROM t", "SELECT a FROM  WHERE b", "SELECT f(a,  ) + 1", "SELECT (a,  ), (  )", "SELECT a::  , b[  ]",
     "SELECT a IN (1,  ) AND  ", "SELECT a BETWEEN  AND  ", "SELECT a LIKE  ESCAPE  ", "SELECT a COLLATE  ", "SELECT CASE  WHEN  THEN  ELSE  END", "SELECT CAST(  AS  )",
@@ -130,3 +147,21 @@ struct SqlRangeTests {
     #expect(Self.mistakes(try FixtureLoader().loadFixture(name + ".sql"), dialect, atLeast: 8) == [])
   }
 }
+
+private let definitionSources: [(dialect: SqlDialect, source: String)] = [
+  (.mysql, "CREATE TEMPORARY TABLE IF NOT EXISTS a (b decimal(10, 2) unsigned NOT NULL AUTO_INCREMENT COMMENT 'c', d int DEFAULT 1 + 2 REFERENCES e (f) ON DELETE SET NULL, g int AS (d * 2) STORED) ENGINE=InnoDB"),
+  (.mysql, "CREATE TABLE a (b int, PRIMARY KEY (b), UNIQUE KEY c (b, d(5)), KEY ((lower(e))), CONSTRAINT f FOREIGN KEY (b) REFERENCES g (h) ON UPDATE CASCADE, CHECK (i > 1)) SELECT 1 AS b FROM j"),
+  (.postgresql, "CREATE TABLE a (LIKE b INCLUDING ALL, c text[] COLLATE \"d\" DEFAULT 'e'::text, EXCLUDE USING gist (c WITH =)) INHERITS (f, g) WITH (h = 1)"),
+  (.postgresql, "CREATE TEMP TABLE a ON COMMIT DROP AS (SELECT 1) UNION SELECT 2 WITH NO DATA"), (.postgresql, "CREATE TABLE a PARTITION OF b FOR VALUES IN (1)"),
+  (.sqlServer, "CREATE TABLE a (b int IDENTITY(1, 1) CONSTRAINT c PRIMARY KEY CLUSTERED, d AS (b * 2) PERSISTED, INDEX e NONCLUSTERED (b DESC)) ON [f]"),
+  (.mysql, "CREATE ALGORITHM = MERGE DEFINER = 'a'@'b' SQL SECURITY INVOKER VIEW c (d) AS SELECT 1 FROM e WITH CHECK OPTION"),
+  (.postgresql, "CREATE MATERIALIZED VIEW IF NOT EXISTS a USING heap WITH (b = 1) AS WITH c AS (SELECT 1) SELECT 2 WITH NO DATA"),
+  (.postgresql, "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS a ON ONLY b USING btree (lower(c), d e_ops DESC NULLS LAST, (f || g)) INCLUDE (h) WITH (i = 1) WHERE j IS NOT NULL"),
+  (.mysql, "CREATE FULLTEXT INDEX a ON b (c(10), d ASC) COMMENT 'e' ALGORITHM = INPLACE"), (.sqlServer, "CREATE CLUSTERED COLUMNSTORE INDEX a ON b WITH (c = d)"),
+  (.postgresql, "CREATE DATABASE a WITH OWNER = b"), (.postgresql, "CREATE SCHEMA IF NOT EXISTS a AUTHORIZATION b"), (.oracle, "DROP TABLE a, b CASCADE CONSTRAINTS PURGE"),
+  (.sqlServer, "DROP INDEX a ON b, c ON d WITH (ONLINE = OFF)"), (.postgresql, "DROP MATERIALIZED VIEW IF EXISTS a, b.c RESTRICT"), (.postgresql, "TRUNCATE TABLE ONLY a, b RESTART IDENTITY CASCADE"),
+  (.mysql, "ALTER TABLE a ADD COLUMN b INT AFTER c, ADD INDEX d (e), CHANGE f g INT NOT NULL, DROP PRIMARY KEY, DROP FOREIGN KEY h, RENAME INDEX i TO j, ENGINE = k, RENAME TO l"),
+  (.postgresql, "ALTER TABLE IF EXISTS ONLY a ALTER COLUMN b TYPE int USING b::int, ALTER c SET DEFAULT 1, ALTER d DROP NOT NULL, DROP COLUMN IF EXISTS e CASCADE, OWNER TO f"),
+  (.sqlServer, "ALTER TABLE a WITH CHECK ADD CONSTRAINT b DEFAULT (1) FOR c, d int, FOREIGN KEY (d) REFERENCES e (f)"), (.sqlServer, "ALTER TABLE a DROP CONSTRAINT IF EXISTS b, c, COLUMN d, e"),
+  (.oracle, "ALTER TABLE a ADD (b NUMBER(2, 0), CONSTRAINT c CHECK (b > 0)) MODIFY (d DEFAULT 1, e NOT NULL)"),
+]

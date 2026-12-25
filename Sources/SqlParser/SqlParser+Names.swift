@@ -108,6 +108,9 @@ extension SqlParserState {
     return name
   }
 
+  /// Reads the name of a constraint: any word, or in the standard one with a schema, `a.b`.
+  mutating func readConstraintName() -> String? { kind(at: 1) == .dot ? readName() : readColumnName("a name") }
+
   /// Reads `(a, b)`.
   ///
   /// - Parameter read: Reads one of the names.
@@ -118,6 +121,19 @@ extension SqlParserState {
       if let name = read(&self) { names.append(name) }
     } while skip(.comma)
     closeGroup(group)
+    return names
+  }
+
+  /// Reads `a, b.c`.
+  ///
+  /// - Parameter readRest: Reads what can follow each name.
+  mutating func readNames(_ description: String, _ readRest: (inout SqlParserState) -> Void = { _ in }) -> [String] {
+    var names: [String] = []
+    repeat {
+      guard let name = readName(description) else { break }
+      names.append(name)
+      readRest(&self)
+    } while skip(.comma)
     return names
   }
 
