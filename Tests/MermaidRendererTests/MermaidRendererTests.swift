@@ -10,7 +10,7 @@ import XCTest
 final class MermaidRendererTests: XCTestCase {
 
     func test_MR01_nothingToDraw() {
-        for text in ["", " \n%% only a comment", "hello world", "flowchart LR", "stateDiagram-v2\n", "---\ntitle: Alone\n---\nflowchart LR"] {
+        for text in ["", " \n%% only a comment", "hello world", "flowchart LR", "stateDiagram-v2\n", "sequenceDiagram", "---\ntitle: Alone\n---\nflowchart LR"] {
             let drawing = MermaidRenderer().render(text)
             XCTAssertNil(drawing.layout, text)
             XCTAssertEqual(drawing.nodeLabels, [:], text)
@@ -30,7 +30,7 @@ final class MermaidRendererTests: XCTestCase {
             let text = try String(contentsOf: file, encoding: .utf8)
             let drawing = MermaidRenderer().render(text), name = file.lastPathComponent
             switch MermaidParser().parse(text).diagram {
-            case .flowchart, .state, .classDiagram, .erDiagram: XCTAssertFalse(drawing.nodes.isEmpty, name)
+            case .flowchart, .state, .classDiagram, .erDiagram, .sequence: XCTAssertFalse(drawing.nodes.isEmpty, name)
             default: XCTAssertNil(drawing.layout, name)
             }
             for edge in drawing.edges { XCTAssertGreaterThanOrEqual(edge.points.count, 2, name) }
@@ -38,10 +38,7 @@ final class MermaidRendererTests: XCTestCase {
     }
 
     func test_MR02_kindsThatAreNotDrawn() {
-        let texts = [
-            "gitGraph\ncommit", "timeline\n2024 : A", "gantt\nsection S\nA : a1, 2024-01-01, 1d", "sequenceDiagram\nA->>B: Hi",
-        ]
-        for text in texts {
+        for text in ["gitGraph\ncommit", "timeline\n2024 : A", "gantt\nsection S\nA : a1, 2024-01-01, 1d"] {
             let drawing = MermaidRenderer().render("%% a comment\n\(text)")
             XCTAssertNil(drawing.layout, text)
             let keyword = text.prefix { $0 != "\n" }
@@ -55,10 +52,10 @@ final class MermaidRendererTests: XCTestCase {
 
     /// The message comes behind those of the parser.
     func test_MR02_messagesOfTheParserStay() {
-        let text = "sequenceDiagram\nA->>B: Hi\n???"
+        let text = "gitGraph\ncommit\n???"
         let expected = MermaidParser().parse(text).diagnostics.map(\.message)
         XCTAssertFalse(expected.isEmpty)
-        XCTAssertEqual(MermaidRenderer().render(text).diagnostics.map(\.message), expected + ["'sequenceDiagram' cannot be drawn yet"])
+        XCTAssertEqual(MermaidRenderer().render(text).diagnostics.map(\.message), expected + ["'gitGraph' cannot be drawn yet"])
     }
 
     @MainActor
