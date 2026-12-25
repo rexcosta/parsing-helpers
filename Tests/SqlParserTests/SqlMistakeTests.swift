@@ -134,7 +134,7 @@ struct SqlMistakeTests {
   @Test("parseExpression reads the whole text", arguments: [
     ("a b", "a", ["Unexpected 'b'"]), ("a, b", "a", ["Unexpected ','"]), ("a;", "a", ["Unexpected ';'"]),
     ("", "", ["Expected an expression"]), ("a +", "{a + }", ["Expected an expression"]), ("(a", "(a)", ["Expected ')'"]),
-    ("a + 1", "{a + 1}", []),
+    ("a + 1", "{a + 1}", []), (".", "{ . }", ["Expected an expression before '.'"]), (". a", "{ . a}", ["Expected an expression before '.'"]),
   ])
   func expressions(source: String, tree: String, messages: [String]) {
     let result = SqlParser().parseExpression(source)

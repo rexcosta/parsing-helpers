@@ -294,7 +294,8 @@ public struct SqlLexer: Sendable {
     case asciiSingleQuote:
       return scanStringLiteral(from: currentPosition())
 
-    case asciiUpperN, asciiLowerN, asciiUpperQ, asciiLowerQ, asciiUpperE, asciiLowerE, asciiUpperX, asciiLowerX, asciiUpperB, asciiLowerB:
+    case asciiUpperN, asciiLowerN, asciiUpperQ, asciiLowerQ, asciiUpperE, asciiLowerE, asciiUpperX, asciiLowerX, asciiUpperB, asciiLowerB,
+      asciiUpperU, asciiLowerU:
       return scanPrefixedLiteral() ?? scanIdentifierOrKeyword()
 
       // Quoted identifiers
@@ -427,6 +428,8 @@ public struct SqlLexer: Sendable {
     case (asciiLessThan, asciiGreaterThan), (asciiLessThan, asciiLessThan), (asciiGreaterThan, asciiGreaterThan),
       (asciiGreaterThan, asciiEquals), (asciiBang, asciiEquals), (asciiEquals, asciiEquals), (asciiEquals, asciiGreaterThan),
       (asciiPipe, asciiPipe), (asciiAmpersand, asciiAmpersand): return 2
+    case (asciiBang, asciiLessThan) where dialect == .sqlServer, (asciiBang, asciiGreaterThan) where dialect == .sqlServer: return 2
+    case (let sign, asciiEquals) where dialect == .sqlServer ? "+-*/%&|^".utf8.contains(sign) : dialect == .oracle && "^~".utf8.contains(sign): return 2
     default: return 1
     }
   }
@@ -460,6 +463,7 @@ public struct SqlLexer: Sendable {
     case "%": .percent
     case "=", "==": .equals
     case "<>", "!=": .notEquals
+    case "^=" where dialect == .oracle, "~=" where dialect == .oracle: .notEquals
     case "<": .lessThan
     case ">": .greaterThan
     case "<=": .lessOrEqual
@@ -478,7 +482,7 @@ public struct SqlLexer: Sendable {
     case "!~*": .exclamationTildeAsterisk
     case "@>": .atGreaterThan
     case "<@": .lessThanAt
-    case "!" where dialect != .postgresql: .unknown(text)
+    case "!" where dialect != .postgresql && dialect != .mysql: .unknown(text)
     default: .otherOperator(text)
     }
   }
@@ -509,11 +513,24 @@ public struct SqlLexer: Sendable {
   private mutating func scanColon() -> SqlToken {
     if peekNext() == asciiColon { return makeToken(.doubleColon, length: 2) }
     if peekNext() == asciiEquals { return makeToken(.otherOperator(":="), length: 2) }
-    if let next = peekNext(), isIdentStart(next) { return scanNamedParam() }
-    // `a[1:2]` in PostgreSQL
-    if dialect == .postgresql { return makeSingleCharToken(.otherOperator(":")) }
-    if let next = peekNext(), isDigit(next) { return scanNumberedParam() }
-    return scanUnknownChar()
+    if !isBehindOperand, let next = peekNext() {
+      if isIdentStart(next) && !isFunction(at: 1) { return scanNamedParam() }
+      if isDigit(next) && dialect != .postgresql { return scanNumberedParam() }
+    }
+    return makeSingleCharToken(.otherOperator(":")) // `a[1:2]`
+  }
+
+  /// Whether there is not even a blank between an operand and the current character.
+  private var isBehindOperand: Bool {
+    guard index > utf8.startIndex else { return false }
+    let last = utf8[utf8.index(before: index)]
+    return isIdentContinue(last) || [asciiRightParen, asciiRightBracket, asciiDoubleQuote, asciiSingleQuote].contains(last)
+  }
+
+  private func isFunction(at offset: Int) -> Bool {
+    var end = offset
+    while let next = peekAt(end), isIdentContinue(next) { end += 1 }
+    return peekAt(end) == asciiLeftParen
   }
 
   // MARK: - Named Parameters
@@ -583,13 +600,17 @@ public struct SqlLexer: Sendable {
   }
 
   /// A literal that begins with a letter: `N'…'` for any alphabet, `X'…'` for bytes, `B'…'` for bits, `E'…'` with escapes
-  /// in PostgreSQL, `Q'[…]'` in Oracle. Nil if the letter begins a name.
+  /// in PostgreSQL, `Q'[…]'` in Oracle, `U&'…'` with codes of characters. Nil if the letter begins a name.
   private mutating func scanPrefixedLiteral() -> SqlToken? {
     let start = currentPosition(), letter = currentByte | 0x20
     if dialect == .oracle, let length = letter == asciiLowerQ ? 1 : letter == asciiLowerN && (peekNext() ?? 0) | 0x20 == asciiLowerQ ? 2 : nil,
       peekAt(length) == asciiSingleQuote {
       for _ in 0...length { advanceSimple() }
       return scanAlternativeQuotes(from: start)
+    }
+    if letter == asciiLowerU, dialect == .ansi || dialect == .postgresql, peekNext() == asciiAmpersand,
+      let quote = peekAt(2), quote == asciiSingleQuote || quote == asciiDoubleQuote {
+      return scanUnicodeLiteral(from: start)
     }
     guard peekNext() == asciiSingleQuote else { return nil }
     switch letter {
@@ -604,6 +625,21 @@ public struct SqlLexer: Sendable {
     default:
       return nil
     }
+  }
+
+  /// `U&'\0061'`, or a name `U&"\0061"`.
+  private mutating func scanUnicodeLiteral(from start: SourcePosition) -> SqlToken {
+    advanceSimple()
+    advanceSimple()
+    let isName = currentByte == asciiDoubleQuote
+    let token = isName ? scanQuotedIdentifier(open: asciiDoubleQuote, close: asciiDoubleQuote) : scanStringLiteral(from: start)
+    let source = switch token.kind {
+    case .quotedIdentifier(let text), .stringLiteral(let text): text
+    default: ""
+    }
+    let text = unicodeText(source)
+    if text == nil { reportInvalidEscape(from: start) }
+    return makeToken(isName ? .quotedIdentifier(text ?? source) : .stringLiteral(text ?? source), from: start)
   }
 
   /// `[it's]'` with any other brackets or signs. The current character is the first behind the quote.
@@ -641,12 +677,33 @@ public struct SqlLexer: Sendable {
     let source = makeToken(.eof, from: textStart).text
     if isAtEnd { reportUnterminated("string literal", from: start) } else { advanceSimple() }
     guard !hasInvalidEscape, let text = String(validating: content, as: UTF8.self) else {
-      diagnostics.append(Diagnostic.error(
-        "An escape sequence in this text is no character", at: SourceRange(start: start, end: currentPosition()),
-        code: SqlDiagnosticCode.invalidEscapeSequence.rawValue))
+      reportInvalidEscape(from: start)
       return makeToken(.stringLiteral(source), from: start)
     }
     return makeToken(.stringLiteral(text), from: start)
+  }
+
+  private mutating func reportInvalidEscape(from start: SourcePosition) {
+    diagnostics.append(Diagnostic.error(
+      "An escape sequence in this text is no character", at: SourceRange(start: start, end: currentPosition()),
+      code: SqlDiagnosticCode.invalidEscapeSequence.rawValue))
+  }
+
+  /// `text` with a character in the place of each `\0061` and `\+000061`. Nil if a code is no character.
+  private func unicodeText(_ text: String) -> String? {
+    var result = String.UnicodeScalarView(), rest = text.unicodeScalars[...]
+    while let next = rest.popFirst() {
+      guard next == "\\" else { result.append(next); continue }
+      if rest.first == "\\" { result.append(rest.removeFirst()); continue }
+      let length = rest.first == "+" ? 6 : 4
+      if length == 6 { rest.removeFirst() }
+      let digits = rest.prefix(length)
+      guard digits.count == length, digits.allSatisfy(\.properties.isASCIIHexDigit),
+        let code = UInt32(String(digits), radix: 16), let character = Unicode.Scalar(code) else { return nil }
+      result.append(character)
+      rest.removeFirst(length)
+    }
+    return String(result)
   }
 
   /// The bytes of the escape that begins at the current backslash. An unknown one is the character itself.

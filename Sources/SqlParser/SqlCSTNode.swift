@@ -227,6 +227,8 @@ public struct SelectNode: Sendable, Equatable, Codable {
   public internal(set) var whereClause: SqlExpression?
   public internal(set) var groupBy: [SqlExpression]?
   public internal(set) var having: SqlExpression?
+  /// `WINDOW w AS (…)`
+  public internal(set) var windows: [SqlNamedWindow] = []
   public internal(set) var orderBy: [OrderByItem]?
   public internal(set) var limit: SqlExpression?
   public internal(set) var offset: SqlExpression?
@@ -318,13 +320,21 @@ public enum JoinCondition: Sendable, Equatable, Codable {
 public struct OrderByItem: Sendable, Equatable, Codable {
   public let expression: SqlExpression
   public let direction: SortDirection?
+  /// `NULLS FIRST` or `NULLS LAST`
+  public let nulls: SqlNullsOrder?
   public let range: SourceRange
 
-  public init(expression: SqlExpression, direction: SortDirection?, range: SourceRange) {
+  public init(expression: SqlExpression, direction: SortDirection?, nulls: SqlNullsOrder? = nil, range: SourceRange) {
     self.expression = expression
     self.direction = direction
+    self.nulls = nulls
     self.range = range
   }
+}
+
+public enum SqlNullsOrder: String, Sendable, Equatable, Codable {
+  case first = "FIRST"
+  case last = "LAST"
 }
 
 public enum SortDirection: String, Sendable, Equatable, Codable {
@@ -546,6 +556,17 @@ public indirect enum SqlExpression: Sendable, Equatable, Codable {
   case exists(Box<SqlStatement>, SourceRange)                     // EXISTS (select)
   case subquery(Box<SqlStatement>, SourceRange)                   // (select)
   case placeholder(String, SourceRange)                           // ?, $1, :name
+  case hexLiteral(String, SourceRange)                            // 0xFF as it stands there, the digits of X'FF'
+  case bitLiteral(String, SourceRange)                            // the same for 0b101 and B'101'
+  case interval(SqlExpression, String?, SourceRange)              // INTERVAL '1' DAY
+  case row([SqlExpression], SourceRange)                          // (a, b), ROW(a, b)
+  case array([SqlExpression], SourceRange)                        // ARRAY[a, b]
+  case element(SqlExpression, SqlExpression, SourceRange)         // a[1]
+  case slice(SqlExpression, SqlExpression?, SqlExpression?, SourceRange)  // a[1:2], a[:2]
+  /// expr [NOT] op pat [ESCAPE e], where op is `ILIKE`, `SIMILAR TO`, `GLOB`, `MATCH`, `REGEXP` or `RLIKE`
+  case pattern(SqlExpression, String, SqlExpression, SqlExpression?, Bool, SourceRange)
+  case call(SqlExpression, SqlCallOptions, SourceRange)           // a function or aggregate with options
+  case aliased(SqlExpression, String, SourceRange)                // expr AS name, as an argument
 }
 
 extension SqlExpression {
@@ -556,7 +577,9 @@ extension SqlExpression {
       .parenthesized(_, let range), .functionCall(_, _, _, let range), .aggregate(_, _, _, let range), .star(let range),
       .qualifiedStar(_, let range), .caseExpr(_, _, _, let range), .cast(_, _, let range), .inList(_, _, _, let range),
       .inSubquery(_, _, _, let range), .between(_, _, _, _, let range), .like(_, _, _, _, let range), .isNull(_, _, let range),
-      .exists(_, let range), .subquery(_, let range), .placeholder(_, let range):
+      .exists(_, let range), .subquery(_, let range), .placeholder(_, let range), .hexLiteral(_, let range), .bitLiteral(_, let range),
+      .interval(_, _, let range), .row(_, let range), .array(_, let range), .element(_, _, let range), .slice(_, _, _, let range),
+      .pattern(_, _, _, _, _, let range), .call(_, _, let range), .aliased(_, _, let range):
       range
     }
   }

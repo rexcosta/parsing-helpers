@@ -9,27 +9,55 @@ private let reservedWords: Set<String> = [
 
 /// Words that go on with a query, so behind an expression or a table they are no alias. With `AS` before it, any word is one.
 private let clauseWords: Set<String> = reservedWords.union([
-  "LIMIT", "OFFSET", "FETCH", "FOR", "WINDOW", "MINUS", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "SET", "VALUES",
+  "LIMIT", "OFFSET", "FETCH", "FOR", "MINUS", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "SET", "VALUES",
   "NOT", "EXISTS", "CASE", "END", "ASC", "DESC", "PRIMARY", "FOREIGN", "REFERENCES", "UNIQUE", "CHECK", "DEFAULT", "CONSTRAINT",
   "NULL", "TRUE", "FALSE", "CAST", "WITH", "RETURNING",
 ])
 
+/// The clause words that can begin an operand. Others can too, but only as the name of a function: `LEFT(a, 1)`.
+private let operandWords: Set<String> = ["NOT", "CASE", "NULL", "TRUE", "FALSE"]
+
 extension SqlParserState {
   /// Whether a name can stand here.
-  var isName: Bool {
-    switch currentKind {
+  var isName: Bool { isName(at: 0) }
+
+  func isName(at offset: Int) -> Bool {
+    switch kind(at: offset) {
     case .quotedIdentifier: true
-    case .identifier, .keyword: !reservedWords.contains(word)
+    case .identifier, .keyword: !reservedWords.contains(word(at: offset))
     default: false
     }
   }
 
-  /// Whether an alias without `AS` stands here. In MySQL and SQL Server it can be a text.
-  private var isAlias: Bool {
-    switch currentKind {
+  /// Whether an alias without `AS` stands `offset` places on. In MySQL and SQL Server it can be a text.
+  func isAlias(at offset: Int = 0) -> Bool {
+    switch kind(at: offset) {
     case .quotedIdentifier, .stringLiteral: true
-    case .identifier, .keyword: !clauseWords.contains(word) && !(isFirstInLine && statementWords.contains(word))
+    case .identifier, .keyword: !beginsClause(at: offset)
     default: false
+    }
+  }
+
+  /// Whether the word there goes on with the query, or begins the next statement.
+  private func beginsClause(at offset: Int) -> Bool {
+    let word = word(at: offset)
+    if word == "WINDOW" { return isWord("AS", at: offset + 2) } // Without a window behind it, it is a name.
+    return clauseWords.contains(word) || isFirstInLine(at: offset) && statementWords.contains(word)
+  }
+
+  /// Whether the word here stands before its operand, and is not a name of its own as in `prior + 1`.
+  var isPrefix: Bool { isOperand(at: 1) && kind(at: 1) != .plus && kind(at: 1) != .minus }
+
+  /// Whether an operand can begin `offset` places on.
+  func isOperand(at offset: Int) -> Bool {
+    switch kind(at: offset) {
+    case .identifier, .keyword:
+      let word = word(at: offset)
+      return !beginsClause(at: offset) || operandWords.contains(word) || kind(at: offset + 1) == .leftParen && !reservedWords.contains(word)
+    case .quotedIdentifier, .stringLiteral, .integerLiteral, .decimalLiteral, .hexLiteral, .bitLiteral, .questionMark, .numberedParam,
+      .namedParam, .leftParen, .leftBracket, .plus, .minus, .tilde: return true
+    case .otherOperator(let sign): return dialect == .postgresql ? sign != ":" : sign == "!"
+    default: return false
     }
   }
 
@@ -94,7 +122,7 @@ extension SqlParserState {
 
   /// Reads `AS name` or only `name`. Nil if there is no alias.
   mutating func readAlias() -> String? {
-    guard skipWord("AS") else { return isAlias ? readColumnName() : nil }
+    guard skipWord("AS") else { return isAlias() ? readColumnName() : nil }
     // In `1 AS FROM t`, the name is missing. In `1 AS from, 2` it is not.
     guard !reservedWords.contains(word) || isWord("FROM", at: 1) || [.comma, .rightParen, .semicolon, .eof].contains(kind(at: 1)) else {
       reportMissing("a name")

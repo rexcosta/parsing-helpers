@@ -102,6 +102,7 @@ private func parseSingleSelect(_ state: inout SqlParserState, into node: inout S
     node.groupBy = parseExpressionList(&state)
   }
   if state.skipWord("HAVING") { node.having = parseExpression(&state) }
+  if state.isWord("WINDOW") && state.isWord("AS", at: 2) { node.windows = parseNamedWindows(&state) }
   if state.skipWord("ORDER") {
     state.expectWord("BY")
     node.orderBy = parseOrderByList(&state)
@@ -120,12 +121,14 @@ private func parseSelectColumn(_ state: inout SqlParserState) -> SelectColumn {
   }
 }
 
-private func parseOrderByList(_ state: inout SqlParserState) -> [OrderByItem] {
+func parseOrderByList(_ state: inout SqlParserState) -> [OrderByItem] {
   var items: [OrderByItem] = []
   repeat {
-    let first = state.position, expression = parseExpression(&state)
+    let expression = parseExpression(&state)
     let direction: SortDirection? = state.skipWord("ASC") ? .asc : state.skipWord("DESC") ? .desc : nil
-    items.append(OrderByItem(expression: expression, direction: direction, range: state.range(from: first)))
+    let nulls = state.isWord("NULLS") ? SqlNullsOrder(rawValue: state.word(at: 1)) : nil
+    if nulls != nil { state.advance(by: 2) }
+    items.append(OrderByItem(expression: expression, direction: direction, nulls: nulls, range: state.range(with: expression)))
   } while state.skip(.comma)
   return items
 }

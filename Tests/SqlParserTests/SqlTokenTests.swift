@@ -57,6 +57,17 @@ struct SqlTokenTests {
     ])
   }
 
+  @Test("AC 1.4: U& with the codes of characters", arguments: [SqlDialect.ansi, .postgresql])
+  func unicodeTexts(dialect: SqlDialect) {
+    #expect(kinds(#"U&'d\0061t\+01F600 it''s \\' u&"\00e9""b" U & 'x'"#, dialect) == [
+      .stringLiteral(#"dat😀 it's \"#), .quotedIdentifier("é\"b"), .identifier("U"), .bitwiseAnd, .stringLiteral("x"),
+    ])
+    let result = SqlParser(dialect: dialect).parseExpression(#"U&'a\00g0'"#)
+    #expect(result.expression.map(SqlText.expression) == #"'a\00g0'"#)
+    #expect(result.diagnostics.map(\.code) == [SqlDiagnosticCode.invalidEscapeSequence.rawValue])
+    #expect(kinds("U&'x'", .mysql) == [.identifier("U"), .bitwiseAnd, .stringLiteral("x")])
+  }
+
   @Test("AC 1.4: Oracle takes any quotes behind a Q", arguments: [
     "q'[it's]'", "Q'{it's}'", "q'(it's)'", "q'<it's>'", "q'!it's!'", "nq'[it's]'", "q'éit'sé'",
   ])
@@ -170,6 +181,31 @@ struct SqlTokenTests {
     #expect(kinds("a+--b\nc", .postgresql) == [.identifier("a"), .plus, .identifier("c")])
     #expect(kinds("a !~* b ~* c !~ d @> e <@ f ?| g ?& h::i", .postgresql).filter { if case .identifier = $0 { false } else { true } } == [
       .exclamationTildeAsterisk, .tildeAsterisk, .exclamationTilde, .atGreaterThan, .lessThanAt, .questionPipe, .questionAmpersand, .doubleColon,
+    ])
+  }
+
+  @Test("AC 1.1: signs that only one dialect has")
+  func signsOfOneDialect() {
+    #expect(kinds("!a != b", .mysql) == [.otherOperator("!"), .identifier("a"), .notEquals, .identifier("b")])
+    #expect(kinds("a !< b !> c", .sqlServer) == [.identifier("a"), .otherOperator("!<"), .identifier("b"), .otherOperator("!>"), .identifier("c")])
+    for sign in ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^="] {
+      #expect(kinds("@a \(sign) -1", .sqlServer) == [.namedParam("a"), .otherOperator(sign), .minus, .integerLiteral("1")])
+    }
+    #expect(kinds("a ^= b ~= c", .oracle) == [.identifier("a"), .notEquals, .identifier("b"), .notEquals, .identifier("c")])
+    #expect(kinds("a ^= b", .mysql) == [.identifier("a"), .bitwiseXor, .equals, .identifier("b")])
+    #expect(kinds("!a !< +=", .ansi) == [.unknown("!"), .identifier("a"), .unknown("!"), .lessThan, .plus, .equals])
+  }
+
+  @Test("AC 1.1: a colon right behind an operand begins no parameter", arguments: [SqlDialect.ansi, .postgresql])
+  func colonsInSlices(dialect: SqlDialect) {
+    let colon = SqlTokenKind.otherOperator(":"), a = SqlTokenKind.identifier("a"), b = SqlTokenKind.identifier("b")
+    #expect(kinds("[a:b]", dialect) == [.leftBracket, a, colon, b, .rightBracket])
+    #expect(kinds("[1:2]", dialect) == [.leftBracket, .integerLiteral("1"), colon, .integerLiteral("2"), .rightBracket])
+    #expect(kinds(#"(a):b [a]:b "a":b 'x':b"#, dialect) == [
+      .leftParen, a, .rightParen, colon, b, .leftBracket, a, .rightBracket, colon, b, .quotedIdentifier("a"), colon, b, .stringLiteral("x"), colon, b,
+    ])
+    #expect(kinds("a=:b (:b,:b) a :b", dialect) == [
+      a, .equals, .namedParam("b"), .leftParen, .namedParam("b"), .comma, .namedParam("b"), .rightParen, a, .namedParam("b"),
     ])
   }
 

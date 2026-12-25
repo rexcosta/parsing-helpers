@@ -21,7 +21,7 @@ public struct SqlParser: ParserProtocol, Sendable {
   public func parse(_ source: String) -> SqlParseResult {
     var lexer = SqlLexer(source, dialect: dialect)
     let tokens = lexer.tokenize()
-    var state = SqlParserState(tokens: tokens, diagnostics: lexer.diagnostics)
+    var state = SqlParserState(tokens: tokens, dialect: dialect, diagnostics: lexer.diagnostics)
 
     let statements = parseStatementList(&state)
 
@@ -47,7 +47,7 @@ public struct SqlParser: ParserProtocol, Sendable {
   public func parseExpression(_ source: String) -> ExpressionResult {
     var lexer = SqlLexer(source, dialect: dialect)
     let tokens = lexer.tokenize()
-    var state = SqlParserState(tokens: tokens, diagnostics: lexer.diagnostics)
+    var state = SqlParserState(tokens: tokens, dialect: dialect, diagnostics: lexer.diagnostics)
 
     let expr = parseWholeExpression(&state)
 
@@ -110,7 +110,7 @@ func parseStatementList(_ state: inout SqlParserState) -> [SqlStatement] {
     let first = state.position, messages = state.diagnostics.count
     if let statement = parseStatement(&state) {
       statements.append(statement)
-      if !state.isAtEnd && state.currentKind != .semicolon && !statementWords.contains(state.word) {
+      if !state.isAtEnd && state.currentKind != .semicolon && !state.isNextStatement {
         statements.append(skipRest(&state, of: first, from: state.position, messages))
       }
     } else {

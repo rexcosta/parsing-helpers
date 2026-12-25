@@ -30,10 +30,13 @@ The lexer MUST produce tokens of the following categories:
   - `?|` — PostgreSQL JSON any-existence operator
   - `?&` — PostgreSQL JSON all-existence operator
   - All other signs that stand together in PostgreSQL are one operator, because everybody can define more of them there: `#>>`, `@@`, `<->`, `&&`. A sign (`=-1`), a placeholder (`=?`, `=@name`) or a comment behind an operator is not a part of it
+  - `!<`, `!>`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=` — SQL Server
+  - `^=`, `~=` — not equal in Oracle
+  - `!` — `NOT` in MySQL
 - **Punctuation**: `(`, `)`, `,`, `;`, `.`, `::` (PG cast), `=>` (named parameter), `[` and `]` where they do not enclose a name
 - **Comments**: Single-line (`-- ...`), block (`/* ... */`), nested block comments (PostgreSQL)
 - **Whitespace**: Spaces, tabs, newlines — preserved as tokens (required for IDE tooling to reconstruct source)
-- **Placeholders/Parameters**: Positional (`?`, `$1`, `?1`, `:1`), named (`:name`, `@name`, `$name`)
+- **Placeholders/Parameters**: Positional (`?`, `$1`, `?1`, `:1`), named (`:name`, `@name`, `$name`). A colon right behind an operand, or before the name of a function, begins no placeholder: `a[1:n]`, `a[:f(b)]`
 - **Unknown/Error**: Any character sequence that cannot be classified
 
 ### AC 1.2 — Source Position Tracking
@@ -50,9 +53,9 @@ The lexer MUST produce tokens of the following categories:
 ### AC 1.4 — String and Identifier Quoting
 | Dialect    | String Literal | Quoted Identifier | Escape Style          |
 |------------|---------------|-------------------|-----------------------|
-| ANSI       | `'...'`       | `"..."`           | `''` (double single)  |
+| ANSI       | `'...'`       | `"..."`           | `''` (double single), `U&'...'` with Unicode codes |
 | MySQL      | `'...'` `"..."` (when `ansiQuotes = false`) | `` `...` `` (or `"..."` when `ansiQuotes = true`) | `\'` or `''`, `\\`, `\n` and the others of its manual. `\d` is `d`; `\%` and `\_` keep their backslash |
-| PostgreSQL | `'...'`       | `"..."`           | `''`, `E'...'` escape strings, `$$...$$` dollar quoting |
+| PostgreSQL | `'...'`       | `"..."`           | `''`, `E'...'` escape strings, `U&'...'` as in ANSI, `$$...$$` dollar quoting |
 | SQLite     | `'...'`       | `"..."` `` `...` `` `[...]` | `''`       |
 | SQL Server | `'...'`       | `"..."` `[...]`   | `''`, `]]` in `[...]` |
 | Oracle     | `'...'`       | `"..."`           | `''`, `Q'[...]'` alternative quoting |
@@ -60,6 +63,7 @@ The lexer MUST produce tokens of the following categories:
 - The lexer MUST correctly handle each dialect's quoting rules
 - `N'...'` is a string literal in every dialect
 - `E'...'` MUST read `\b`, `\f`, `\n`, `\r`, `\t`, octal (`\101`), hexadecimal (`\x41`) and Unicode codes (`\u00e9`, `\U0001F600`). A code that is no character MUST produce an error with code `invalidEscapeSequence`, and the text stays as it is written
+- `U&'\00e9'` and `U&"\+01F600"` are a text and a name with codes of four or six digits. `\\` is one backslash
 - Unterminated strings MUST produce an error token with the partial content and position
 - **MySQL `ANSI_QUOTES` mode:** MySQL `"..."` behavior depends on the `ANSI_QUOTES` SQL mode. A sub-flag `MySQLDialectOptions.ansiQuotes: Bool = false` controls this. When `false` (default), `"..."` is a string literal. When `true`, `"..."` is an identifier quote. The tokenizer must check this flag.
 
@@ -148,22 +152,40 @@ The lexer MUST produce tokens of the following categories:
 
 ### AC 2.2 — Expression Parsing
 - Binary expressions: arithmetic, comparison, logical, string concat, with correct precedence and associativity
-- Unary expressions: `-`, `+`, `NOT`, `~`
+- Unary expressions: `-`, `+`, `NOT`, `~`; `PRIOR` and `CONNECT_BY_ROOT` (Oracle), `BINARY` (MySQL)
 - Parenthesized expressions
-- Function calls: `func(arg1, arg2)`, `func(DISTINCT x)`, `func(*)`
-- Aggregate functions: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `GROUP_CONCAT`/`STRING_AGG`/`LISTAGG`
-- Window functions: `func() OVER (PARTITION BY ... ORDER BY ... frame_clause)`
+- Function calls: `func(arg1, arg2)`, `func(DISTINCT x)`, `func(*)`, arguments with a name (`func(a => 1)`), a query as the only argument (`ANY (SELECT ...)`)
+- Aggregate functions: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `GROUP_CONCAT`/`STRING_AGG`/`LISTAGG`, with `ORDER BY` and `SEPARATOR` in the parentheses, and with `WITHIN GROUP (ORDER BY ...)` and `FILTER (WHERE ...)` behind them
+- Window functions: `func() OVER (PARTITION BY ... ORDER BY ... frame_clause)`, `func() OVER name` with the windows of the `WINDOW` clause, `IGNORE NULLS`. A frame has `ROWS`, `RANGE` or `GROUPS`, one or two bounds, and `EXCLUDE`
 - `CASE WHEN ... THEN ... ELSE ... END`
-- `CAST(expr AS type)`, `expr::type` (PG)
-- `IN (list)`, `IN (subquery)`
+- `CAST(expr AS type)`, `expr::type` (PG), a type before a text (`DATE '2020-01-01'`)
+- `IN (list)`, `IN (subquery)`, `IN name` (SQLite). A list can be empty
 - `BETWEEN ... AND ...`
-- `LIKE` / `ILIKE` (PG) with `ESCAPE`
-- `IS NULL`, `IS NOT NULL`, `IS DISTINCT FROM` (PG)
+- `LIKE`, `ILIKE` and `SIMILAR TO` (PG), `GLOB` and `MATCH` (SQLite), `REGEXP` and `RLIKE` (MySQL), with `ESCAPE`; `MATCH (...) AGAINST (...)` (MySQL)
+- `IS NULL`, `IS NOT NULL`, `ISNULL`, `NOTNULL`, `IS TRUE`, `IS DISTINCT FROM`
 - `EXISTS (subquery)`
 - Scalar subqueries `(SELECT ...)`
-- Array subscript `arr[1]` (PG)
+- Array subscript `arr[1]` and slice `arr[1:2]` (PG), a part of a value: `(expr).name`
 - JSON operators: `->`, `->>`, `#>`, `#>>` (PG), `->`, `->>` (MySQL 5.7+)
-- Type constructors: `ARRAY[...]`, `ROW(...)`, `INTERVAL '1 day'`
+- Type constructors: `ARRAY[...]`, `ROW(...)` and `(a, b)`, `INTERVAL '1 day'`, `INTERVAL '1' DAY`, `INTERVAL a + 1 DAY` (MySQL)
+- Words between the arguments of a function, each a unary expression with the word as its operator: `EXTRACT(YEAR FROM a)`, `SUBSTRING(a FROM 1 FOR 2)`, `TRIM(BOTH 'x' FROM a)`, `CONVERT(a USING utf8mb4)`
+- `COLLATE name`, `AT TIME ZONE expr`, `NEXT VALUE FOR name`
+- Two texts in a row are one text: always in MySQL, and if the second one is on a new line in ANSI, PostgreSQL and Oracle
+
+A word that is an operator, a function or a type in one place can be a name in another. It is a name if what follows does not go with it: `interval`, `date`, `array`, `match`, `mod`, `filter`, `over`, `binary`, `prior`.
+
+**The order of the operators**, from those that bind least:
+
+| Dialects | Order |
+|---|---|
+| All | `:=` `=>` `+=`, then `OR`, `XOR`, `AND`, `NOT`, `IS`, comparisons (`=` `<` `<>`), tests (`IN` `BETWEEN` `LIKE` and the like), the operators below, `COLLATE` and `AT TIME ZONE`, a sign (`-a`), `::` and `[1]` |
+| ANSI, Oracle | bits, then `+` `-` <code>&#124;&#124;</code>, then `*` `/` `%` |
+| PostgreSQL | <code>&#124;&#124;</code>, `->`, bits, `~` and all operators of its own, then `+` `-`, then `*` `/` `%`, then `^` (a power) |
+| MySQL | <code>&#124;</code>, then `&`, then `<<` `>>`, then `+` `-`, then `*` `/` `%` `DIV` `MOD`, then `^`, then `->`. <code>&#124;&#124;</code> is `OR`, and `&&` is `AND` |
+| SQLite | bits, then `+` `-`, then `*` `/` `%`, then <code>&#124;&#124;</code> `->`. The tests, `IS`, `=` and `<>` are at one level, below `<` |
+| SQL Server | `+` `-` and bits, then `*` `/` `%`. A sign stands with these: `-a * b` is `-(a * b)` |
+
+In every dialect, `&&` is `AND` (but not in PostgreSQL), and `==` is `=`.
 
 **Expression Precedence:** Operator precedence is resolved DURING parsing (not deferred). The parser uses a Pratt parsing / precedence climbing algorithm for expressions. The resulting CST encodes precedence via tree structure — higher-precedence operations are deeper in the tree. The Pratt parser uses an explicit precedence table, NOT recursive descent per precedence level, avoiding deep call stacks.
 
@@ -227,7 +249,7 @@ Each word that a statement of AC 2.1 can begin with, `;`, `GO` (SQL Server batch
 /// - Something behind a complete statement: the tokens from there on
 /// Both end at the next statement boundary. An ErrorNode NEVER spans multiple statements.
 /// A part that is missing inside of a statement needs none: the tree has an empty name in its place, with a
-/// zero-width range.
+/// zero-width range right behind the token before it. So each node lies inside of the one around it.
 public struct ErrorNode: Sendable, Equatable {
     public let rawTokens: [Token]       // The tokens consumed by this error
     public let range: SourceRange
@@ -259,7 +281,7 @@ public struct ErrorNode: Sendable, Equatable {
 | `invalidNumericLiteral` | error | AC 1.5 | Malformed number |
 | `dialectNotSupported` | warning | AC 4.1 | Syntax valid in another dialect but not the active one |
 | `deprecatedSyntax` | warning | RQ-8 | Deprecated syntax (e.g., Oracle `(+)` outer join syntax, SQL Server `!<`/`!>` operators). Each warning includes the deprecated token's `SourceRange` and a suggested replacement in the message text. Consumers can suppress specific warning codes programmatically. |
-| `nullComparisonWarning` | warning | AC-EDG-010 | `= NULL` instead of `IS NULL` |
+| `nullComparisonWarning` | warning | AC-EDG-010 | `= NULL` instead of `IS NULL`, `<> NULL` instead of `IS NOT NULL` |
 | `implicitCrossJoin` | info | AC 3.2 | Comma-separated FROM tables |
 | `incompleteInput` | info | AC 3.3 | Input appears truncated / expecting more |
 | `duplicateColumn` | warning | - | Duplicate column in SELECT list |
@@ -281,7 +303,7 @@ public struct ErrorNode: Sendable, Equatable {
 - Dialect change is allowed ONLY before the first call to `parse()` or `tokenize()`. Once tokenization has begun, the dialect is locked. "Without re-instantiation" means the parser object's `.dialect` property can be mutated between parse calls, not mid-parse.
 
 ### AC 4.2 — Dialect-Specific Syntax Examples
-- **MySQL**: `` `backtick` `` identifiers, `LIMIT ... OFFSET`, `INSERT ... ON DUPLICATE KEY UPDATE`, `GROUP_CONCAT`, `SHOW TABLES`, `USE database`
+- **MySQL**: `` `backtick` `` identifiers, `LIMIT ... OFFSET`, `INSERT ... ON DUPLICATE KEY UPDATE`, `GROUP_CONCAT`, `SHOW TABLES`, `USE database`, `XOR`, `DIV`, `REGEXP`, `MATCH ... AGAINST`, `@a := 1`, `_utf8mb4'text'`
 - **PostgreSQL**: `::` casting, `$$` dollar quoting, `RETURNING`, `ON CONFLICT DO`, `ILIKE`, `SIMILAR TO`, array syntax `'{1,2,3}'`, `ARRAY[1,2,3]`, nested block comments, `E'escape\nstring'`
 - **SQLite**: `PRAGMA`, loose typing, `INSERT OR REPLACE`, `VACUUM`, `ATTACH`/`DETACH`, `[bracket]` identifiers
 - **SQL Server**: `[bracket]` identifiers, `TOP n`, `CROSS APPLY`/`OUTER APPLY`, `MERGE`, `DENY`, `@@variables`, `+` for string concat, `IDENTITY`, `GO` batch separator. `OFFSET N ROWS FETCH NEXT M ROWS ONLY` — `FETCH` cannot appear without a preceding `OFFSET`; the parser enforces this in SQL Server dialect mode and emits an error if `FETCH` appears without `OFFSET`.
@@ -404,7 +426,7 @@ public struct ExpressionResult: Sendable {
 | AC-EDG-007 | 500 nested parentheses parse completely. 500 nested subqueries do not overflow the stack: the parser reports `depthLimitExceeded` once and parses the next statement |
 | AC-EDG-008 | Mixed line endings (`\r\n`, `\n`, `\r`) in one statement produce accurate per-token positions |
 | AC-EDG-009 | Keyword as unquoted alias (`SELECT 1 AS index`) — accepted in non-reserved dialects, diagnostic in strict-reserved dialects |
-| AC-EDG-010 | `WHERE a = NULL` produces `.warning` (`SqlDiagnosticCode.nullComparisonWarning`): "`= NULL` is always false; use `IS NULL`" |
+| AC-EDG-010 | `WHERE a = NULL` produces `.warning` (`SqlDiagnosticCode.nullComparisonWarning`): "'= NULL' is never true; use 'IS NULL'". `SET a = NULL`, `@a = NULL` and `f(a => NULL)` give a value, and produce none |
 
 ## 12. Identified Gaps / Out of Scope
 
@@ -416,7 +438,7 @@ public struct ExpressionResult: Sendable {
 | AC-GAP-004 | **No `PIVOT`/`UNPIVOT` (unscheduled)** — Placeholder `.pivot(PivotNode)` and `.unpivot(UnpivotNode)` cases exist in `FromClauseItem` enum; produce `ErrorNode` | Cross-tabulation queries unstructured |
 | AC-GAP-005 | **No `FOR UPDATE` / locking (P1)** — Deferred to P2; `ErrorNode` if encountered | Transaction analysis deferred |
 | AC-GAP-006 | **No `GROUPING SETS`/`ROLLUP`/`CUBE` (P1)** — Deferred to P2; `groupingKind: GroupingKind` enum field reserved in GROUP BY node | Analytical GROUP BY deferred |
-| AC-GAP-007 | **No `WINDOW` clause (P1)** — Deferred to P2 alongside window functions | Window autocomplete unavailable in P1 |
+| AC-GAP-007 | **Rare forms of expressions** — `BETWEEN SYMMETRIC`, `KEEP (DENSE_RANK ...)`, `NTH_VALUE(...) FROM FIRST`, `JSON_OBJECT('a': b)`, `RETURNING` and `ON EMPTY` in JSON functions, `XMLELEMENT(NAME ...)`, `AT LOCAL` give an error. In SQLite, `a IS NULL + 1` is read as `(a IS NULL) + 1`, and not as `a IS (NULL + 1)` | The rest of the statement is read |
 | AC-GAP-008 | **No procedural body parsing** — `BEGIN...END` stored as opaque `RawBodyNode` (a distinct node kind indicating intentionally unparsed content, NOT an `ErrorNode`). Top-level `BEGIN...END` anonymous blocks (Oracle PL/SQL, SQL Server T-SQL) are stored the same way. | Stored procedure refactoring requires separate parser |
 
 **Future Scope DDL (Tracked, Not P1):**
@@ -474,6 +496,11 @@ public struct ExpressionResult: Sendable {
 | `SqlDialect` | `.ansi`, `.mysql`, `.postgresql`, `.sqlite`, `.sqlServer`, `.oracle` + `MySQLDialectOptions.ansiQuotes: Bool` |
 | `Statement` | Enum: selectStatement, insertStatement, updateStatement, deleteStatement, mergeStatement, createTableStatement, truncateStatement, callStatement, executeImmediateStatement, grantStatement, ... |
 | `Expression` | Enum: binaryExpr, unaryExpr, functionCall, aggregateCall, windowExpr, caseExpr, castExpr, inExpr, betweenExpr, likeExpr, isNullExpr, existsExpr, subquery, ... |
+| `SqlCallOptions` | What a call has besides its arguments: `orderBy`, `separator`, `withinGroup`, `filter`, `ignoresNulls`, `window`. A call with any of them is the expression `call(function, options, range)` |
+| `SqlWindow` | `name: String?`, `partitionBy: [Expression]`, `orderBy: [OrderByItem]`, `frame: SqlWindowFrame?`, `range: SourceRange` |
+| `SqlNamedWindow` | `name: String`, `window: SqlWindow`, `range: SourceRange`. One of the `windows` of a query |
+| `SqlWindowFrame` | `unit: SqlFrameUnit`, `start: SqlFrameBound`, `end: SqlFrameBound?`, `exclusion: SqlFrameExclusion?`, `range: SourceRange` |
+| `OrderByItem` | `expression: Expression`, `direction: SortDirection?`, `nulls: SqlNullsOrder?`, `range: SourceRange` |
 | `ErrorNode` | `rawTokens: [Token]`, `range: SourceRange`, `expectedKinds: [String]`, `diagnostic: Diagnostic` |
 | `ParseResult` | `statements: [Statement]`, `diagnostics: [Diagnostic]`, `tokens: [Token]`, `batches: [StatementListNode]?`, `hasErrors: Bool` |
 | `ExpressionResult` | `expression: Expression?`, `diagnostics: [Diagnostic]` |
@@ -721,7 +748,7 @@ SQL Server requires `OFFSET N ROWS FETCH NEXT M ROWS ONLY` — `FETCH` cannot ap
 **RQ-4: Should `WINDOW` clause (named window definitions) be in P1?**
 **Decision:** No, but must land in P2 alongside window function expression parsing. Named windows (`WINDOW w AS (...)`) and inline `OVER (...)` are inseparable features — IDE completions for window arguments need named window scope. Clarify that P2 "window functions" means the full window feature set: inline `OVER`, named `WINDOW` clause, and `frame_clause` (ROWS/RANGE/GROUPS BETWEEN).
 
-*(Integrated into Section 10 P2 scope clarification.)*
+*(Integrated into Section 10 P2 scope clarification, and since then built: AC 2.2.)*
 
 **RQ-5: Should the parser accept non-SQL binary data without crashing (fuzz testing scope)?**
 **Decision:** Yes. Hard requirement. The parser MUST NOT crash on any byte sequence, including arbitrary binary data. The lexer treats unrecognized bytes as `Unknown` tokens and continues. AC 7.2 is strengthened from SHOULD to MUST: "Fuzz testing with arbitrary byte sequences (including non-UTF-8 binary data) MUST NOT crash the parser."

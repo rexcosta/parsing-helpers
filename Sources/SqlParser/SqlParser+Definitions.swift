@@ -118,7 +118,7 @@ private func parseColumnConstraint(_ state: inout SqlParserState) -> ColumnConst
   case "UNIQUE":
     return .unique
   case "DEFAULT":
-    return .defaultValue(parseExpression(&state))
+    return .defaultValue(parseValue(&state))
   case "REFERENCES":
     let table = state.readName("a table name") ?? ""
     return .references(table, state.currentKind == .leftParen ? state.readColumnNames().first : nil)
@@ -222,23 +222,6 @@ private func parseDataType(_ state: inout SqlParserState) -> DataType {
   case "ROWID": return .rowid
   default: return .unknown(name: name + (numbers.isEmpty ? "" : "(\(numbers.map(String.init).joined(separator: ",")))"))
   }
-}
-
-/// Reads the type of a `CAST` as text: all that stands before the closing parenthesis.
-func parseTypeName(_ state: inout SqlParserState) -> String {
-  guard state.isName else {
-    state.reportMissing("a type")
-    return ""
-  }
-  var name = ""
-  while state.isName { name += (name.isEmpty ? "" : " ") + state.advance().text.uppercased() }
-  if state.currentKind == .leftParen {
-    let first = state.position, group = state.openGroup()
-    while !state.isAtEnd && state.currentKind != .rightParen && state.currentKind != .semicolon { state.advance() }
-    state.closeGroup(group)
-    name += state.tokens(from: first).map(\.text).joined()
-  }
-  return name
 }
 
 // MARK: - DROP, ALTER

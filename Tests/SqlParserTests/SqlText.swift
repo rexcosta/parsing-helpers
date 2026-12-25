@@ -5,17 +5,24 @@ import SqlParser
 /// the text has it. An alias always has its `AS`. Errors and warnings are at the end, behind `!!`.
 func read(_ source: String, _ dialect: SqlDialect = .ansi) -> String {
   let result = SqlParser(dialect: dialect).parse(source)
-  let mistakes = mistakes(in: result)
-  return result.statements.map(SqlText.statement).joined(separator: "; ") + (mistakes.isEmpty ? "" : " !! " + mistakes.joined(separator: "; "))
+  return result.statements.map(SqlText.statement).joined(separator: "; ") + behind(mistakes(in: result.diagnostics))
 }
+
+/// The same for a text that is an expression.
+func readExpression(_ source: String, _ dialect: SqlDialect = .ansi) -> String {
+  let result = SqlParser(dialect: dialect).parseExpression(source)
+  return (result.expression.map(SqlText.expression) ?? "nil") + behind(mistakes(in: result.diagnostics))
+}
+
+private func behind(_ mistakes: [String]) -> String { mistakes.isEmpty ? "" : " !! " + mistakes.joined(separator: "; ") }
 
 /// The place, counted from 1, and the text of each error and warning.
 func mistakes(_ source: String, _ dialect: SqlDialect = .ansi) -> [String] {
-  mistakes(in: SqlParser(dialect: dialect).parse(source))
+  mistakes(in: SqlParser(dialect: dialect).parse(source).diagnostics)
 }
 
-private func mistakes(in result: SqlParseResult) -> [String] {
-  result.diagnostics.filter { $0.severity != .info }.map {
+private func mistakes(in diagnostics: DiagnosticCollection) -> [String] {
+  diagnostics.filter { $0.severity != .info }.map {
     "\($0.range.start.line + 1):\($0.range.start.column + 1) \($0.message)"
   }
 }
@@ -57,6 +64,47 @@ enum SqlText {
     case .exists(let query, _): return "EXISTS (\(statement(query.value)))"
     case .subquery(let query, _): return "(\(statement(query.value)))"
     case .placeholder(let name, _): return name.hasPrefix("$") || name == "?" ? name : ":\(name)"
+    case .hexLiteral(let value, _): return value.hasPrefix("0x") ? value : "X'\(value)'"
+    case .bitLiteral(let value, _): return value.hasPrefix("0b") ? value : "B'\(value)'"
+    case .interval(let value, let unit, _): return "INTERVAL \(text(value))\(unit.map { " \($0)" } ?? "")"
+    case .row(let items, _): return "ROW(\(list(items)))"
+    case .array(let items, _): return "ARRAY[\(list(items))]"
+    case .element(let value, let index, _): return "\(text(value))[\(text(index))]"
+    case .slice(let value, let first, let last, _): return "\(text(value))[\(first.map(text) ?? ""):\(last.map(text) ?? "")]"
+    case .pattern(let value, let name, let pattern, let escape, let isNegated, _):
+      return "{\(text(value))\(isNegated ? " NOT" : "") \(name) \(text(pattern))\(part("ESCAPE", escape, text))}"
+    case .call(let function, let options, _): return call(text(function), options)
+    case .aliased(let value, let name, _): return "\(text(value)) AS \(name)"
+    }
+  }
+
+  private static func call(_ function: String, _ options: SqlCallOptions) -> String {
+    let order = options.orderBy.isEmpty ? "" : " ORDER BY \(order(options.orderBy))"
+    var text = function.dropLast() + order + part("SEPARATOR", options.separator, expression) + ")"
+    if !options.withinGroup.isEmpty { text += " WITHIN GROUP (ORDER BY \(Self.order(options.withinGroup)))" }
+    text += part("FILTER", options.filter) { "(WHERE \(expression($0)))" }
+    if let ignoresNulls = options.ignoresNulls { text += ignoresNulls ? " IGNORE NULLS" : " RESPECT NULLS" }
+    return text + part("OVER", options.window) { "(\(window($0)))" }
+  }
+
+  static func window(_ window: SqlWindow) -> String {
+    var parts = window.name.map { [$0] } ?? []
+    if !window.partitionBy.isEmpty { parts.append("PARTITION BY \(list(window.partitionBy))") }
+    if !window.orderBy.isEmpty { parts.append("ORDER BY \(order(window.orderBy))") }
+    if let frame = window.frame {
+      let start = bound(frame.start), rows = frame.end.map { "BETWEEN \(start) AND \(bound($0))" } ?? start
+      parts.append("\(frame.unit.rawValue) \(rows)\(part("EXCLUDE", frame.exclusion) { $0.rawValue })")
+    }
+    return parts.joined(separator: " ")
+  }
+
+  private static func bound(_ bound: SqlFrameBound) -> String {
+    switch bound {
+    case .unboundedPreceding: "UNBOUNDED PRECEDING"
+    case .preceding(let distance): "\(expression(distance)) PRECEDING"
+    case .currentRow: "CURRENT ROW"
+    case .following(let distance): "\(expression(distance)) FOLLOWING"
+    case .unboundedFollowing: "UNBOUNDED FOLLOWING"
     }
   }
 
@@ -84,7 +132,9 @@ enum SqlText {
   }
 
   static func order(_ items: [OrderByItem]) -> String {
-    list(items) { expression($0.expression) + ($0.direction.map { " \($0.rawValue)" } ?? "") }
+    list(items) {
+      expression($0.expression) + ($0.direction.map { " \($0.rawValue)" } ?? "") + ($0.nulls.map { " NULLS \($0.rawValue)" } ?? "")
+    }
   }
 
   static func select(_ node: SelectNode) -> String {
@@ -98,7 +148,9 @@ enum SqlText {
     var text = with(node.withClause) + "SELECT \(node.isDistinct ? "DISTINCT " : "")\(selected)"
     text += part("FROM", node.from) { table($0.table) } + joins(node.joins)
     text += part("WHERE", node.whereClause, expression) + part("GROUP BY", node.groupBy) { list($0) }
-    text += part("HAVING", node.having, expression) + part("ORDER BY", node.orderBy, order)
+    text += part("HAVING", node.having, expression)
+    if !node.windows.isEmpty { text += " WINDOW \(list(node.windows) { "\($0.name) AS (\(window($0.window)))" })" }
+    text += part("ORDER BY", node.orderBy, order)
     text += part("LIMIT", node.limit, expression) + part("OFFSET", node.offset, expression)
     return text + (node.setOperation?.value).map { " \($0.kind.rawValue)\($0.all ? " ALL" : "") \(select($0.right.value))" }.orEmpty
   }

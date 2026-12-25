@@ -12,12 +12,13 @@ struct SqlParserState {
     /// The word in capital letters, or "" if the token is none or stands in quotes. Each dialect reserves other words,
     /// so the parser asks for words and not for keywords.
     let word: String
-    /// The position of the other parenthesis of a pair, or -1 if there is none.
+    /// The position of the other parenthesis or bracket of a pair, or -1 if there is none.
     var partner = -1
   }
 
   private let items: [Item]
   private let stack = StackLimit()
+  let dialect: SqlDialect
   /// How many levels of the tree there are around the current token.
   var depth = 0
   /// How many levels the expression right before the current token has.
@@ -29,7 +30,7 @@ struct SqlParserState {
   var diagnostics: DiagnosticCollection
 
   /// - Parameter tokens: All tokens, with the end of the text as the last one.
-  init(tokens: [SqlToken], diagnostics: DiagnosticCollection) {
+  init(tokens: [SqlToken], dialect: SqlDialect, diagnostics: DiagnosticCollection) {
     var items = tokens.map { token in
       switch token.kind {
       case .keyword(let word): Item(token: token, word: word)
@@ -40,9 +41,12 @@ struct SqlParserState {
     var open: [Int] = []
     for (position, token) in tokens.enumerated() {
       switch token.kind {
-      case .leftParen: open.append(position)
-      case .rightParen:
-        guard let start = open.popLast() else { break }
+      case .leftParen, .leftBracket: open.append(position)
+      case .rightParen, .rightBracket:
+        let isBracket = token.kind == .rightBracket
+        while !isBracket, let last = open.last, tokens[last].kind == .leftBracket { open.removeLast() } // It has no end.
+        guard let start = open.last, (tokens[start].kind == .leftBracket) == isBracket else { break }
+        open.removeLast()
         items[start].partner = position
         items[position].partner = start
       case .semicolon: open = [] // No group goes over the end of a statement.
@@ -50,6 +54,7 @@ struct SqlParserState {
       }
     }
     self.items = items
+    self.dialect = dialect
     self.diagnostics = diagnostics
   }
 
@@ -61,6 +66,9 @@ struct SqlParserState {
 
   func kind(at offset: Int) -> SqlTokenKind { items[min(position + offset, items.count - 1)].token.kind }
 
+  /// The kind of the last token that was consumed. Nil at the beginning of the text.
+  var previousKind: SqlTokenKind? { position == 0 ? nil : items[position - 1].token.kind }
+
   /// The tokens from `first` up to the current one.
   func tokens(from first: Int) -> [SqlToken] { items[first..<position].map(\.token) }
 
@@ -70,6 +78,8 @@ struct SqlParserState {
     if !isAtEnd { position += 1 }
     return token
   }
+
+  mutating func advance(by count: Int) { position = min(position + count, items.count - 1) }
 
   /// Consumes the token if it is of this kind.
   mutating func skip(_ kind: SqlTokenKind) -> Bool {
@@ -81,12 +91,21 @@ struct SqlParserState {
   var start: SourcePosition { items[position].token.range.start }
 
   /// The end of the last token that was consumed.
-  var lastEnd: SourcePosition { items[max(position - 1, 0)].token.range.end }
+  var lastEnd: SourcePosition { position == 0 ? start : items[position - 1].token.range.end }
 
-  /// From the token at `first` to the last one that was consumed. Empty if there is none.
+  /// From the token at `first` to the last one that was consumed. If there is none, a part is missing here. Then the range is
+  /// empty and right behind the token before, so it lies inside of what that token belongs to.
   func range(from first: Int) -> SourceRange {
-    let start = items[first].token.range.start
-    return SourceRange(start: start, end: position > first ? lastEnd : start)
+    SourceRange(start: position > first ? items[first].token.range.start : lastEnd, end: lastEnd)
+  }
+
+  /// From the start of `expression` to the last token that was consumed.
+  func range(with expression: SqlExpression) -> SourceRange { SourceRange(start: expression.range.start, end: lastEnd) }
+
+  /// How many tokens the group in parentheses or brackets has that begins `offset` places on. 0 if there is none.
+  func groupLength(at offset: Int) -> Int {
+    let first = min(position + offset, items.count - 1)
+    return max(items[first].partner - first + 1, 0)
   }
 
   // MARK: - Words
@@ -107,8 +126,11 @@ struct SqlParserState {
     return true
   }
 
-  /// Whether the current token is the first one in its line.
-  var isFirstInLine: Bool { position == 0 || items[position - 1].token.range.end.line < start.line }
+  /// Whether the token `offset` places on is the first one in its line.
+  func isFirstInLine(at offset: Int = 0) -> Bool {
+    let index = min(position + offset, items.count - 1)
+    return index == 0 || items[index - 1].token.range.end.line < items[index].token.range.start.line
+  }
 
   // MARK: - Mistakes
 
@@ -129,6 +151,14 @@ struct SqlParserState {
   }
 
   mutating func reportUnexpected() { report("Unexpected '\(shortText)'", .unexpectedToken) }
+
+  /// Warns of the token at `position`, which fits, but does not do what one may think.
+  ///
+  /// - Parameter message: Makes the message from the text of the token.
+  mutating func warn(_ code: SqlDiagnosticCode, at position: Int, _ message: (String) -> String) {
+    let token = items[position].token
+    diagnostics.append(.warning(message(token.text), at: token.range, code: code.rawValue))
+  }
 
   private var shortText: String {
     let text = currentToken.text
@@ -154,16 +184,24 @@ struct SqlParserState {
     return position - 1
   }
 
-  /// Consumes the `)` for the `(` at `opening`. What stands before it and does not fit is left out, with an error.
+  /// Consumes the `)` for the `(` at `opening`, or the `]` for a `[`. What stands before it and does not fit is left out,
+  /// with an error.
   mutating func closeGroup(_ opening: Int?) {
     guard let opening else {
       if currentKind == .rightParen && items[position].partner < 0 { advance() } // It belongs to the missing `(`.
       return
     }
-    if skip(.rightParen) { return }
-    reportMissing("')'")
+    let isBracket = items[opening].token.kind == .leftBracket
+    if skip(isBracket ? .rightBracket : .rightParen) { return }
+    reportMissing(isBracket ? "']'" : "')'")
     if items[opening].partner >= position { position = items[opening].partner + 1 }
   }
+
+  /// Whether the parenthesis at `opening` has another one that closes it.
+  func isClosed(_ opening: Int) -> Bool { items[opening].partner > opening }
+
+  /// Whether the next statement begins here, though there is no `;` before it. `WITH` needs one, at least in the same line.
+  var isNextStatement: Bool { statementWords.contains(word) && (!isWord("WITH") || isFirstInLine()) }
 
   /// Goes on to the end of the statement that began at `first`: a `;`, or a word that begins the next one.
   mutating func skipStatement(from first: Int) {
@@ -178,7 +216,7 @@ struct SqlParserState {
     let last = items[position - 1]
     guard statementWords.contains(word), last.token.kind != .comma, !leadingWords.contains(last.word) else { return false }
     if word == "SET" && ["ALTER", "INSERT", "MERGE", "UPDATE"].contains(firstWord) { return false }
-    return isFirstInLine || !ambiguousWords.contains(word)
+    return isFirstInLine() || !ambiguousWords.contains(word)
   }
 
   // MARK: - Overly deep nesting
@@ -200,7 +238,7 @@ struct SqlParserState {
         "Nesting is too deep to parse; the rest of this group is skipped",
         at: currentToken.range, code: SqlDiagnosticCode.depthLimitExceeded.rawValue))
     }
-    while !isAtEnd && currentKind != .semicolon && currentKind != .rightParen {
+    while !isAtEnd && ![.semicolon, .rightParen, .rightBracket].contains(currentKind) {
       position = max(position, items[position].partner)
       advance()
     }
