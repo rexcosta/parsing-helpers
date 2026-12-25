@@ -111,12 +111,9 @@ struct YamlLexer: Sendable {
       return makeToken(.sequenceEntry, from: start)
     }
 
-    // Block scalar indicators
-    if c == UInt8(ascii: "|") && (isAtEnd(offset: 1) || isWhitespaceOrNewline(peekAt(1)!) || peekAt(1) == UInt8(ascii: "+") || peekAt(1) == UInt8(ascii: "-")) {
-      return scanBlockScalar(from: start, style: .literal)
-    }
-    if c == UInt8(ascii: ">") && (isAtEnd(offset: 1) || isWhitespaceOrNewline(peekAt(1)!) || peekAt(1) == UInt8(ascii: "+") || peekAt(1) == UInt8(ascii: "-")) {
-      return scanBlockScalar(from: start, style: .folded)
+    // Block scalars
+    if flowLevel == 0 && (c == UInt8(ascii: "|") || c == UInt8(ascii: ">")) {
+      if let token = scanBlockScalar(from: start, kind: c == UInt8(ascii: "|") ? .literalBlockScalar : .foldedBlockScalar) { return token }
     }
 
     // Anchor
@@ -272,87 +269,79 @@ struct YamlLexer: Sendable {
 
   // MARK: - Block texts
 
-  private mutating func scanBlockScalar(from start: Place, style: BlockScalarStyle) -> YamlToken {
-    let kind: YamlTokenKind = style == .literal ? .literalBlockScalar : .foldedBlockScalar
+  /// Nil if there is something else behind `|` or `>` than a number, a sign and a comment.
+  private mutating func scanBlockScalar(from start: Place, kind: YamlTokenKind) -> YamlToken? {
     advance() // skip | or >
-
-    // Optional chomping indicator (+ or -)
-    if !isAtEnd && (peek() == UInt8(ascii: "+") || peek() == UInt8(ascii: "-")) {
-      advance()
-    }
-
-    // Skip to end of header line
-    while !isAtEnd && !isNewline(peek()) { advance() }
-
-    // Skip the newline after header
-    if !isAtEnd { skipNewline() }
-
-    // Determine block indentation from first non-empty line
-    var blockIndent = -1
-    var content = ""
-    let saved = place
-
-    // Peek ahead to find indent
+    var number: Int?, sign: UInt8?
     while !isAtEnd {
-      var lineIndent = 0
-      while !isAtEnd && peek() == UInt8(ascii: " ") {
-        lineIndent += 1
-        advance()
-      }
-      if isAtEnd || peek() == UInt8(ascii: "\n") || peek() == UInt8(ascii: "\r") {
-        // Empty line — skip
-        if !isAtEnd && peek() == UInt8(ascii: "\n") { advance() }
-        else if !isAtEnd && peek() == UInt8(ascii: "\r") {
-          advance()
-          if !isAtEnd && peek() == UInt8(ascii: "\n") { advance() }
-        }
-        continue
-      }
-      blockIndent = lineIndent
-      break
-    }
-
-    // Restore position
-    place = saved
-
-    if blockIndent <= 0 {
-      return makeToken(kind, from: start, stringValue: "")
-    }
-
-    // Scan block content
-    while !isAtEnd {
-      // Count leading spaces
-      var lineIndent = 0
-      while !isAtEnd && peek() == UInt8(ascii: " ") && lineIndent < blockIndent {
-        lineIndent += 1
-        advance()
-      }
-
-      // Check if line has less indent than block (end of block)
-      if !isAtEnd && peek() != UInt8(ascii: "\n") && peek() != UInt8(ascii: "\r") && lineIndent < blockIndent {
-        // Back up the spaces we consumed
-        // This is tricky — for simplicity, we break here
+      let c = peek()
+      if sign == nil && (c == UInt8(ascii: "+") || c == UInt8(ascii: "-")) {
+        sign = c
+      } else if number == nil && c >= UInt8(ascii: "1") && c <= UInt8(ascii: "9") {
+        number = Int(c - UInt8(ascii: "0"))
+      } else {
         break
       }
+      advance()
+    }
+    while !isAtEnd && isBlank(peek()) { advance() }
+    guard isAtEnd || isNewline(peek()) || peek() == UInt8(ascii: "#") else {
+      place = start
+      return nil
+    }
+    skipLine()
 
-      // Collect rest of line (including extra indent beyond blockIndent)
+    // Without a number, the first line with text sets the indentation.
+    let parent = parents.last ?? -1
+    var indentation = number.map { max(parent, 0) + $0 }
+    var value = ""
+    var breaks = 0 // since the last line with text
+    var hasText = false, canJoin = false
+    var longestEmptyLine = place
+    while !isAtEnd {
       let line = place
-      while !isAtEnd && !isNewline(peek()) { advance() }
-      content += text(from: line)
-
-      // Newline
-      if !isAtEnd && peek() == UInt8(ascii: "\n") {
-        content.append("\n")
-        advance()
-      } else if !isAtEnd && peek() == UInt8(ascii: "\r") {
-        content.append("\n")
-        advance()
-        if !isAtEnd && peek() == UInt8(ascii: "\n") { advance() }
+      while !isAtEnd && peek() == UInt8(ascii: " ") && place.column < indentation ?? .max { advance() }
+      if isAtEnd { break }
+      if isNewline(peek()) {
+        if indentation == nil && place.column > longestEmptyLine.column { longestEmptyLine = place }
+        skipNewline()
+        breaks += 1
+        continue
       }
+      guard place.column >= indentation ?? parent + 1 && !isAtDocumentMarker else {
+        place = line
+        break
+      }
+      if indentation == nil {
+        indentation = place.column
+        if longestEmptyLine.column > place.column { reportLongEmptyLine(endingAt: longestEmptyLine) }
+      }
+      // A line that begins with a blank keeps the line breaks before and behind it.
+      let joins = kind == .foldedBlockScalar && !isBlank(peek())
+      value += canJoin && joins ? folded(breaks) : String(repeating: "\n", count: breaks)
+      canJoin = joins
+      hasText = true
+      let content = place
+      while !isAtEnd && !isNewline(peek()) { advance() }
+      value += text(from: content)
+      breaks = isAtEnd ? 0 : 1
+      if !isAtEnd { skipNewline() }
     }
 
-    let trimmed = content.hasSuffix("\n") ? String(content.dropLast()) : content
-    return makeToken(kind, from: start, stringValue: trimmed)
+    switch sign {
+    case UInt8(ascii: "+"): value += String(repeating: "\n", count: breaks)
+    case UInt8(ascii: "-"): break
+    default: if hasText && breaks > 0 { value += "\n" }
+    }
+    return makeToken(kind, from: start, stringValue: value)
+  }
+
+  private mutating func reportLongEmptyLine(endingAt end: Place) {
+    let start = SourcePosition(offset: end.offset - end.column, line: end.line, column: 0)
+    diagnostics.append(.error(
+      "This empty line is indented farther than the text below it", at: SourceRange(start: start, end: end.position),
+      code: YamlDiagnosticCode.invalidIndentation.rawValue
+    ))
   }
 
   // MARK: - Plain texts
@@ -407,6 +396,11 @@ struct YamlLexer: Sendable {
       }
     }
     return breaks
+  }
+
+  private mutating func skipLine() {
+    while !isAtEnd && !isNewline(peek()) { advance() }
+    if !isAtEnd { skipNewline() }
   }
 
   private mutating func skipNewline() {
@@ -492,6 +486,4 @@ struct YamlLexer: Sendable {
   private func isNewline(_ c: UInt8) -> Bool { c == UInt8(ascii: "\n") || c == UInt8(ascii: "\r") }
   private func isWhitespaceOrNewline(_ c: UInt8) -> Bool { isBlank(c) || isNewline(c) }
   private func isFlowIndicator(_ c: UInt8) -> Bool { ",[]{}".utf8.contains(c) }
-
-  private enum BlockScalarStyle { case literal, folded }
 }

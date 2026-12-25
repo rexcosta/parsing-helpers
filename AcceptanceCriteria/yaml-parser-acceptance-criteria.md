@@ -45,10 +45,11 @@
 |----|----------|
 | L-30 | Literal block scalar `|` followed by newline and indented content produces a `.literalBlockScalar` token |
 | L-31 | The `stringValue` of a literal block scalar preserves newlines as-is |
-| L-32 | Folded block scalar `>` followed by newline and indented content produces a `.foldedBlockScalar` token |
-| L-33 | Block scalar with chomping indicator `|+` or `|-` is recognized and included in the literal |
-| L-34 | Block scalar content ends when a line with less indentation than the block is encountered |
-| L-35 | Empty lines within a block scalar are preserved |
+| L-32 | Folded block scalar `>` followed by newline and indented content produces a `.foldedBlockScalar` token. Its lines are joined as in L-29, but line breaks before and behind a line that begins with a space or a tab stay as they are |
+| L-33 | The header of a block scalar can have a chomping indicator (`+` or `-`), an indentation indicator (`1` to `9`), both in any order, and a comment. They are included in the literal |
+| L-34 | The first line with text sets the indentation of the content. It has to be farther to the right than the mapping or list around it; otherwise the content is empty. An indentation indicator sets it to that many spaces more than the mapping or list has. The content ends before a line with less indentation |
+| L-35 | Empty lines within a literal block scalar are preserved, also those before the first line with text |
+| L-36 | Without a chomping indicator the content ends with one `\n`, if it has a line with text and a line break behind it; with `-` it ends without one; with `+` all line breaks at the end stay |
 
 ## 4. Lexer — Anchors, Aliases, Comments
 
@@ -66,6 +67,7 @@
 |----|----------|
 | LR-01 | An unterminated single-quoted string ends at the next document marker or at the end of the input. It produces the partial token and an error diagnostic with code `unterminatedString` |
 | LR-02 | An unterminated double-quoted string ends at the next document marker or at the end of the input. It produces the partial token and an error diagnostic with code `unterminatedString` |
+| LR-03 | An empty line before the first line with text of a block scalar that has more spaces than that line produces an error diagnostic with code `invalidIndentation`; the content is kept |
 
 ## 6. Parser — Scalar Values
 
