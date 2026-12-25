@@ -1,81 +1,45 @@
 import Foundation
 
 public struct SourceFileReader: Sendable {
+  /// The signs that can stand at the beginning of a file. That of UTF-32 comes first, because that of UTF-16 is a part of it.
+  private static let marks: [(bytes: [UInt8], encoding: String.Encoding)] = [
+    ([0xFF, 0xFE, 0x00, 0x00], .utf32LittleEndian), ([0x00, 0x00, 0xFE, 0xFF], .utf32BigEndian),
+    ([0xFF, 0xFE], .utf16LittleEndian), ([0xFE, 0xFF], .utf16BigEndian), ([0xEF, 0xBB, 0xBF], .utf8),
+  ]
 
   public init() {}
 
-  public func read(at url: URL) throws -> String {
-    guard FileManager.default.fileExists(atPath: url.path) else {
+  /// Reads a whole file.
+  ///
+  /// - Parameter encoding: How the bytes are read. Nil means as the byte order mark says, or as UTF-8 without one.
+  /// - Returns: The text without the byte order mark of its encoding.
+  public func read(at url: URL, encoding: String.Encoding? = nil) throws -> String {
+    try check(url)
+    guard let data = try? Data(contentsOf: url) else { throw SourceFileError.fileNotFound(url) }
+    let mark = Self.marks.first { data.starts(with: $0.bytes) && $0.encoding == encoding ?? $0.encoding }
+    let bytes = Data(data.dropFirst(mark?.bytes.count ?? 0))
+    guard let text = String(data: bytes, encoding: encoding ?? mark?.encoding ?? .utf8) else { throw SourceFileError.invalidEncoding(url) }
+    return text
+  }
+
+  /// Reads a file part by part.
+  ///
+  /// - Returns: The first part, the encoding that its byte order mark names, and a function for the next part. It gives no bytes
+  ///   at the end of the file.
+  package func parts(
+    of url: URL, size: Int
+  ) throws -> (first: Data, encoding: String.Encoding?, next: @Sendable () throws -> Data) {
+    try check(url)
+    guard let file = try? FileHandle(forReadingFrom: url), let first = try? file.read(upToCount: size) ?? Data() else {
       throw SourceFileError.fileNotFound(url)
     }
+    let mark = Self.marks.first { first.starts(with: $0.bytes) }
+    // Without a pool of its own, each part would stay in memory until the task ends.
+    return (first, mark?.encoding, { try autoreleasepool { try file.read(upToCount: size) ?? Data() } })
+  }
 
-    guard FileManager.default.isReadableFile(atPath: url.path) else {
-      throw SourceFileError.permissionDenied(url)
-    }
-
-    let data: Data
-    do {
-      data = try Data(contentsOf: url)
-    } catch {
-      throw SourceFileError.fileNotFound(url)
-    }
-
-    if data.isEmpty {
-      return ""
-    }
-
-    // Check for UTF-32 LE BOM (FF FE 00 00) — must be checked BEFORE UTF-16 LE
-    if data.count >= 4 && data[data.startIndex] == 0xFF && data[data.startIndex + 1] == 0xFE
-        && data[data.startIndex + 2] == 0x00 && data[data.startIndex + 3] == 0x00 {
-      let utf32Data = data.dropFirst(4)
-      guard let string = String(data: Data(utf32Data), encoding: .utf32LittleEndian) else {
-        throw SourceFileError.invalidEncoding(url)
-      }
-      return string
-    }
-
-    // Check for UTF-32 BE BOM (00 00 FE FF)
-    if data.count >= 4 && data[data.startIndex] == 0x00 && data[data.startIndex + 1] == 0x00
-        && data[data.startIndex + 2] == 0xFE && data[data.startIndex + 3] == 0xFF {
-      let utf32Data = data.dropFirst(4)
-      guard let string = String(data: Data(utf32Data), encoding: .utf32BigEndian) else {
-        throw SourceFileError.invalidEncoding(url)
-      }
-      return string
-    }
-
-    // Check for UTF-16 LE BOM (FF FE)
-    if data.count >= 2 && data[data.startIndex] == 0xFF && data[data.startIndex + 1] == 0xFE {
-      let utf16Data = data.dropFirst(2)
-      guard let string = String(data: Data(utf16Data), encoding: .utf16LittleEndian) else {
-        throw SourceFileError.invalidEncoding(url)
-      }
-      return string
-    }
-
-    // Check for UTF-16 BE BOM (FE FF)
-    if data.count >= 2 && data[data.startIndex] == 0xFE && data[data.startIndex + 1] == 0xFF {
-      let utf16Data = data.dropFirst(2)
-      guard let string = String(data: Data(utf16Data), encoding: .utf16BigEndian) else {
-        throw SourceFileError.invalidEncoding(url)
-      }
-      return string
-    }
-
-    var bytes = data
-    // Strip UTF-8 BOM if present
-    if bytes.count >= 3 && bytes[bytes.startIndex] == 0xEF && bytes[bytes.startIndex + 1] == 0xBB && bytes[bytes.startIndex + 2] == 0xBF {
-      bytes = bytes.dropFirst(3)
-    }
-
-    if bytes.isEmpty {
-      return ""
-    }
-
-    guard let string = String(data: bytes, encoding: .utf8) else {
-      throw SourceFileError.invalidEncoding(url)
-    }
-
-    return string
+  private func check(_ url: URL) throws {
+    guard FileManager.default.fileExists(atPath: url.path) else { throw SourceFileError.fileNotFound(url) }
+    guard FileManager.default.isReadableFile(atPath: url.path) else { throw SourceFileError.permissionDenied(url) }
   }
 }
