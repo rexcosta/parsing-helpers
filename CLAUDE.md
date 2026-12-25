@@ -69,6 +69,12 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 ```
 
+The optimizer can make mistakes that a debug build does not show. So before a PR, run the tests as a release build too:
+
+```sh
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test -c release -Xswiftc -enable-testing
+```
+
 Specifications live in `AcceptanceCriteria/`, one document per parser module, and one for MermaidRenderer. LayoutEngine, DiagramRenderer and MermaidParser have no document of their own. Test fixtures live in `Tests/<Module>Tests/Fixtures/` and are loaded by path with `FixtureLoader`.
 
 ## Docs
