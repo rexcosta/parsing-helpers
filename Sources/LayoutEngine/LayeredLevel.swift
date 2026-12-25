@@ -24,10 +24,25 @@ struct LayeredLevel {
     var loops: [Loop] = []
   }
 
+  /// The texts of an arrow in the direction of the flow: beside its start, on its middle, and beside its end.
+  struct Texts<Value> {
+    var start: Value?
+    var middle: Value?
+    var end: Value?
+
+    var reversed: Texts { Texts(start: end, middle: middle, end: start) }
+    /// From the start to the end.
+    var all: [Value] { [start, middle, end].compactMap { $0 } }
+
+    func map<Other>(_ transform: (Value) -> Other) -> Texts<Other> {
+      Texts<Other>(start: start.map(transform), middle: middle.map(transform), end: end.map(transform))
+    }
+  }
+
   /// An arrow from a box to itself.
   struct Loop {
     var edge: Int
-    var text: Extent?
+    var texts = Texts<Extent>()
   }
 
   /// One end of a link.
@@ -36,6 +51,10 @@ struct LayeredLevel {
     case box(Int, port: Double?)
     /// The border around this level: the arrow comes from outside, or goes there.
     case border
+
+    var box: Int? {
+      if case .box(let box, _) = self { box } else { nil }
+    }
 
     var port: Double? {
       if case .box(_, let port) = self { port } else { nil }
@@ -53,12 +72,18 @@ struct LayeredLevel {
     var target: Int
     var from: End
     var to: End
-    var text: Extent?
+    var texts = Texts<Extent>()
     /// Whether the arrow itself points against the flow.
     var isReversed: Bool
     /// What the arrow looks like at its source and at its target.
     var sourceKind: String?
     var targetKind: String?
+
+    /// The room that the text at the start or at the end needs to the right of the line. The space behind it is there so that
+    /// no other line looks like its own.
+    func textRoom(atStart isAtStart: Bool) -> Double {
+      (isAtStart ? texts.start : texts.end).map { EdgeRouter.textDistance * 1.5 + $0.breadth } ?? 0
+    }
 
     /// Whether two arrows may share a line: they leave the same box, or enter the same box, and look the same there.
     func mayShareLine(with other: Link) -> Bool {
@@ -86,7 +111,7 @@ struct LayeredLevel {
     /// The lines by edge, in the direction of the flow. An end at a box without a port lies inside that box.
     var routes: [Int: [Spot]] = [:]
     /// The middle of each text, by edge.
-    var texts: [Int: Spot] = [:]
+    var texts: [Int: Texts<Spot>] = [:]
     /// Where the links to the border meet it, by edge.
     var ports: [Int: Double] = [:]
     var extent = Extent(breadth: 0, depth: 0)
@@ -113,7 +138,8 @@ struct LayeredLevel {
     var lowerPort: Double?
   }
 
-  /// A row holds the boxes of one layer, or only lanes: at the border, or between the boxes to make room for texts.
+  /// A row holds the boxes of one layer, or only lanes: at the border, or between the boxes to make room for the texts in
+  /// the middle of arrows.
   enum RowKind {
     case boxes, border, lanes
   }
@@ -133,7 +159,7 @@ struct LayeredLevel {
   /// The vertices of each link from its start to its end, and the segments between them.
   private(set) var paths: [[Int]]
   private(set) var segmentsOfLink: [[Int]]
-  /// The lane that carries the text of a link.
+  /// The lane that carries the text in the middle of a link.
   private(set) var laneOfText: [Int?]
   /// Whether another link has the same source and target, or the other way round.
   let isTwin: [Bool]
@@ -145,7 +171,7 @@ struct LayeredLevel {
     self.boxes = boxes
     self.links = links
     self.title = title
-    let loops = boxes.map { SelfLoops(of: $0, spacing: options.spacing, stacksAlong: options.direction.isVertical) }
+    let loops = boxes.map { SelfLoops(of: $0, spacing: options.spacing, isVertical: options.direction.isVertical) }
     self.loops = loops
     vertices = zip(boxes, loops).map { box, loops in
       let half = box.extent.breadth / 2
@@ -159,6 +185,11 @@ struct LayeredLevel {
     segmentsOfLink = paths
     laneOfText = Array(repeating: nil, count: links.count)
     addLanes(spacing: options.spacing.edgeSpacing)
+    // An arrow can meet the middle of a box with its text beside it, even if the text is wider than half of the box.
+    for (link, path) in zip(links, paths) {
+      vertices[path.first!].after = max(vertices[path.first!].after, link.textRoom(atStart: true))
+      vertices[path.last!].after = max(vertices[path.last!].after, link.textRoom(atStart: false))
+    }
     sortByFirstVisit()
   }
 
@@ -177,7 +208,7 @@ struct LayeredLevel {
   private static func cables(_ links: [Link], pairs: [[Int]]) -> [[Int]] {
     // An arrow from a group to a box inside starts at the border, and the arrow back ends there.
     let cables = Dictionary(grouping: links.indices) { number in
-      links[number].text == nil ? pairs[number] + [links[number].from.isBorder ? 1 : 0] : [number]
+      links[number].texts.all.isEmpty ? pairs[number] + [links[number].from.isBorder ? 1 : 0] : [number]
     }
     return cables.values.sorted { $0[0] < $1[0] }
   }
@@ -194,7 +225,7 @@ struct LayeredLevel {
     }
     // A gap with texts needs a row of its own. The gap after layer n has the place n + 1.
     var needsLanes = [Bool](repeating: false, count: last + 2)
-    let textGaps = zip(links, spans).map { link, span in link.text == nil ? nil : (span.top + span.bottom - 1) / 2 }
+    let textGaps = zip(links, spans).map { link, span in link.texts.middle == nil ? nil : (span.top + span.bottom - 1) / 2 }
     for case let gap? in textGaps { needsLanes[gap + 1] = true }
 
     let first = spans.contains { $0.top < 0 } ? -1 : 0
@@ -228,7 +259,7 @@ struct LayeredLevel {
           path.append(box)
           ports.append(cable.map { links[$0].to.port })
         } else {
-          let text = row == textRow ? links[cable[0]].text : nil
+          let text = row == textRow ? links[cable[0]].texts.middle : nil
           if text != nil { laneOfText[cable[0]] = vertices.count }
           path.append(vertices.count)
           ports.append(addLane(to: row, for: cable.count, text: text, spacing: spacing))

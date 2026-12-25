@@ -110,6 +110,18 @@ final class FlowchartDrawingTests: XCTestCase {
         XCTAssertEqual(Set(ends[0...2]).count, 3)
     }
 
+    /// Also if the app has large heads
+    func test_MR25_headsDoNotTouch() throws {
+        var style = DiagramStyle.mermaid
+        for size in [8.0, 20] {
+            style.arrowSize = size
+            let drawing = MermaidDrawing("flowchart\nA[A wide enough box] <--> B\nA o--o C\nA x--x D", style: style)
+            let distances = drawing.distancesOfArrows(below: "A")
+            XCTAssertEqual(distances.count, 2)
+            XCTAssertGreaterThan(try XCTUnwrap(distances.min()), size + 1)
+        }
+    }
+
     // MARK: - Subgraphs
 
     func test_MR26_subgraphs() throws {

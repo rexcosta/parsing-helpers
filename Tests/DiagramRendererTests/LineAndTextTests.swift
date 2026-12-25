@@ -4,6 +4,10 @@ import SwiftUI
 import XCTest
 @testable import DiagramRenderer
 
+private let allArrowStyles: [ArrowStyle] = [
+    .none, .arrow, .openArrow, .diamond, .circle, .cross, .hollowArrow, .hollowDiamond, .hollowCircle, .one, .zeroOrOne, .oneOrMore, .zeroOrMore
+]
+
 /// Lines with their heads, and texts of several lines, as they look in the picture.
 final class LineAndTextTests: XCTestCase {
 
@@ -18,10 +22,13 @@ final class LineAndTextTests: XCTestCase {
     @MainActor
     private func picture(
         _ nodes: [PositionedNode] = [], _ edges: [PositionedEdge] = [], _ style: DiagramStyle, texts: [String: String] = [:],
-        edgeTexts: [String: String] = [:], width: Int = 200, height: Int = 200
+        edgeTexts: [String: String] = [:], sourceTexts: [String: String] = [:], targetTexts: [String: String] = [:], width: Int = 200, height: Int = 200
     ) throws -> Pixels {
         let result = LayoutResult(nodes: nodes, edges: edges, size: Size(width: Double(width), height: Double(height)))
-        return try Pixels(DiagramView(result: result, style: style, nodeLabels: texts, edgeLabels: edgeTexts), width: width, height: height)
+        let view = DiagramView(
+            result: result, style: style, nodeLabels: texts, edgeLabels: edgeTexts, sourceLabels: sourceTexts, targetLabels: targetTexts
+        )
+        return try Pixels(view, width: width, height: height)
     }
 
     // MARK: - Lines
@@ -60,7 +67,7 @@ final class LineAndTextTests: XCTestCase {
     /// The box is drawn above its arrows. What reaches into it cannot be seen.
     @MainActor
     func test_DR11_headsEndInFrontOfTheBox() throws {
-        for style in [ArrowStyle.none, .arrow, .openArrow, .diamond, .circle, .cross] {
+        for style in allArrowStyles {
             for turn in 0..<12 {
                 let angle = Double(turn) * .pi / 6
                 let way = (x: cos(angle), y: sin(angle))
@@ -73,12 +80,11 @@ final class LineAndTextTests: XCTestCase {
                 XCTAssertLessThan(spots.map(\.along).max()!, 1, name)
                 XCTAssertLessThan(spots.map(\.along).min()!, -88, name)
                 // The line does not stick out beside the tip of the head
-                if [.arrow, .openArrow, .diamond].contains(style) {
-                    let slope = style == .diamond ? 2.0 / 3 : 0.5
+                if [.arrow, .openArrow, .diamond, .hollowArrow, .hollowDiamond].contains(style) {
+                    let slope = [.diamond, .hollowDiamond].contains(style) ? 2.0 / 3 : 0.5
                     XCTAssertLessThan(spots.map { $0.beside + min($0.along, 0) * slope }.max()!, 1.6, name)
-                    XCTAssertGreaterThan(spots.map(\.along).max()!, -2, name)
                 }
-                if style == .circle { XCTAssertGreaterThan(spots.map(\.along).max()!, -2, name) }
+                XCTAssertGreaterThan(spots.map(\.along).max()!, -2, name)
             }
         }
     }
@@ -101,6 +107,89 @@ final class LineAndTextTests: XCTestCase {
         XCTAssertTrue(cross.allSatisfy { abs(abs($0.x - middle.x) - abs($0.y - middle.y)) < 3 }, "only the two bars")
         XCTAssertEqual(Set(cross.map { ($0.x < middle.x ? 1 : 0) + ($0.y < middle.y ? 2 : 0) }).count, 4, "four arms")
         XCTAssertLessThan(cross.map(\.x).max()!, 148)
+    }
+
+    /// Where blue begins and ends along a row or a column of the picture.
+    private func runs(_ colors: [String]) -> [ClosedRange<Int>] {
+        var runs: [ClosedRange<Int>] = []
+        for (place, color) in colors.enumerated() where color == "blue" {
+            if let last = runs.last, last.upperBound == place - 1 { runs[runs.count - 1] = last.lowerBound...place } else { runs.append(place...place) }
+        }
+        return runs
+    }
+
+    /// The border is as wide as the line, and the line ends at the back of the head.
+    @MainActor
+    func test_DR15_hollowHeads() throws {
+        for (style, length, height) in [(ArrowStyle.hollowArrow, 60, 40), (.hollowDiamond, 60, 40), (.hollowCircle, 40, 40)] {
+            for pattern in [GroupStrokePattern.solid, .dashed(lengths: [7, 3])] {
+                var look = DiagramStyle(edgeStrokeColor: Pixels.blue, edgeStrokeWidth: 4, arrowStyle: style, arrowSize: 40)
+                look.edgeStyles["e"] = EdgeStyleOverride(strokePattern: pattern)
+                let pixels = try picture([], [line("e", [(0, 100), (150, 100)])], look)
+                let level = runs((60..<200).map { pixels[$0, 100] }), name = "\(style) \(pattern)"
+                // The last run is the tip. The one before is the back, together with the line if that is solid.
+                guard level.count >= 2 else { return XCTFail("\(name) \(level)") }
+                XCTAssertEqual(Double(level.last!.upperBound + 60), 149, accuracy: 1.5, name)
+                let back = level[level.count - 2]
+                XCTAssertEqual(Double(back.upperBound + 60), Double(150 - length) + (style == .hollowDiamond ? 7 : 4), accuracy: 1.5, name)
+                // Straight up through the middle: border, nothing, border
+                let middle = 150 - (style == .hollowArrow ? 40 : length / 2), upright = runs((0..<200).map { pixels[middle, $0] })
+                XCTAssertEqual(upright.count, 2, name)
+                XCTAssertEqual(Double(upright.last!.upperBound - upright[0].lowerBound + 1), Double(height), accuracy: 1.5, name)
+                XCTAssertTrue(upright.allSatisfy { (3...6).contains($0.count) }, "\(name) \(upright)")
+            }
+        }
+    }
+
+    /// A thick line leaves something of the inside.
+    @MainActor
+    func test_DR15_hollowHeadsOfThickLines() throws {
+        for (style, middle) in [(ArrowStyle.hollowArrow, 112), (.hollowDiamond, 120), (.hollowCircle, 130)] {
+            let look = DiagramStyle(edgeStrokeColor: Pixels.blue, edgeStrokeWidth: 60, arrowStyle: style, arrowSize: 40)
+            let pixels = try picture([], [line("e", [(0, 100), (150, 100)])], look)
+            XCTAssertEqual(pixels[middle, 100], "white", "\(style)")
+        }
+    }
+
+    /// The ends of a line in an ER diagram, from the box: bars or three toes, then a circle or a bar.
+    @MainActor
+    func test_DR15_endsOfERLines() throws {
+        // How many lines there are at the box, how often the row beside the line meets something, and where the line has a gap
+        let looks: [(ArrowStyle, toes: Int, beside: Int, gap: Int?)] = [
+            (.one, 1, 2, nil), (.zeroOrOne, 1, 3, 100), (.oneOrMore, 3, 2, nil), (.zeroOrMore, 3, 3, 95)
+        ]
+        for (style, toes, beside, gap) in looks {
+            for pattern in [GroupStrokePattern.solid, .dashed(lengths: [7, 3])] {
+                var look = DiagramStyle(edgeStrokeColor: Pixels.blue, edgeStrokeWidth: 2, arrowStyle: .none, arrowSize: 40)
+                look.edgeStyles["e"] = EdgeStyleOverride(arrowStyle: style, strokePattern: pattern)
+                let pixels = try picture([], [line("e", [(0, 100), (150, 100)])], look), name = "\(style) \(pattern)"
+                XCTAssertEqual(runs((0..<200).map { pixels[148, $0] }).count, toes, name)
+                XCTAssertEqual(runs((70..<150).map { pixels[$0, 110] }).count, beside, name)
+                XCTAssertEqual(runs((70..<150).map { pixels[$0, 90] }).count, beside, "\(name) on the other side")
+                // The line itself: solid from the box to the circle or to the last bar
+                let level = (0..<150).map { pixels[$0, 100] }
+                if let gap {
+                    XCTAssertEqual(level[gap], "white", name)
+                    XCTAssertEqual(Set(level[(gap + 18)...]), ["blue"], name)
+                } else {
+                    XCTAssertEqual(Set(level[(style == .one ? 112 : 96)...]), ["blue"], name)
+                }
+                XCTAssertEqual(level[..<70].contains("white"), pattern != .solid, name)
+            }
+        }
+    }
+
+    /// The marks stay in front of the last bend of a line, and leave room for the texts beside it.
+    @MainActor
+    func test_DR15_sizeOfTheMarks() throws {
+        for style in allArrowStyles where style != .none {
+            let look = DiagramStyle(edgeStrokeColor: Pixels.blue, arrowStyle: style)
+            let plain = DiagramStyle(edgeStrokeColor: Pixels.blue, arrowStyle: .none)
+            let edge = line("e", [(100, 20), (100, 180)])
+            let mark = Set(try picture([], [edge], look).drawn().map { [$0.x, $0.y] }).subtracting(try picture([], [edge], plain).drawn().map { [$0.x, $0.y] })
+            XCTAssertFalse(mark.isEmpty, "\(style)")
+            XCTAssertTrue(mark.allSatisfy { $0[1] > 164 && abs($0[0] - 100) < 7.5 }, "\(style)")
+        }
     }
 
     @MainActor
@@ -189,20 +278,6 @@ final class LineAndTextTests: XCTestCase {
 
     // MARK: - Texts
 
-    /// The lines of a text from the top, each with its left and right end.
-    private func rows(_ pixels: Pixels, in part: CGRect) -> [(top: Double, left: Double, right: Double)] {
-        var rows: [(top: Double, left: Double, right: Double)] = []
-        var last = -Double.infinity
-        for (y, spots) in Dictionary(grouping: pixels.drawn(in: part), by: \.y).sorted(by: { $0.key < $1.key }) {
-            let ends = (spots.map(\.x).min()!, spots.map(\.x).max()!)
-            if y - last > 1.5 { rows.append((y, ends.0, ends.1)) }
-            rows[rows.count - 1].left = min(rows[rows.count - 1].left, ends.0)
-            rows[rows.count - 1].right = max(rows[rows.count - 1].right, ends.1)
-            last = y
-        }
-        return rows
-    }
-
     @MainActor
     func test_DR13_linesOfATextAreCentred() throws {
         let text = "HHHHHHHHHH\nH\nHHHHH"
@@ -217,7 +292,7 @@ final class LineAndTextTests: XCTestCase {
             "group": try picture([box("n", CGRect(x: 20, y: 10, width: 160, height: 190), children: [child])], [], style, texts: ["n": text]),
         ]
         for (name, pixels) in pictures {
-            let rows = rows(pixels, in: CGRect(x: 0, y: 0, width: 200, height: 200))
+            let rows = pixels.rows()
             XCTAssertEqual(rows.count, 3, name)
             for row in rows { XCTAssertEqual((row.left + row.right) / 2, 100, accuracy: 1.1, name) }
             guard rows.count == 3 else { continue }
@@ -238,10 +313,68 @@ final class LineAndTextTests: XCTestCase {
         ]
         for (shape, middle) in middles {
             let node = box("n", CGRect(x: 40, y: 50, width: 120, height: 100), shape)
-            let row = rows(try picture([node], [], style, texts: ["n": "HHHH"]), in: CGRect(x: 0, y: 0, width: 200, height: 200))
+            let row = try picture([node], [], style, texts: ["n": "HHHH"]).rows()
             XCTAssertEqual(row.count, 1, "\(shape)")
             XCTAssertEqual((row[0].left + row[0].right) / 2, middle.x, accuracy: 1.1, "\(shape)")
             XCTAssertEqual(row[0].top + 5, middle.y, accuracy: 1.6, "\(shape)")
+        }
+    }
+
+    /// Such as "1" and "0..*"
+    @MainActor
+    func test_DR16_textsAtBothEndsOfAnArrow() throws {
+        let clear = Color(red: 1, green: 1, blue: 1)
+        let style = DiagramStyle(edgeStrokeColor: clear, arrowStyle: .none)
+        var edge = line("e", [(0, 0), (0, 1)])
+        edge.sourceLabel = PositionedLabel(x: 40, y: 30, width: 10, height: 15)
+        edge.label = PositionedLabel(x: 100, y: 100, width: 50, height: 15)
+        edge.targetLabel = PositionedLabel(x: 160, y: 170, width: 30, height: 15)
+        var bare = edge
+        bare.id = "bare"
+        let pixels = try picture([], [edge, bare], style, edgeTexts: ["e": "HHHH"], sourceTexts: ["e": "H"], targetTexts: ["e": "HH"])
+        let rows = pixels.rows()
+        guard rows.count == 3 else { return XCTFail("\(rows)") }
+        for (row, middle) in zip(rows, [(40.0, 30.0), (100, 100), (160, 170)]) {
+            XCTAssertEqual((row.left + row.right) / 2, middle.0, accuracy: 1.1)
+            XCTAssertEqual(row.top + 5, middle.1, accuracy: 2)
+        }
+        XCTAssertLessThan(rows[0].right - rows[0].left, rows[2].right - rows[2].left)
+        XCTAssertLessThan(rows[2].right - rows[2].left, rows[1].right - rows[1].left)
+    }
+
+    /// The text in the middle hides its line, with a margin around it. The texts at the ends stand beside the line and have none.
+    @MainActor
+    func test_DR16_backgroundOfTheTexts() throws {
+        let style = DiagramStyle(edgeStrokeColor: Pixels.blue, edgeStrokeWidth: 4, edgeLabelBackground: Pixels.green, arrowStyle: .none)
+        var edge = line("e", [(100, 0), (100, 200)])
+        edge.sourceLabel = PositionedLabel(x: 40, y: 30, width: 20, height: 16)
+        edge.label = PositionedLabel(x: 100, y: 100, width: 50, height: 16)
+        edge.targetLabel = PositionedLabel(x: 160, y: 170, width: 30, height: 16)
+        let pixels = try picture([], [edge], style, edgeTexts: ["e": "H"], sourceTexts: ["e": "H"], targetTexts: ["e": "H"])
+        for (part, area) in [
+            (CGRect(x: 0, y: 0, width: 80, height: 60), CGRect(x: 30, y: 22, width: 20, height: 16)),
+            (CGRect(x: 0, y: 60, width: 200, height: 80), CGRect(x: 71, y: 90, width: 58, height: 20)),
+            (CGRect(x: 120, y: 140, width: 80, height: 60), CGRect(x: 145, y: 162, width: 30, height: 16)),
+        ] {
+            let green = pixels.drawn(in: part).filter { pixels[Int($0.x), Int($0.y)] == "green" }
+            XCTAssertEqual(green.reduce(CGRect.null) { $0.union(CGRect(x: $1.x - 0.5, y: $1.y - 0.5, width: 1, height: 1)) }, area)
+        }
+        XCTAssertEqual([88, 91, 108, 111].map { pixels[100, $0] }, ["blue", "green", "green", "blue"])
+    }
+
+    /// A text at an end stands close to the head there, and its background hides nothing of it.
+    @MainActor
+    func test_DR16_textsAtTheEndsLeaveTheHeadsAlone() throws {
+        for style in allArrowStyles where style != .none {
+            var look = DiagramStyle(edgeStrokeColor: Pixels.blue, edgeLabelBackground: .white, arrowStyle: style)
+            look.edgeStyles["e"] = EdgeStyleOverride(sourceArrowStyle: style)
+            var edge = line("e", [(100, 20), (100, 180)])
+            let heads = CGRect(x: 90, y: 0, width: 17, height: 200), plain = try picture([], [edge], look).drawn(in: heads)
+            edge.sourceLabel = PositionedLabel(x: 123, y: 31.5, width: 30, height: 15)
+            edge.targetLabel = PositionedLabel(x: 123, y: 168.5, width: 30, height: 15)
+            let withTexts = try picture([], [edge], look, sourceTexts: ["e": "HHH"], targetTexts: ["e": "HHH"])
+            XCTAssertEqual(withTexts.drawn(in: heads), plain, "\(style)")
+            XCTAssertFalse(withTexts.drawn(in: CGRect(x: 108, y: 0, width: 92, height: 200)).isEmpty, "\(style)")
         }
     }
 
@@ -249,8 +382,8 @@ final class LineAndTextTests: XCTestCase {
     func test_DR13_emptyLineKeepsItsPlace() throws {
         let style = DiagramStyle(nodeStrokeColor: Color(red: 1, green: 1, blue: 1))
         let node = box("n", CGRect(x: 20, y: 20, width: 160, height: 160))
-        let whole = rows(try picture([node], [], style, texts: ["n": "H\nH\nH"]), in: CGRect(x: 0, y: 0, width: 200, height: 200))
-        let gap = rows(try picture([node], [], style, texts: ["n": "H\n\nH"]), in: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let whole = try picture([node], [], style, texts: ["n": "H\nH\nH"]).rows()
+        let gap = try picture([node], [], style, texts: ["n": "H\n\nH"]).rows()
         XCTAssertEqual(gap.map(\.top), [whole.first, whole.last].map { $0?.top })
     }
 
@@ -261,7 +394,7 @@ final class LineAndTextTests: XCTestCase {
         let style = DiagramStyle(nodeStrokeColor: clear, groupFillColor: clear, groupStrokeColor: clear)
         let group = box("n", CGRect(x: 20, y: 10, width: 160, height: 190), children: [box("child", CGRect(x: 95, y: 180, width: 10, height: 10))])
         let tops = try ["H", "H\nH", "H\nH\nH"].map { text in
-            rows(try picture([group], [], style, texts: ["n": text]), in: CGRect(x: 0, y: 0, width: 200, height: 200)).first?.top
+            try picture([group], [], style, texts: ["n": text]).rows().first?.top
         }
         XCTAssertEqual(tops, [tops[0], tops[0], tops[0]])
         XCTAssertNotNil(tops[0])

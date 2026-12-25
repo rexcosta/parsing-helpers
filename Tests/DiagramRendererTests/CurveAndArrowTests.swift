@@ -11,14 +11,16 @@ final class ArrowDrawingTests: XCTestCase {
     }
 
     func test_AD02_noneStyleEmpty() {
-        let path = ArrowDrawing.path(for: .none, at: CGPoint(x: 100, y: 50), angle: 0, size: 8)
+        let path = ArrowDrawing.path(for: .none, at: CGPoint(x: 100, y: 50), angle: 0, size: 8, lineWidth: 1.5)
         XCTAssertTrue(path.isEmpty)
     }
 
     func test_AD03_allStylesWork() {
-        let styles: [ArrowStyle] = [.arrow, .openArrow, .diamond, .circle, .cross]
+        let styles: [ArrowStyle] = [
+            .arrow, .openArrow, .diamond, .circle, .cross, .hollowArrow, .hollowDiamond, .hollowCircle, .one, .zeroOrOne, .oneOrMore, .zeroOrMore
+        ]
         for style in styles {
-            let path = ArrowDrawing.path(for: style, at: CGPoint(x: 50, y: 50), angle: .pi / 4, size: 10)
+            let path = ArrowDrawing.path(for: style, at: CGPoint(x: 50, y: 50), angle: .pi / 4, size: 10, lineWidth: 1.5)
             XCTAssertFalse(path.isEmpty, "Style \(style) should produce a path")
         }
     }

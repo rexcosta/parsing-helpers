@@ -37,7 +37,8 @@ public struct LayoutGraph: Sendable, Equatable, Hashable, Codable {
   }
 }
 
-/// A node with caller-provided size. Nodes with non-empty `children` are groups (subgraphs).
+/// A node with caller-provided size. Nodes with non-empty `children` are groups (subgraphs). Only texts at the ends of its
+/// edges can make a node larger, see `LayoutEdge.sourceLabel`.
 public struct LayoutNode: Sendable, Equatable, Hashable, Codable {
   public var id: String
   public var width: Double
@@ -80,6 +81,11 @@ public struct LayoutEdge: Sendable, Equatable, Hashable, Codable {
   public var sourceKind: String?
   /// What the edge looks like at its target, as `sourceKind`.
   public var targetKind: String?
+  /// The size of a text beside the line at its source, such as "1". The layered layout makes room for such texts: the lines
+  /// stand further apart, and a node gets larger if a side is too short for the texts of all its edges.
+  public var sourceLabel: LabelSize?
+  /// The size of a text beside the line at its target, as `sourceLabel`.
+  public var targetLabel: LabelSize?
 
   public init(
     id: String,
@@ -87,7 +93,9 @@ public struct LayoutEdge: Sendable, Equatable, Hashable, Codable {
     target: String,
     label: LabelSize? = nil,
     sourceKind: String? = nil,
-    targetKind: String? = nil
+    targetKind: String? = nil,
+    sourceLabel: LabelSize? = nil,
+    targetLabel: LabelSize? = nil
   ) {
     self.id = id
     self.source = source
@@ -95,5 +103,7 @@ public struct LayoutEdge: Sendable, Equatable, Hashable, Codable {
     self.label = label
     self.sourceKind = sourceKind
     self.targetKind = targetKind
+    self.sourceLabel = sourceLabel
+    self.targetLabel = targetLabel
   }
 }

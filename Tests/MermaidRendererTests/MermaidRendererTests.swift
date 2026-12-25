@@ -30,7 +30,7 @@ final class MermaidRendererTests: XCTestCase {
             let text = try String(contentsOf: file, encoding: .utf8)
             let drawing = MermaidRenderer().render(text), name = file.lastPathComponent
             switch MermaidParser().parse(text).diagram {
-            case .flowchart, .state: XCTAssertFalse(drawing.nodes.isEmpty, name)
+            case .flowchart, .state, .classDiagram, .erDiagram: XCTAssertFalse(drawing.nodes.isEmpty, name)
             default: XCTAssertNil(drawing.layout, name)
             }
             for edge in drawing.edges { XCTAssertGreaterThanOrEqual(edge.points.count, 2, name) }
@@ -40,7 +40,6 @@ final class MermaidRendererTests: XCTestCase {
     func test_MR02_kindsThatAreNotDrawn() {
         let texts = [
             "gitGraph\ncommit", "timeline\n2024 : A", "gantt\nsection S\nA : a1, 2024-01-01, 1d", "sequenceDiagram\nA->>B: Hi",
-            "classDiagram\nclass A", "erDiagram\nA { int id }",
         ]
         for text in texts {
             let drawing = MermaidRenderer().render("%% a comment\n\(text)")

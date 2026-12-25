@@ -5,7 +5,7 @@ import LayoutEngine
 enum NodeDrawing {
 
   static func draw(_ node: PositionedNode, in context: inout GraphicsContext,
-                   style: DiagramStyle, labelText: String?) {
+                   style: DiagramStyle, labelText: String?, table: NodeTable?) {
     let rect = CGRect(x: node.x, y: node.y, width: node.width, height: node.height)
     let outline = ShapeDrawing.outline(of: node.shape, in: rect)
 
@@ -15,15 +15,31 @@ enum NodeDrawing {
     if node.shape == .doubleCircle, let innerFill = style.nodeStyles[node.id]?.innerFillColor {
       context.fill(details, with: .color(innerFill))
     }
+    let contents = table?.contents(fontSize: style.nodeFontSize)
+    var lines = Path()
+    for y in contents?.lines ?? [] {
+      lines.move(to: CGPoint(x: rect.minX, y: rect.minY + y))
+      lines.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + y))
+    }
     var strokeStyle = style.nodeStyles[node.id]?.strokePattern?.strokeStyle ?? StrokeStyle()
     strokeStyle.lineWidth = style.resolvedNodeStrokeWidth(for: node.id)
-    for path in [outline, details] {
+    for path in [outline, details, lines] {
       context.stroke(path, with: .color(style.resolvedNodeStroke(for: node.id)), style: strokeStyle)
     }
 
-    if let text = labelText {
+    let fontColor = style.resolvedNodeFontColor(for: node.id)
+    if let contents {
+      // Alone, the title is in the middle of the box.
+      let shift = contents.lines.isEmpty && contents.cells.isEmpty ? (rect.height - contents.size.height) / 2 : 0
+      for (cell, top) in contents.title {
+        TextDrawing.draw(cell, at: CGPoint(x: rect.midX, y: rect.minY + top + shift), .top, fontSize: style.nodeFontSize, color: fontColor, in: &context)
+      }
+      for (cell, left, top) in contents.cells {
+        TextDrawing.draw(cell, at: CGPoint(x: rect.minX + left, y: rect.minY + top), .topLeading, fontSize: style.nodeFontSize, color: fontColor, in: &context)
+      }
+    } else if let text = labelText {
       TextDrawing.draw(text, middle: ShapeDrawing.textMiddle(of: node.shape, in: rect), fontSize: style.nodeFontSize,
-                       color: style.resolvedNodeFontColor(for: node.id), in: &context)
+                       color: fontColor, in: &context)
     }
   }
 

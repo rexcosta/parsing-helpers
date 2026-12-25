@@ -37,7 +37,7 @@ struct HierarchyHandler {
     var source: Int?
     var target: Int?
     var pieces: [Piece] = []
-    /// The piece in the level that holds both ends. The text belongs to it.
+    /// The piece in the level that holds both ends. The text in the middle belongs to it.
     var main = 0
     /// Whether the arrow points against the flow.
     var isReversed = false
@@ -157,20 +157,19 @@ struct HierarchyHandler {
     let options = items[group].options, direction = options.direction
     let children = items[group].children
     let boxNumbers = Dictionary(uniqueKeysWithValues: zip(children, children.indices))
-    var boxes = children.map { child in
-      LayeredLevel.Box(
-        extent: direction.extent(items[child].size), layer: items[group].layers[items[child].node.id] ?? 0,
-        reach: reach(of: child, isLevel: direction.isVertical), loopReach: reach(of: child, isLevel: !direction.isVertical)
-      )
-    }
-    var links: [LayeredLevel.Link] = []
+    var loops = [[LayeredLevel.Loop]](repeating: [], count: children.count), links: [LayeredLevel.Link] = []
     for number in arrowsOfLevel[group] {
-      let arrow = arrows[number]
-      let text = arrow.edge.label.map { direction.extent(Size(width: $0.width, height: $0.height)) }
+      let arrow = arrows[number], edge = arrow.edge
+      var texts = LayeredLevel.Texts(start: edge.sourceLabel, middle: edge.label, end: edge.targetLabel)
+        .map { direction.extent(Size(width: $0.width, height: $0.height)) }
       guard let place = arrow.pieces.firstIndex(where: { $0.level == group }) else {
-        boxes[boxNumbers[arrow.source!]!].loops.append(.init(edge: number, text: text))
+        loops[boxNumbers[arrow.source!]!].append(.init(edge: number, texts: texts))
         continue
       }
+      // The texts at the ends are where the ends are.
+      if place > 0 { texts.start = nil }
+      if place != arrow.main { texts.middle = nil }
+      if place < arrow.pieces.count - 1 { texts.end = nil }
       func end(_ item: Int?, of whole: Int?) -> LayeredLevel.End {
         guard let item else { return .border }
         return .box(boxNumbers[item]!, port: item == whole ? nil : port(of: number, in: item))
@@ -179,9 +178,16 @@ struct HierarchyHandler {
       links.append(LayeredLevel.Link(
         edge: number, source: arrow.source!, target: arrow.target!,
         from: arrow.isReversed ? to : from, to: arrow.isReversed ? from : to,
-        text: place == arrow.main ? text : nil, isReversed: arrow.isReversed,
-        sourceKind: arrow.edge.sourceKind, targetKind: arrow.edge.targetKind
+        texts: arrow.isReversed ? texts.reversed : texts, isReversed: arrow.isReversed,
+        sourceKind: edge.sourceKind, targetKind: edge.targetKind
       ))
+    }
+    makeRoomForTexts(at: children, links: links, options: options)
+    let boxes = zip(children, loops).map { child, loops in
+      LayeredLevel.Box(
+        extent: direction.extent(items[child].size), layer: items[group].layers[items[child].node.id] ?? 0,
+        reach: reach(of: child, isLevel: direction.isVertical), loopReach: reach(of: child, isLevel: !direction.isVertical), loops: loops
+      )
     }
 
     let title = group > 0 ? items[group].node.label : nil
@@ -200,6 +206,38 @@ struct HierarchyHandler {
     } else {
       items[group].size = size
     }
+  }
+
+  /// Boxes get larger if a side is too short for the texts of all arrows that end there. A single arrow meets the middle of
+  /// the side, and its text can stand out.
+  private mutating func makeRoomForTexts(at children: [Int], links: [LayeredLevel.Link], options: LayoutOptions) {
+    let isLevel = options.direction.isVertical
+    for isStart in [true, false] {
+      let sides = Dictionary(grouping: links) { (isStart ? $0.from : $0.to).box ?? -1 }
+      for (place, child) in children.enumerated() {
+        guard let links = sides[place], links.count > 1 else { continue }
+        let texts = links.reduce(0) { $0 + $1.textRoom(atStart: isStart) }
+        guard texts > 0 else { continue }
+        var length = texts + Double(links.count + 1) * options.spacing.edgeSpacing
+        // Arrows that go on inside have a fixed place. Beside them is room for all others then, on both sides.
+        if links.contains(where: { (isStart ? $0.from : $0.to).port != nil }) { length = 2 * (length + reach(of: child, isLevel: isLevel)) }
+        enlarge(child, toReach: length / 2, isLevel: isLevel)
+      }
+    }
+  }
+
+  private mutating func enlarge(_ item: Int, toReach wanted: Double, isLevel: Bool) {
+    let old = items[item].size, reach = reach(of: item, isLevel: isLevel)
+    guard reach < wanted else { return }
+    let breadth = reach > 0 ? (isLevel ? old.width : old.height) * wanted / reach : 2 * wanted
+    items[item].size = isLevel ? Size(width: breadth, height: old.height) : Size(width: old.width, height: breadth)
+    if self.reach(of: item, isLevel: isLevel) < wanted - 1e-6 {
+      // A circle gets wider only if it gets higher too.
+      items[item].size = Size(width: max(old.width, 2 * wanted), height: max(old.height, 2 * wanted))
+    }
+    // The content stays in the middle.
+    items[item].inset.x += (items[item].size.width - old.width) / 2
+    items[item].inset.y += (items[item].size.height - old.height) / 2
   }
 
   /// Where an arrow goes through the border of a group, from the middle of the side.
@@ -277,10 +315,18 @@ struct HierarchyHandler {
       if main.to == nil { edge.points.append(borderPoint(behind: edge.points.last!, of: level, isStart: false)) }
     }
     edge.points = EdgeRouter.simplified(edge.points)
-    if let label = arrow.edge.label, let spot = items[level].content.texts[number] {
-      let middle = point(spot, in: level)
-      edge.label = PositionedLabel(x: middle.x, y: middle.y, width: label.width, height: label.height)
+    /// The texts of the arrow in a level, in the direction of the arrow.
+    func places(in level: Int) -> LayeredLevel.Texts<Point> {
+      let places = (items[level].content.texts[number] ?? .init()).map { point($0, in: level) }
+      return arrow.isReversed ? places.reversed : places
     }
+    func positioned(_ label: LabelSize?, at place: Point?) -> PositionedLabel? {
+      guard let label, let place else { return nil }
+      return PositionedLabel(x: place.x, y: place.y, width: label.width, height: label.height)
+    }
+    edge.label = positioned(arrow.edge.label, at: places(in: level).middle)
+    edge.sourceLabel = positioned(arrow.edge.sourceLabel, at: places(in: arrow.pieces.first?.level ?? level).start)
+    edge.targetLabel = positioned(arrow.edge.targetLabel, at: places(in: arrow.pieces.last?.level ?? level).end)
     return edge
   }
 

@@ -5,7 +5,7 @@ final class TrackAssignerTests: XCTestCase {
 
     private func wire(_ segment: Int, from upper: Double, to lower: Double, isSecondHalf: Bool = false) -> TrackAssigner.Wire {
         let link = LayeredLevel.Link(
-            edge: segment, source: 2 * segment, target: 2 * segment + 1, from: .border, to: .border, text: nil, isReversed: false
+            edge: segment, source: 2 * segment, target: 2 * segment + 1, from: .border, to: .border, isReversed: false
         )
         return TrackAssigner.Wire(
             segment: segment, link: link, upper: .init(vertex: 2 * segment, across: upper), lower: .init(vertex: 2 * segment + 1, across: lower),

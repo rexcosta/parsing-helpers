@@ -39,13 +39,22 @@ public struct PositionedEdge: Sendable, Equatable, Hashable, Codable {
   public var target: String
   public var points: [Point]
   public var label: PositionedLabel?
+  /// The text beside the line at its source, if the graph has one.
+  public var sourceLabel: PositionedLabel?
+  /// The text beside the line at its target, if the graph has one.
+  public var targetLabel: PositionedLabel?
 
-  public init(id: String, source: String, target: String, points: [Point], label: PositionedLabel?) {
+  public init(
+    id: String, source: String, target: String, points: [Point], label: PositionedLabel?, sourceLabel: PositionedLabel? = nil,
+    targetLabel: PositionedLabel? = nil
+  ) {
     self.id = id
     self.source = source
     self.target = target
     self.points = points
     self.label = label
+    self.sourceLabel = sourceLabel
+    self.targetLabel = targetLabel
   }
 }
 

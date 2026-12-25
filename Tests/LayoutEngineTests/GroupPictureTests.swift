@@ -48,6 +48,91 @@ final class GroupPictureTests: XCTestCase {
         XCTAssertEqual(picture.problems, [])
     }
 
+    /// The text at an end is where the box is, also if the box is in a group.
+    func test_textsAtTheEndsOfArrowsThroughBorders() {
+        let one = LabelSize(width: 10, height: 15), many = LabelSize(width: 30, height: 15)
+        for direction in [LayoutFlowDirection.topToBottom, .leftToRight] {
+            for (from, to) in [("a", "D"), ("D", "a"), ("a", "c"), ("G", "H"), ("G", "c"), ("b", "D")] {
+                let picture = draw(
+                    [group("G", title: LabelSize(width: 40, height: 16), [box("a"), box("b")], [arrow("a>b")]), group("H", [box("c")]), box("D")],
+                    [arrow("\(from)>\(to)", label: LabelSize(width: 50, height: 15), start: one, end: many)], LayoutOptions(direction: direction)
+                )
+                let name = "\(from)>\(to)"
+                XCTAssertEqual(picture.problems, [], "\(name) \(direction)")
+                XCTAssertEqual([picture.startText(name).width, picture.endText(name).width], [10, 30], name)
+                XCTAssertLessThan(picture.startText(name).distance(to: picture.frame(from)), 6, "\(name) \(direction)")
+                XCTAssertLessThan(picture.endText(name).distance(to: picture.frame(to)), 6, "\(name) \(direction)")
+            }
+        }
+    }
+
+    /// Not at every border that the arrow goes through.
+    func test_textsNeedRoomOnlyWhereTheyStand() {
+        let text = LabelSize(width: 20, height: 100)
+        func distances(_ arrow: LayoutEdge) -> [CGFloat] {
+            let picture = draw([group("G", [box("a")]), group("H", [box("c")])], [arrow])
+            XCTAssertEqual(picture.problems, [])
+            let lines = [picture.frame("a").maxY, picture.frame("G").maxY, picture.frame("H").minY, picture.frame("c").minY]
+            return zip(lines.dropFirst(), lines).map { $0 - $1 }
+        }
+        let plain = distances(arrow("a>c"))
+        for (place, arrow) in [arrow("a>c", start: text), arrow("a>c", label: text), arrow("a>c", end: text)].enumerated() {
+            for (number, distance) in distances(arrow).enumerated() {
+                if number == place { XCTAssertGreaterThan(distance, 100, "\(place)") } else { XCTAssertEqual(distance, plain[number], "\(place) \(number)") }
+            }
+        }
+    }
+
+    /// The boxes in a group stay in its middle, also if the group grows for the texts of its arrows.
+    func test_groupGrowsForTheTextsOfItsArrows() {
+        for direction in [LayoutFlowDirection.topToBottom, .leftToRight] {
+            let text = LabelSize(width: 30, height: 30), others = (1...6).map { box("\($0)") }
+            let arrows = others.map { arrow("G>\($0.id)", start: text) } + [arrow("a>1")]
+            let picture = draw([group("G", [box("a")])] + others, arrows, LayoutOptions(direction: direction))
+            XCTAssertEqual(picture.problems, [], "\(direction)")
+            let (outside, inside) = (picture.frame("G"), picture.frame("a"))
+            XCTAssertGreaterThan(direction.isVertical ? outside.width : outside.height, 300)
+            XCTAssertEqual(outside.midX, inside.midX, accuracy: 1e-6)
+            XCTAssertEqual(outside.midY, inside.midY, accuracy: 1e-6)
+        }
+    }
+
+    /// The arrow to c goes on inside of the group, so its place is fixed. The group grows until the text has room beside it.
+    func test_groupGrowsForATextBesideAnArrowThroughItsBorder() {
+        for direction in [LayoutFlowDirection.topToBottom, .bottomToTop, .leftToRight, .rightToLeft] {
+            let text = direction.isVertical ? LabelSize(width: 40, height: 15) : LabelSize(width: 15, height: 40)
+            let picture = draw([box("A"), group("G", [box("c")])], [arrow("G>A", start: text), arrow("A>c")], LayoutOptions(direction: direction))
+            XCTAssertEqual(picture.problems, [], "\(direction)")
+        }
+    }
+
+    /// Two arrows go through the lower group, and leave room on one side only. All texts there have to share it.
+    func test_textsBesideArrowsThroughABorderShareTheRoom() {
+        func text(_ width: Double) -> LabelSize { LabelSize(width: width, height: 15) }
+        let picture = draw(
+            [group("G", [box("b")]), box("C"), group("H", [box("e")])],
+            [arrow("H>G", start: text(20)), arrow("G>H", end: text(20)), arrow("e>b", start: text(40)), arrow("C>e")]
+        )
+        XCTAssertEqual(picture.problems, [])
+    }
+
+    /// The places where arrows go through a border are fixed. Lines beside them know that when they look for a straight way.
+    func test_linesBesideArrowsThroughABorderHaveNoNeedlessBends() {
+        // C stands below c, so there is a straight way beside the arrow to b.
+        let picture = draw([group("G", [box("b")]), box("C")], [arrow("C>b"), arrow("G>C", end: LabelSize(width: 20, height: 15))])
+        XCTAssertEqual(picture.problems, [])
+        XCTAssertEqual(picture.line("G>C").count, 2)
+
+        // Three arrows come out of H. The one from its border finds a place between two of them.
+        let label = LabelSize(width: 20, height: 16), title = LabelSize(width: 60, height: 18)
+        let between = draw(
+            [group("G", title: title, [box("b"), box("c")]), group("H", [box("e")])],
+            [arrow("e>c"), arrow("e>G"), arrow("e>c", id: "text", label: label), arrow("H>b")], LayoutOptions(direction: .leftToRight)
+        )
+        XCTAssertEqual(between.problems, [])
+        XCTAssertEqual(["e>c", "e>G", "text", "H>b"].map { between.line($0).count }, [4, 4, 4, 4])
+    }
+
     func test_arrowDoesNotBendAtBorders() {
         let inner = group("inner", [box("A"), box("B")], [arrow("A>B")])
         let picture = draw([group("outer", [inner, box("C")], [arrow("B>C")]), box("X"), box("Y")], [arrow("X>B"), arrow("A>Y"), arrow("Y>X")])
@@ -252,7 +337,7 @@ final class GroupPictureTests: XCTestCase {
             }
 
             let nodes = boxes(depth: 0)
-            let arrows = dice.arrows(.random(in: 1...(ids.count + 2), using: &dice), between: ids)
+            let arrows = dice.arrows(.random(in: 1...(ids.count + 2), using: &dice), between: ids, endTexts: seed % 2 * 30)
             let graph = LayoutGraph(nodes: nodes, edges: arrows, options: dice.options())
             let picture = Picture(graph)
             XCTAssertEqual(picture.problems, [], "seed \(seed), \(graph.options.direction), \(graph.options.edgeRouting)")

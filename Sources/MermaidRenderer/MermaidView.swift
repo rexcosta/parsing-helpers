@@ -28,7 +28,10 @@ public struct MermaidView: View {
   public var body: some View {
     let drawing = drawing
     if let layout = drawing.layout {
-      DiagramView(result: layout, style: drawing.style, nodeLabels: drawing.nodeLabels, edgeLabels: drawing.edgeLabels)
+      DiagramView(
+        result: layout, style: drawing.style, nodeLabels: drawing.nodeLabels, nodeTables: drawing.nodeTables, edgeLabels: drawing.edgeLabels,
+        sourceLabels: drawing.sourceLabels, targetLabels: drawing.targetLabels
+      )
     }
   }
 

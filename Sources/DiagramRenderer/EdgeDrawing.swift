@@ -33,7 +33,7 @@ enum EdgeDrawing {
     let last = edge.points.count - 1
     for (arrow, tip, before) in [(targetArrow, edge.points[last], edge.points[last - 1]), (sourceArrow, edge.points[0], edge.points[1])] {
       ArrowDrawing.draw(at: tip, angle: atan2(tip.y - before.y, tip.x - before.x), style: arrow,
-                        size: style.arrowSize, in: &context, color: strokeColor)
+                        size: style.arrowSize, lineWidth: strokeWidth, in: &context, color: strokeColor)
     }
   }
 
@@ -47,14 +47,13 @@ enum EdgeDrawing {
     return points.dropLast() + [Point(x: last.x + (before.x - last.x) * share, y: last.y + (before.y - last.y) * share)]
   }
 
-  static func drawLabel(_ label: PositionedLabel, text: String,
+  /// Draws a text with a background that is larger by a margin on each side.
+  static func drawLabel(_ label: PositionedLabel?, text: String?, margin: CGSize,
                         in context: inout GraphicsContext, style: DiagramStyle) {
-    let textSize = CGSize(width: label.width + 8, height: label.height + 4)
-    let bgRect = CGRect(
-      x: label.x - textSize.width / 2, y: label.y - textSize.height / 2,
-      width: textSize.width, height: textSize.height
-    )
-    context.fill(Path(roundedRect: bgRect, cornerRadius: 3), with: .color(style.edgeLabelBackground))
+    guard let label, let text else { return }
+    let background = CGRect(x: label.x - label.width / 2, y: label.y - label.height / 2, width: label.width, height: label.height)
+      .insetBy(dx: -margin.width, dy: -margin.height)
+    context.fill(Path(roundedRect: background, cornerRadius: 3), with: .color(style.edgeLabelBackground))
 
     TextDrawing.draw(text, middle: CGPoint(x: label.x, y: label.y), fontSize: style.edgeFontSize, color: style.edgeFontColor, in: &context)
   }

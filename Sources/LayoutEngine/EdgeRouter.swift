@@ -3,6 +3,11 @@ import Foundation
 /// Routes edges between positioned nodes.
 enum EdgeRouter {
 
+  /// How far a text at an end of an edge is away from the line, so that it is clear of the head there.
+  static let textDistance = 8.0
+  /// How far it is away from the node.
+  static let textMargin = 4.0
+
   static func routePolyline(source: Point, target: Point) -> [Point] {
     [source, target]
   }
@@ -33,6 +38,18 @@ enum EdgeRouter {
       result.append(point)
     }
     return result
+  }
+
+  /// The place of a text beside the first piece of a line: on the right, or below if the line is more level than upright.
+  static func positionLabel(atStartOf points: [Point], labelSize: LabelSize) -> PositionedLabel? {
+    guard points.count >= 2 else { return nil }
+    let start = points[0], length = start.distance(to: points[1]), (width, height) = (labelSize.width, labelSize.height)
+    let along = length > 0 ? Point(x: (points[1].x - start.x) / length, y: (points[1].y - start.y) / length) : Point(x: 0, y: 1)
+    let side = abs(along.x) > abs(along.y) ? (along.x > 0 ? 1.0 : -1) : (along.y > 0 ? -1.0 : 1)
+    let across = Point(x: -along.y * side, y: along.x * side)
+    let near = textMargin + (abs(along.x) * width + abs(along.y) * height) / 2
+    let far = textDistance + (abs(across.x) * width + abs(across.y) * height) / 2
+    return PositionedLabel(x: start.x + along.x * near + across.x * far, y: start.y + along.y * near + across.y * far, width: width, height: height)
   }
 
   static func positionLabel(along points: [Point], labelSize: LabelSize) -> PositionedLabel {

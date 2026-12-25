@@ -34,7 +34,7 @@ Each module is its own library product, so you only link what you use.
 | `MermaidParser` | The Mermaid entry point: detects the diagram type and calls the right parser |
 | `LayoutEngine` | Graph layout: layered, stress, force and tree algorithms. The layered one also lays out nested groups |
 | `DiagramRenderer` | Draws a laid-out graph in a SwiftUI `Canvas` |
-| `MermaidRenderer` | Shows a Mermaid text as a picture: reads it, lays it out and draws it. Flowcharts and state diagrams so far |
+| `MermaidRenderer` | Shows a Mermaid text as a picture: reads it, lays it out and draws it. Flowcharts, state, class and ER diagrams so far |
 
 ## Usage
 
@@ -97,6 +97,12 @@ MermaidView("""
 ```
 
 <img src="images/flowchart.png" width="584" alt="A flowchart: an arrow leads from Mermaid text to the question Can it be read? From there, yes leads to Draw it, and a dotted arrow with no leads to Say what is wrong.">
+
+It also draws state diagrams, class diagrams and ER diagrams:
+
+<img src="images/class.png" width="478" alt="A class diagram: a drawing shows any number of shapes. The abstract class Shape has a name and an area, and the classes Circle and Square inherit from it.">
+
+<img src="images/er.png" width="483" alt="An ER diagram: the entities Customer and Order with the type, name and key of each attribute. One customer places zero or more orders.">
 
 `MermaidRenderer().render(text)` returns the same picture without a view: the places, the texts, the style and the diagnostics. A diagram type that cannot be drawn yet gives no picture and a warning.
 

@@ -40,7 +40,7 @@ What a label says is drawn as plain text. This holds for boxes, arrows, titles a
 | MR-22 | Boxes have the ID of their node, and groups the ID of their subgraph. A node or subgraph without a label shows its ID. An empty label is no text |
 | MR-23 | The layout gets boxes and groups in the order in which the text uses them first |
 | MR-24 | An arrow has its number in the text as ID, from `0` on, as in `linkStyle` |
-| MR-25 | An arrow has the heads that the text gives it. How an arrowhead looks is up to `DiagramStyle.arrowStyle`. `-.->` is dotted, and `==>` is 2 points thicker than other lines. `~~~` keeps its boxes in order, but it is not drawn. Arrows with different lines or heads do not meet a box at the same place |
+| MR-25 | An arrow has the heads that the text gives it. How an arrowhead looks is up to `DiagramStyle.arrowStyle`. `-.->` is dotted, and `==>` is 2 points thicker than other lines. `~~~` keeps its boxes in order, but it is not drawn. Arrows with different lines or heads meet a box side by side, and their heads do not touch if the box is wide enough |
 | MR-26 | A subgraph is a group with a title and its direction, inside of other subgraphs too. If an arrow goes through its border, it has the direction around it, as in Mermaid |
 | MR-27 | A node that several subgraphs name is in the one that ends first, as in Mermaid. Subgraphs with the same ID are one group, at the place of the first one |
 | MR-28 | A subgraph without nodes is a box that looks like a group |
@@ -62,3 +62,24 @@ What a label says is drawn as plain text. This holds for boxes, arrows, titles a
 | MR-45 | A note is a box where its state is, with a dotted line without a head: `left of` puts it before the state, and `right of` behind it, in the direction of the flow. A note of `[*]` has no line, because the text does not say which point it means |
 | MR-46 | An ID stands for one state, as in Mermaid. If several lists name it, it is in the composite state or region that names it last, or in the inner one, and it has the descriptions and the content from all of them. The diagram itself counts only if no other list names the state. A state is never inside of itself |
 | MR-47 | A transition has its number in the text as ID, from `0` on, and its label as text. The direction of the diagram is `TB` if the text gives none. The title of the frontmatter stands above the picture |
+
+## 5. Class Diagrams
+
+| ID | Criteria |
+|----|----------|
+| MR-50 | A class is a rectangle with its name in bold, and with its annotation above that: `«interface»`. The name is the label if the class has one, or else its ID, with the generic type behind it: `List<T>`. The box has the ID of the class. What stands in it is in `nodeTables` |
+| MR-51 | Below the name stand the members, one in each row: first the fields, then the methods, both in the order of the text, with a line above each of the two blocks. A member looks as in the text, with its sign (`+`, `-`, `#` or `~`), and the type of a method stands behind a colon: `+getName() : String`. Static members are underlined, and abstract ones are in italics. Without members only the name is there |
+| MR-52 | A relation has its number in the text as ID, from `0` on, and its label as text. Each end has the head that the text gives it: a hollow triangle for `<\|`, a filled diamond for `*`, a hollow one for `o`, a hollow circle for `()`, and for `<` or `>` the `DiagramStyle.arrowStyle`. `..` is dashed. The class on the left comes first in the direction of the flow, whatever the heads are. Relations with different lines or heads meet a box side by side, and their heads do not touch if the box is wide enough |
+| MR-53 | The texts in quotes beside a relation, such as `"1"` and `"0..*"`, stand beside the line, each at its own class. An empty one is not drawn |
+| MR-54 | A namespace is a group with its name as title, inside of other namespaces too. A class that several of them name is in the last one, as in Mermaid, but in an inner namespace rather than in those around it. An empty namespace is a box that looks like a group. The group has the name as its ID, except if a class has the same name |
+| MR-55 | `note for` gives a box in front of its class, in the direction of the flow and in the same namespace, with a dotted line without a head. Any other note is a box without a line, in the namespace where the text has it |
+| MR-56 | The direction of the diagram is `TB` if the text gives none. The title of the frontmatter stands above the picture. The colours of the text and `click` are not used yet |
+
+## 6. ER Diagrams
+
+| ID | Criteria |
+|----|----------|
+| MR-60 | An entity is a rectangle with its name in bold: its alias if it has one, or else its ID. The box has the ID of the entity. What stands in it is in `nodeTables` |
+| MR-61 | Below the name stand the attributes, one in each row, in the order of the text, with a line above them. The columns are type, name, keys and comment: `string`, `email`, `UK`, `for the bill`. Several keys have a comma between them: `PK, FK`. A column for keys or comments is there only if the entity has some. `~` in a type stands for angle brackets: `List<int>` |
+| MR-62 | A relation has its number in the text as ID, from `0` on, and its label as text. Each end shows how many there are of the entity that it is at: two bars for exactly one, a bar and a circle for zero or one, the foot of a crow and a bar for one or more, the foot of a crow and a circle for zero or more. A relation that does not identify (`..`) is dashed. The entity on the left comes first in the direction of the flow. Relations with different lines or ends meet a box side by side, as in MR-52 |
+| MR-63 | The direction of the diagram is `TB` if the text gives none. The title of the frontmatter stands above the picture |
