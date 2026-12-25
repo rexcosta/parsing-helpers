@@ -31,7 +31,7 @@ public struct YamlParser: ParserProtocol, Sendable {
     )
 
     return YamlParseResult(
-      value: documents.isEmpty ? nil : documents,
+      value: documents,
       ast: ast,
       tokens: tokens,
       diagnostics: state.diagnostics
@@ -53,420 +53,434 @@ public struct YamlParser: ParserProtocol, Sendable {
 // MARK: - Parser State
 
 struct YamlParserState {
-  let tokens: [YamlToken]
-  var position: Int = 0
-  var diagnostics: DiagnosticCollection
+  /// Where a value stands: at the top of a document, behind a `-` or behind a `key:`.
+  enum Context { case document, entry, value }
+
+  /// All tokens but blanks, line breaks and comments, and whether each is the first one in its line.
+  /// The last token is the end of the text.
+  private let tokens: [(token: YamlToken, isFirst: Bool)]
+  private(set) var position = 0
+  private(set) var diagnostics: DiagnosticCollection
   /// The anchored values, with the number of levels nested in each.
   var anchors: [String: (value: YamlValue, levels: Int)] = [:]
-  var depth: Int = 0 {
+  var depth = 0 {
     didSet { deepest = max(deepest, depth) }
   }
   /// The deepest level so far, with everything that aliases bring in.
-  var deepest: Int = 0
+  var deepest = 0
+  /// The closing brackets of the flow collections around this place.
+  var brackets: [YamlTokenKind] = []
 
-  var currentToken: YamlToken {
-    position < tokens.count ? tokens[position] : tokens[tokens.count - 1]
+  init(tokens: [YamlToken], diagnostics: DiagnosticCollection) {
+    var kept: [(token: YamlToken, isFirst: Bool)] = []
+    var isFirst = true
+    for token in tokens {
+      switch token.kind {
+      case .whitespace, .comment: break
+      case .newline: isFirst = true
+      default:
+        kept.append((token, isFirst))
+        // A block text ends with its line.
+        isFirst = token.kind == .literalBlockScalar || token.kind == .foldedBlockScalar
+      }
+    }
+    self.tokens = kept
+    self.diagnostics = diagnostics
   }
 
-  var currentKind: YamlTokenKind {
-    currentToken.kind
+  var token: YamlToken { tokens[position].token }
+  var kind: YamlTokenKind { tokens[position].token.kind }
+  var column: Int { tokens[position].token.range.start.column }
+  /// Whether the token is the first one in its line.
+  var isFirst: Bool { tokens[position].isFirst }
+  var isAtDocumentEnd: Bool { kind == .eof || kind == .documentStart || kind == .documentEnd }
+
+  /// Whether the token belongs to the value of the key or list entry at `column`. In a line of its own it has to stand
+  /// farther to the right. Only a list may begin right below its key.
+  func hasValue(at column: Int, _ context: Context) -> Bool {
+    guard !isAtDocumentEnd else { return false }
+    return !isFirst || self.column > column || context == .value && self.column == column && kind == .sequenceEntry
   }
 
-  var isAtEnd: Bool {
-    currentKind == .eof
-  }
+  /// Only in braces, a key and what belongs to it can go over several lines.
+  private var isInBraces: Bool { brackets.last == .flowMappingEnd }
 
-  mutating func advance() {
-    if position < tokens.count - 1 {
-      position += 1
+  /// The place of a text or an alias that can be a key. Anchors may stand before it.
+  private var keyPosition: Int? {
+    var i = position
+    while tokens[i].token.kind == .anchor {
+      i += 1
+      if tokens[i].isFirst && !isInBraces { return nil }
+    }
+    switch tokens[i].token.kind {
+    case .plainScalar, .singleQuotedScalar, .doubleQuotedScalar, .alias: return i
+    default: return nil
     }
   }
 
-  mutating func skipTrivia() {
-    while !isAtEnd && (currentKind == .whitespace || currentKind == .newline || currentKind == .comment) {
-      advance()
+  var canBeKey: Bool { keyPosition != nil }
+
+  var canBeginValue: Bool {
+    switch kind {
+    case .mappingValue, .comma, .flowMappingEnd, .flowSequenceEnd: false
+    default: !isAtDocumentEnd
     }
   }
 
-  mutating func skipWhitespace() {
-    while !isAtEnd && currentKind == .whitespace {
-      advance()
-    }
+  /// Whether a key with its colon stands here.
+  var isAtKey: Bool {
+    guard let i = keyPosition, tokens[i + 1].token.kind == .mappingValue else { return false }
+    let range = tokens[i].token.range
+    return isInBraces || !tokens[i + 1].isFirst && range.start.line == range.end.line
   }
 
-  /// Skips a flow collection with everything in it. Does nothing at any other token.
-  mutating func skipFlowCollection() {
-    guard currentKind == .flowSequenceStart || currentKind == .flowMappingStart else { return }
+  /// The range from the token at `first` to the last one that was read.
+  func range(from first: Int) -> SourceRange {
+    let end = tokens[position - 1].token.range.end
+    return SourceRange(start: position > first ? tokens[first].token.range.start : end, end: end)
+  }
+
+  mutating func report(_ code: YamlDiagnosticCode, _ message: String, at range: SourceRange? = nil) {
+    diagnostics.append(.error(message, at: range ?? token.range, code: code.rawValue))
+  }
+
+  mutating func reportUnexpected(_ place: String) {
+    let name = kind == .eof ? "end of input" : "'\(token.literal.prefix(30).prefix { !$0.isNewline })'"
+    report(.unexpectedToken, "Unexpected \(name) \(place)")
+  }
+
+  mutating func advance() { position += 1 }
+
+  /// Goes behind the token, or behind the brackets that begin here.
+  mutating func skip() {
     var open = 0
     repeat {
-      if currentKind == .flowSequenceStart || currentKind == .flowMappingStart { open += 1 }
-      if currentKind == .flowSequenceEnd || currentKind == .flowMappingEnd { open -= 1 }
+      if kind == .flowSequenceStart || kind == .flowMappingStart { open += 1 }
+      if kind == .flowSequenceEnd || kind == .flowMappingEnd { open -= 1 }
       advance()
-    } while open > 0 && !isAtEnd
+    } while open > 0 && !isAtDocumentEnd
+  }
+
+  /// Goes to the next line.
+  mutating func skipLine() {
+    repeat { skip() } while !isFirst && !isAtDocumentEnd
   }
 }
 
-// MARK: - Document Parsing
+// MARK: - Documents
 
 extension YamlParser {
-  func parseDocuments(_ state: inout YamlParserState) -> [YamlDocument] {
+  private func parseDocuments(_ state: inout YamlParserState) -> [YamlDocument] {
     var documents: [YamlDocument] = []
-    state.skipTrivia()
-
-    while !state.isAtEnd {
-      // Check for explicit document start
-      if state.currentKind == .documentStart {
+    var isReported = false
+    while state.kind != .eof {
+      if state.isAtDocumentEnd { isReported = false }
+      if state.kind == .documentEnd {
         state.advance()
-        state.skipTrivia()
-      }
-
-      let start = state.currentToken.range.start
-      state.anchors = [:] // Reset anchors per document
-
-      let value = parseValue(&state)
-      let end = state.currentToken.range.start
-
-      documents.append(YamlDocument(
-        value: value,
-        range: SourceRange(start: start, end: end)
-      ))
-
-      state.skipTrivia()
-
-      // Check for document end or next document start
-      if state.currentKind == .documentEnd {
-        state.advance()
-        state.skipTrivia()
-      }
-
-      // If we hit another document start, continue the loop
-      if state.currentKind == .documentStart {
+        endLine(&state, behind: "the end of the document")
         continue
       }
+      if state.kind == .documentStart { state.advance() }
 
-      // If nothing consumed and not at end, skip to avoid infinite loop
-      if !state.isAtEnd && state.currentToken.range.start == start {
-        state.advance()
-        state.skipTrivia()
+      state.anchors = [:] // Reset anchors per document
+      let first = state.position
+      let value = parseValue(&state, at: -1, .document)
+      documents.append(YamlDocument(value: value, range: state.range(from: first)))
+
+      // What stands below the value becomes a document of its own. However many there are, they give one error.
+      if !state.isAtDocumentEnd {
+        if !isReported { state.reportUnexpected("after the document, expected '---'") }
+        isReported = true
+        while !state.canBeginValue && !state.isAtDocumentEnd { state.skipLine() }
       }
     }
-
     return documents
   }
 
-  // MARK: - Value Parsing
+  // MARK: - Values
 
-  func parseValue(_ state: inout YamlParserState) -> YamlValue {
-    state.skipTrivia()
-    guard !state.isAtEnd else { return .null }
-
-    if state.depth >= Self.maxDepth {
-      state.diagnostics.append(.error(
-        "Nesting depth exceeds maximum of \(Self.maxDepth)",
-        at: state.currentToken.range,
-        code: YamlDiagnosticCode.depthLimitExceeded.rawValue
-      ))
-      state.skipFlowCollection()
+  /// The value of a document, or of the key or list entry at `column`. Null if there is none.
+  private func parseValue(_ state: inout YamlParserState, at column: Int, _ context: YamlParserState.Context) -> YamlValue {
+    guard state.hasValue(at: column, context) else { return .null }
+    guard state.depth < Self.maxDepth else {
+      reportDepth(&state)
+      repeat { state.skipLine() } while state.hasValue(at: column, context)
       return .null
     }
 
-    switch state.currentKind {
-    case .flowMappingStart:
-      return parseFlowMapping(&state)
-    case .flowSequenceStart:
-      return parseFlowSequence(&state)
-    case .anchor:
-      return parseAnchoredValue(&state)
-    case .alias:
-      return parseAlias(&state)
-    case .sequenceEntry:
-      return parseBlockSequence(&state)
-    case .literalBlockScalar, .foldedBlockScalar:
-      return parseBlockScalar(&state)
-    case .plainScalar, .singleQuotedScalar, .doubleQuotedScalar:
-      // Could be a mapping key or just a scalar
-      return parseScalarOrMapping(&state)
+    // Anchors in the line of a key belong to the key.
+    var names: [String] = []
+    while state.kind == .anchor && !state.isAtKey && state.hasValue(at: column, context) {
+      repeat { names.append(parseAnchor(&state)) } while state.kind == .anchor && !state.isFirst
+    }
+    let value = parseAnchored(&state, as: names) { state in
+      guard state.hasValue(at: column, context) else { return .null }
+      if state.kind == .sequenceEntry || state.isAtKey {
+        if !state.isFirst && (context != .entry || !names.isEmpty) { state.reportUnexpected("here, expected it on a line of its own") }
+        return state.kind == .sequenceEntry ? parseBlockSequence(&state, in: column) : parseBlockMapping(&state, in: column)
+      }
+      if let value = parseInlineValue(&state) { return value }
+      state.reportUnexpected("instead of a value")
+      state.skipLine()
+      return .null
+    }
+
+    endLine(&state, behind: "a value")
+    return value
+  }
+
+  /// Reports what else stands in the line.
+  private func endLine(_ state: inout YamlParserState, behind name: String) {
+    guard !state.isFirst && !state.isAtDocumentEnd else { return }
+    state.reportUnexpected("after \(name)")
+    state.skipLine()
+  }
+
+  /// A text, an alias or a flow collection. Nil if there is none.
+  private func parseInlineValue(_ state: inout YamlParserState) -> YamlValue? {
+    switch state.kind {
+    case .plainScalar, .singleQuotedScalar, .doubleQuotedScalar, .literalBlockScalar, .foldedBlockScalar:
+      return parseScalar(&state)
+    case .alias: return parseAlias(&state)
+    case .flowMappingStart: return parseFlowMapping(&state)
+    case .flowSequenceStart: return parseFlowSequence(&state)
+    default: return nil
+    }
+  }
+
+  private func parseScalar(_ state: inout YamlParserState) -> YamlValue {
+    let token = state.token
+    let text = token.stringValue ?? token.literal
+    state.advance()
+    switch token.kind {
+    case .singleQuotedScalar: return .scalar(text, .singleQuoted)
+    case .doubleQuotedScalar: return .scalar(text, .doubleQuoted)
+    case .literalBlockScalar: return .scalar(text, .literal)
+    case .foldedBlockScalar: return .scalar(text, .folded)
     default:
+      if isReserved(token) {
+        let start = token.range.start
+        let end = SourcePosition(offset: start.offset + 1, line: start.line, column: start.column + 1)
+        state.report(.unexpectedCharacter, "A plain text cannot begin with '\(text.prefix(1))'", at: SourceRange(start: start, end: end))
+      }
+      return ["~", "null", "Null", "NULL"].contains(text) ? .null : .scalar(text, .plain)
+    }
+  }
+
+  /// Whether a plain text begins with a sign that YAML keeps for something else.
+  private func isReserved(_ token: YamlToken) -> Bool {
+    switch token.literal.utf8.first {
+    case UInt8(ascii: "|"), UInt8(ascii: ">"), UInt8(ascii: "&"), UInt8(ascii: "*"), UInt8(ascii: "@"), UInt8(ascii: "`"), UInt8(ascii: ","): true
+    // At the beginning of a line it is a directive. Those are read as a text.
+    case UInt8(ascii: "%"): token.range.start.column > 0
+    // A list with "-" cannot stand in brackets.
+    case UInt8(ascii: "-"): token.literal.utf8.dropFirst().first.map { " \t\r\n".utf8.contains($0) } == true
+    default: false
+    }
+  }
+
+  private func reportDepth(_ state: inout YamlParserState) {
+    state.report(.depthLimitExceeded, "Nesting depth exceeds maximum of \(Self.maxDepth)")
+  }
+
+  // MARK: - Block collections
+
+  /// `parent` is the column of the collection around this one.
+  private func parseBlockMapping(_ state: inout YamlParserState, in parent: Int) -> YamlValue {
+    state.depth += 1
+    defer { state.depth -= 1 }
+
+    var pairs: [(key: String, value: YamlValue)] = []
+    let column = state.column
+    repeat {
+      if !state.isAtKey { state.report(.expectedMappingValue, "Expected ':' after a key") }
+      let key = parseKey(&state)
+      if state.kind == .mappingValue { state.advance() }
+      pairs.append((key: key, value: parseValue(&state, at: column, .value)))
+    } while goToEntry(&state, at: column, in: parent, of: "block mapping") { $0.canBeKey }
+    return .mapping(pairs)
+  }
+
+  private func parseBlockSequence(_ state: inout YamlParserState, in parent: Int) -> YamlValue {
+    state.depth += 1
+    defer { state.depth -= 1 }
+
+    var items: [YamlValue] = []
+    let column = state.column
+    repeat {
+      state.advance() // skip -
+      items.append(parseValue(&state, at: column, .entry))
+    } while goToEntry(&state, at: column, in: parent, of: "block sequence") { $0.kind == .sequenceEntry }
+    return .sequence(items)
+  }
+
+  /// Goes to the next entry of the collection at `column`. False if there is none.
+  /// Lines that do not fit are left out. However many there are, they give one error.
+  private func goToEntry(
+    _ state: inout YamlParserState, at column: Int, in parent: Int, of name: String, isEntry: (YamlParserState) -> Bool
+  ) -> Bool {
+    var isReported = false
+    while !state.isAtDocumentEnd && state.column >= column {
+      if state.column == column {
+        if isEntry(state) { return true }
+        // A list right below its key ends with the next key.
+        if parent == column { return false }
+      }
+      if !isReported {
+        if state.column > column {
+          state.report(.invalidIndentation, "Unexpected indentation in \(name)")
+        } else {
+          state.reportUnexpected("in \(name)")
+        }
+      }
+      isReported = true
+      state.skipLine()
+    }
+    return false
+  }
+
+  /// The text of the key that stands here.
+  private func parseKey(_ state: inout YamlParserState) -> String {
+    var names: [String] = []
+    while state.kind == .anchor { names.append(parseAnchor(&state)) }
+
+    let token = state.token
+    var text = token.stringValue ?? token.literal
+    _ = parseAnchored(&state, as: names) { state in
+      guard token.kind == .alias else { return parseScalar(&state) }
+      let value = parseAlias(&state)
+      if case .alias(_, .scalar(let resolved, _)) = value {
+        text = resolved
+      } else {
+        text = token.literal
+        if case .alias = value { state.report(.unexpectedToken, "Alias \(token.literal) is no text, so it cannot be a key", at: token.range) }
+      }
+      return value
+    }
+    return text
+  }
+
+  // MARK: - Flow collections
+
+  private func parseFlowMapping(_ state: inout YamlParserState) -> YamlValue {
+    var pairs: [(key: String, value: YamlValue)] = []
+    parseFlowCollection(&state, until: .flowMappingEnd, of: "flow mapping") { state in
+      guard state.canBeKey else { return false }
+      pairs.append(parseFlowPair(&state))
+      return true
+    }
+    return .mapping(pairs)
+  }
+
+  private func parseFlowSequence(_ state: inout YamlParserState) -> YamlValue {
+    var items: [YamlValue] = []
+    parseFlowCollection(&state, until: .flowSequenceEnd, of: "flow sequence") { state in
+      if state.isAtKey {
+        // In [a: 1], the pair is a mapping of its own.
+        state.depth += 1
+        items.append(.mapping([parseFlowPair(&state)]))
+        state.depth -= 1
+      } else if let item = parseFlowValue(&state) {
+        items.append(item)
+      } else {
+        return false
+      }
+      return true
+    }
+    return .sequence(items)
+  }
+
+  /// Reads a flow collection. `parseEntry` reads one entry, and returns false if none can begin there.
+  /// Only the first mistake gives an error, as the next ones can come from it.
+  private func parseFlowCollection(
+    _ state: inout YamlParserState, until end: YamlTokenKind, of name: String, parseEntry: (inout YamlParserState) -> Bool
+  ) {
+    state.depth += 1
+    state.brackets.append(end)
+    defer {
+      state.depth -= 1
+      state.brackets.removeLast()
+    }
+    var isReported = false
+    func report(_ state: inout YamlParserState) {
+      if !isReported { state.reportUnexpected("in \(name)") }
+      isReported = true
+    }
+
+    state.advance() // skip the opening bracket
+    var isBehindEntry = false
+    while state.kind != end {
+      if state.isAtDocumentEnd || state.brackets.contains(state.kind) {
+        report(&state) // The closing bracket is missing.
+        return
+      }
+      if state.kind == .comma {
+        if !isBehindEntry { report(&state) }
+        isBehindEntry = false
+        state.advance()
+        continue
+      }
+      if isBehindEntry { report(&state) } // The comma is missing.
+      isBehindEntry = parseEntry(&state)
+      if !isBehindEntry {
+        report(&state)
+        repeat { state.skip() } while !state.isAtDocumentEnd && ![.comma, .flowMappingEnd, .flowSequenceEnd].contains(state.kind)
+      }
+    }
+    state.advance()
+  }
+
+  private func parseFlowPair(_ state: inout YamlParserState) -> (key: String, value: YamlValue) {
+    let key = parseKey(&state)
+    guard state.kind == .mappingValue else { return (key, .null) }
+    state.advance()
+    return (key, parseFlowValue(&state) ?? .null)
+  }
+
+  /// A value in brackets. Nil if none can begin here.
+  private func parseFlowValue(_ state: inout YamlParserState) -> YamlValue? {
+    guard state.canBeginValue else { return nil }
+    guard state.depth < Self.maxDepth else {
+      reportDepth(&state)
+      state.skip()
       return .null
     }
-  }
-
-  // MARK: - Scalar or Mapping
-
-  func parseScalarOrMapping(_ state: inout YamlParserState) -> YamlValue {
-    let scalarToken = state.currentToken
-    let scalarValue = resolveScalar(scalarToken)
-    let keyText = scalarToken.stringValue ?? scalarToken.literal
-    state.advance()
-
-    // Skip whitespace to check for mapping value indicator
-    state.skipWhitespace()
-
-    if state.currentKind == .mappingValue {
-      // This is a mapping — parse the rest as block mapping starting with this key
-      return parseBlockMappingFromFirstKey(keyText, firstKeyToken: scalarToken, state: &state)
-    }
-
-    return scalarValue
-  }
-
-  func parseBlockMappingFromFirstKey(_ firstKey: String, firstKeyToken: YamlToken, state: inout YamlParserState) -> YamlValue {
-    state.depth += 1
-    defer { state.depth -= 1 }
-
-    var pairs: [(key: String, value: YamlValue)] = []
-    let keyColumn = firstKeyToken.range.start.column
-
-    // Parse first key's value
-    state.advance() // skip :
-    state.skipWhitespace()
-
-    let firstValue: YamlValue
-    if state.currentKind == .newline || state.isAtEnd || state.currentKind == .comment {
-      state.skipTrivia()
-      firstValue = parseValue(state: &state)
-    } else {
-      firstValue = parseValue(&state)
-    }
-    pairs.append((key: firstKey, value: firstValue))
-
-    // Parse remaining keys at the same indentation level
-    while !state.isAtEnd {
-      state.skipTrivia()
-
-      guard !state.isAtEnd else { break }
-
-      // Check if we're still at the same or greater indentation
-      let currentCol = state.currentToken.range.start.column
-      if currentCol < keyColumn { break }
-      if currentCol != keyColumn { break }
-
-      // Must be a scalar (key) followed by :
-      guard state.currentKind == .plainScalar || state.currentKind == .singleQuotedScalar || state.currentKind == .doubleQuotedScalar else {
-        break
-      }
-
-      let keyToken = state.currentToken
-      let key = keyToken.stringValue ?? keyToken.literal
-      state.advance()
-      state.skipWhitespace()
-
-      guard state.currentKind == .mappingValue else {
-        // Not a mapping entry — this scalar is standalone, back out
-        break
-      }
-
-      state.advance() // skip :
-      state.skipWhitespace()
-
-      let value: YamlValue
-      if state.currentKind == .newline || state.isAtEnd || state.currentKind == .comment {
-        state.skipTrivia()
-        value = parseValue(state: &state)
-      } else {
-        value = parseValue(&state)
-      }
-
-      pairs.append((key: key, value: value))
-    }
-
-    return .mapping(pairs)
-  }
-
-  // MARK: - Block Sequence
-
-  func parseBlockSequence(_ state: inout YamlParserState) -> YamlValue {
-    state.depth += 1
-    defer { state.depth -= 1 }
-
-    var items: [YamlValue] = []
-    let entryColumn = state.currentToken.range.start.column
-
-    while !state.isAtEnd && state.currentKind == .sequenceEntry {
-      let currentCol = state.currentToken.range.start.column
-      if currentCol != entryColumn { break }
-
-      state.advance() // skip -
-      state.skipWhitespace()
-
-      let item = parseValue(&state)
-      items.append(item)
-
-      state.skipTrivia()
-    }
-
-    return .sequence(items)
-  }
-
-  // MARK: - Flow Collections
-
-  func parseFlowMapping(_ state: inout YamlParserState) -> YamlValue {
-    state.depth += 1
-    defer { state.depth -= 1 }
-
-    state.advance() // skip {
-    state.skipTrivia()
-
-    var pairs: [(key: String, value: YamlValue)] = []
-
-    while !state.isAtEnd && state.currentKind != .flowMappingEnd {
-      // Parse key
-      let keyToken = state.currentToken
-      let key = keyToken.stringValue ?? keyToken.literal
-      state.advance()
-      state.skipTrivia()
-
-      // Expect :
-      var value: YamlValue = .null
-      if state.currentKind == .mappingValue {
-        state.advance()
-        state.skipTrivia()
-        value = parseValue(&state)
-        state.skipTrivia()
-      }
-
-      pairs.append((key: key, value: value))
-
-      if state.currentKind == .comma {
-        state.advance()
-        state.skipTrivia()
-      }
-    }
-
-    if state.currentKind == .flowMappingEnd {
-      state.advance()
-    }
-
-    return .mapping(pairs)
-  }
-
-  func parseFlowSequence(_ state: inout YamlParserState) -> YamlValue {
-    state.depth += 1
-    defer { state.depth -= 1 }
-
-    state.advance() // skip [
-    state.skipTrivia()
-
-    var items: [YamlValue] = []
-
-    while !state.isAtEnd && state.currentKind != .flowSequenceEnd {
-      let start = state.position
-      let item = parseValue(&state)
-      state.skipTrivia()
-
-      if state.currentKind == .comma {
-        items.append(item)
-        state.advance()
-        state.skipTrivia()
-      } else if state.position > start {
-        items.append(item)
-      } else {
-        // Nothing here can start a value. Step over it, or this loop never ends.
-        if state.depth < Self.maxDepth {
-          state.diagnostics.append(.error(
-            "Unexpected '\(state.currentToken.literal)' in flow sequence",
-            at: state.currentToken.range,
-            code: YamlDiagnosticCode.unexpectedToken.rawValue
-          ))
-        } else {
-          items.append(item) // an over-deep value, already reported by `parseValue`
-        }
-        state.advance()
-        state.skipTrivia()
-        if state.currentKind == .comma {
-          state.advance()
-          state.skipTrivia()
-        }
-      }
-    }
-
-    if state.currentKind == .flowSequenceEnd {
-      state.advance()
-    }
-
-    return .sequence(items)
-  }
-
-  // MARK: - Block Scalars
-
-  func parseBlockScalar(_ state: inout YamlParserState) -> YamlValue {
-    let token = state.currentToken
-    let style: YamlValue.ScalarStyle = token.kind == .literalBlockScalar ? .literal : .folded
-    let value = token.stringValue ?? ""
-    state.advance()
-    return .scalar(value, style)
+    var names: [String] = []
+    while state.kind == .anchor { names.append(parseAnchor(&state)) }
+    return parseAnchored(&state, as: names) { parseInlineValue(&$0) ?? .null }
   }
 
   // MARK: - Anchors and Aliases
 
-  func parseAnchoredValue(_ state: inout YamlParserState) -> YamlValue {
-    // A value may have several anchors. They are read in a loop, so their number costs no stack.
-    var names: [String] = []
-    while state.currentKind == .anchor {
-      names.append(state.currentToken.stringValue ?? "")
-      state.advance()
-      state.skipTrivia()
-    }
+  private func parseAnchor(_ state: inout YamlParserState) -> String {
+    defer { state.advance() }
+    return state.token.stringValue ?? ""
+  }
 
+  /// Reads a value, and keeps it for its anchors. There can be any number of them.
+  private func parseAnchored(_ state: inout YamlParserState, as names: [String], parse: (inout YamlParserState) -> YamlValue) -> YamlValue {
     let outerDeepest = state.deepest
     state.deepest = state.depth
-    let value = parseValue(&state)
+    let value = parse(&state)
     for name in names { state.anchors[name] = (value, levels: state.deepest - state.depth) }
     state.deepest = max(state.deepest, outerDeepest)
     return value
   }
 
-  func parseAlias(_ state: inout YamlParserState) -> YamlValue {
-    let aliasName = state.currentToken.stringValue ?? ""
-    let aliasRange = state.currentToken.range
+  private func parseAlias(_ state: inout YamlParserState) -> YamlValue {
+    let name = state.token.stringValue ?? ""
+    let range = state.token.range
     state.advance()
-    if let (resolved, levels) = state.anchors[aliasName] {
-      let depth = state.depth + 1 + levels
-      guard depth <= Self.maxResolvedDepth else {
-        state.diagnostics.append(.error(
-          "Alias *\(aliasName) makes the document more than \(Self.maxResolvedDepth) levels deep",
-          at: aliasRange,
-          code: YamlDiagnosticCode.depthLimitExceeded.rawValue
-        ))
-        return .null
-      }
-      state.deepest = max(state.deepest, depth)
-      return .alias(name: aliasName, resolved: resolved)
+    guard let (resolved, levels) = state.anchors[name] else {
+      state.report(.undefinedAlias, "Undefined alias: *\(name)", at: range)
+      return .null
     }
-    state.diagnostics.append(.error(
-      "Undefined alias: *\(aliasName)",
-      at: state.currentToken.range,
-      code: YamlDiagnosticCode.undefinedAlias.rawValue
-    ))
-    return .null
-  }
-
-  // MARK: - Scalar Resolution
-
-  func resolveScalar(_ token: YamlToken) -> YamlValue {
-    let text = token.stringValue ?? token.literal
-
-    switch token.kind {
-    case .singleQuotedScalar:
-      return .scalar(text, .singleQuoted)
-    case .doubleQuotedScalar:
-      return .scalar(text, .doubleQuoted)
-    case .plainScalar:
-      // Resolve null
-      let trimmed = text.trimmingCharacters(in: .whitespaces)
-      if trimmed.isEmpty || trimmed == "~" || trimmed == "null" || trimmed == "Null" || trimmed == "NULL" {
-        return .null
-      }
-      return .scalar(trimmed, .plain)
-    default:
-      return .scalar(text, .plain)
+    let depth = state.depth + 1 + levels
+    guard depth <= Self.maxResolvedDepth else {
+      state.report(.depthLimitExceeded, "Alias *\(name) makes the document more than \(Self.maxResolvedDepth) levels deep", at: range)
+      return .null
     }
-  }
-
-  // MARK: - Indented Value
-
-  /// Parse a value that is expected at a greater indentation level (for mapping values on the next line).
-  func parseValue(state: inout YamlParserState) -> YamlValue {
-    parseValue(&state)
+    state.deepest = depth
+    return .alias(name: name, resolved: resolved)
   }
 }

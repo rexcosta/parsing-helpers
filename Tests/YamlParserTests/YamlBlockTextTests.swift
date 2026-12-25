@@ -52,6 +52,14 @@ struct YamlBlockTextTests {
     #expect(YamlParser().parse("|\nx\n--- >\ny\nz\n...\n").value?.map(\.value) == [.scalar("x\n", .literal), .scalar("y z\n", .folded)])
   }
 
+  @Test("L-13: also in a block text, the tokens are the whole source")
+  func literals() {
+    for source in ["- a: |\n    x\n  b: 1\n", "- >+ # note\n  x\n\n \n - y\n", "| : a\n|x: 1", "a: |2 x\n  y"] {
+      #expect(YamlParser().tokenize(source).map(\.literal).joined() == source)
+    }
+    #expect(YamlParser().tokenize("| : a").compactMap(\.stringValue) == ["|", "a"]) // not a block text
+  }
+
   // MARK: - The lines
 
   @Test("L-32: > joins lines, but not those that begin with a blank")
@@ -109,6 +117,38 @@ struct YamlBlockTextTests {
   }
 
   // MARK: - Mistakes
+
+  @Test("PR-09: what cannot begin a text is read as it stands, with an error", arguments: [
+    "|x", "|0", "|10", "|--", "|1-1", ">=1.2", "> x", "|- x", "@x", "`x`", ",x", "%x", "* x", "& x", "*", "&", "&#x",
+  ])
+  func reservedCharacters(text: String) {
+    let result = YamlParser().parse("- a\n- \(text)\n  y\n- b")
+    #expect(result.value?.map(\.value) == [.sequence([.scalar("a", .plain), .scalar("\(text) y", .plain), .scalar("b", .plain)])])
+    #expect(result.diagnostics.map(\.code) == [YamlDiagnosticCode.unexpectedCharacter.rawValue])
+    #expect(result.diagnostics.map(\.severity) == [.error])
+    #expect(result.diagnostics.all.first?.range == SourceRange(start: SourcePosition(offset: 6, line: 1, column: 2), end: SourcePosition(offset: 7, line: 1, column: 3)))
+  }
+
+  @Test("PR-09: there are no block texts and no lists with - in brackets")
+  func inBrackets() {
+    let result = YamlParser().parse("[|, >\n  x, |-\n, - y, -, -1, &]")
+    #expect(result.value?.map(\.value) == [.sequence(["|", "> x", "|-", "- y", "-", "-1", "&"].map { .scalar($0, .plain) })])
+    #expect(result.diagnostics.map(\.code) == Array(repeating: YamlDiagnosticCode.unexpectedCharacter.rawValue, count: 5))
+  }
+
+  @Test("PR-09: signs that may begin a text if something stands right behind them, and % at the beginning of a line")
+  func allowedSigns() {
+    #expect(texts("- -[x]\n- -,\n- -x\n- :x\n- ?x\n- x|\n- x, y\n- [-x, -1]") == ["-[x]", "-,", "-x", ":x", "?x", "x|", "x, y", nil])
+    #expect(value("%x") == .scalar("%x", .plain))
+  }
+
+  @Test("Example 8.3 of the specification: an empty line that is too long, a line that is indented less, and one less than the number says")
+  func wrongIndentation() {
+    let result = YamlParser().parse("- |\n  \n text\n- >\n  text\n text\n- |2\n text\n")
+    #expect(result.value?.map(\.value) == [.sequence([.scalar("\ntext\n", .literal), .scalar("text\n", .folded), .scalar("", .literal)])])
+    #expect(result.diagnostics.map(\.code) == Array(repeating: YamlDiagnosticCode.invalidIndentation.rawValue, count: 3))
+    #expect(result.diagnostics.map(\.range.start.line) == [1, 5, 7])
+  }
 
   @Test("LR-03: an empty line before a text may not be longer than the indentation of the text")
   func longEmptyLine() {

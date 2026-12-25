@@ -8,7 +8,7 @@ import YamlParser
 @Suite("YamlParser file reading")
 struct YamlFileTests {
 
-  private let plainSource = "key: value\n"
+  private let plainSource = "key: Zoë 👍\n"
 
   private func temporaryFile(_ bytes: [UInt8]) throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).yaml")
@@ -33,13 +33,14 @@ struct YamlFileTests {
     #expect(!result.hasErrors)
   }
 
-  @Test("A UTF-16 LE file with a BOM parses like the plain source")
-  func parseFile_utf16LEWithBOM_parsesLikePlainSource() throws {
-    let utf16LE = plainSource.utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }
-    let url = try temporaryFile([0xFF, 0xFE] + utf16LE)
+  @Test("A UTF-16 file with a BOM parses like the plain source", arguments: [false, true])
+  func parseFile_utf16WithBOM_parsesLikePlainSource(isBigEndian: Bool) throws {
+    let bytes = "\u{FEFF}\(plainSource)".utf16.flatMap { isBigEndian ? [UInt8($0 >> 8), UInt8($0 & 0xFF)] : [UInt8($0 & 0xFF), UInt8($0 >> 8)] }
+    let url = try temporaryFile(bytes)
     defer { try? FileManager.default.removeItem(at: url) }
     let result = try YamlParser().parseFile(at: url)
     #expect(result.value == YamlParser().parse(plainSource).value)
+    #expect(!result.hasErrors)
   }
 
   @Test("Invalid UTF-8 bytes throw SourceFileError.invalidEncoding")

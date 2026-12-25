@@ -56,6 +56,31 @@ struct YamlScalarTests {
     #expect(result.diagnostics.all.first?.range.start.column == 6)
   }
 
+  @Test("L-28: codes that only look like two halves of a character", arguments: [#"\ud83dxude00"#, #"\ud83d\Ude00"#, #"\U0040D7C0\uDC00"#])
+  func halves(escapes: String) {
+    let result = YamlParser().parse("\"\(escapes)-\"")
+    #expect(result.value?.first?.value == .scalar("\(escapes)-", .doubleQuoted))
+    #expect(Set(result.diagnostics.map(\.code)) == [YamlDiagnosticCode.invalidEscapeSequence.rawValue])
+  }
+
+  @Test("L-28: the message has the whole character")
+  func messagesOfEscapes() {
+    #expect(YamlParser().parse(#""\q \é \👍 \x4""#).diagnostics.map(\.message) == [#"\q"#, #"\é"#, #"\👍"#, #"\x"#].map { "Invalid escape sequence '\($0)'" })
+  }
+
+  @Test("L-24, L-26: only double quotes have escapes, and only single quotes are doubled")
+  func quotes() {
+    #expect(value(#"'C:\new'"#) == .scalar(#"C:\new"#, .singleQuoted))
+    #expect(YamlParser().parse(#"a: "b""c""#).diagnostics.map(\.code) == [YamlDiagnosticCode.unexpectedToken.rawValue])
+  }
+
+  @Test("LR-02: a text can end anywhere, also inside of an escape", arguments: ["\\", #"\x"#, #"\u12"#, #"\ud83d"#, #"\ud83d\"#, #"\ud83d\u"#])
+  func endInAnEscape(end: String) {
+    let result = YamlParser().parse("\"a\(end)")
+    #expect(result.value?.first?.value == .scalar("a\(end)", .doubleQuoted))
+    #expect(result.diagnostics.map(\.code).last == YamlDiagnosticCode.unterminatedString.rawValue)
+  }
+
   // MARK: - Several lines
 
   private func text(_ source: String, sourceLocation: SourceLocation = #_sourceLocation) -> String? {
@@ -117,6 +142,7 @@ struct YamlScalarTests {
     #expect(texts("- one\n  two:") == ["one", "two"])
     #expect(texts("{a: one\n two: three}") == ["a", "one", "two", "three"])
     #expect(YamlParser().parse("one\n---\ntwo\n...").value?.map(\.value) == [.scalar("one", .plain), .scalar("two", .plain)])
+    #expect(value("aaa\n+++") == .scalar("aaa +++", .plain))
   }
 
   @Test("L-04, L-23: in brackets, their signs end a plain text, and a colon before one of them is no part of it")
@@ -131,6 +157,8 @@ struct YamlScalarTests {
   @Test("L-05: in brackets, a colon with a text behind it belongs to the text, but not behind quotes or brackets")
   func colonInBrackets() {
     #expect(value("[:a, b:c, {d: :e}]") == .sequence([.scalar(":a", .plain), .scalar("b:c", .plain), .mapping([("d", .scalar(":e", .plain))])]))
+    #expect(value("{\"a\"\n:1, 'b' # note\n  :2, \"c\": 3}") ==
+      .mapping([("a", .scalar("1", .plain)), ("b", .scalar("2", .plain)), ("c", .scalar("3", .plain))]))
     #expect(value("{\"a\":1, 'b' :2, \"c\": 3}") == .mapping([("a", .scalar("1", .plain)), ("b", .scalar("2", .plain)), ("c", .scalar("3", .plain))]))
     #expect(YamlParser().tokenize("{[a]:b, {c}:d, e: 'f', :g}").filter { $0.kind == .mappingValue }.map(\.range.start.column) == [4, 11, 16])
   }
@@ -141,6 +169,7 @@ struct YamlScalarTests {
       let result = YamlParser().parse("a: \(quote)one\n  two\n\n---\nb")
       #expect(result.value?.map(\.value) == [.mapping([("a", .scalar("one two", quote == "'" ? .singleQuoted : .doubleQuoted))]), .scalar("b", .plain)])
       #expect(result.diagnostics.map(\.code) == [YamlDiagnosticCode.unterminatedString.rawValue])
+      #expect(YamlParser().parse("\(quote)one\n  two \n ").value?.first?.value == .scalar("one two", quote == "'" ? .singleQuoted : .doubleQuoted))
       #expect(value("\(quote)one\n  ---\n ...\(quote)") == .scalar("one --- ...", quote == "'" ? .singleQuoted : .doubleQuoted))
     }
   }
@@ -157,6 +186,6 @@ struct YamlScalarTests {
       #expect(token.range.start == index.position(at: token.range.start.offset))
       #expect(token.range.end.offset == token.range.start.offset + token.literal.utf8.count)
     }
-    #expect(value("a: 1\rb: 2\r\rc: 3") == .mapping([("a", .scalar("1", .plain)), ("b", .scalar("2", .plain)), ("c", .scalar("3", .plain))]))
+    #expect(value("a: 1\rb: 2\r\rc: 3\r") == .mapping([("a", .scalar("1", .plain)), ("b", .scalar("2", .plain)), ("c", .scalar("3", .plain))]))
   }
 }

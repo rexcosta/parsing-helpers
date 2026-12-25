@@ -57,7 +57,7 @@
 |----|----------|
 | L-40 | Anchor `&name` produces an `.anchor` token with `stringValue` equal to `name` (without the `&` prefix) |
 | L-41 | Alias `*name` produces an `.alias` token with `stringValue` equal to `name` (without the `*` prefix) |
-| L-42 | Anchor/alias names stop at whitespace, `,`, `}`, `]`, `:`, `#` |
+| L-42 | Anchor/alias names stop at whitespace, `,`, `[`, `]`, `{`, `}`, `:`, `#`. Without a name, `&` and `*` are part of a plain scalar |
 | L-43 | Comment `# text` produces a `.comment` token containing the full comment text including `#` |
 | L-44 | Comments extend to end of line but do not consume the newline |
 
@@ -93,6 +93,7 @@
 | P-14 | A block mapping containing a block sequence as a value parses the sequence as the value |
 | P-15 | A block sequence containing block mappings parses each mapping as a sequence item |
 | P-16 | Indentation determines nesting — items at the same column are siblings, items at greater indentation are children |
+| P-17 | A value stands behind the `:` or the `-` that it belongs to, or below it and farther to the right than the key or the `-`. Only a block sequence may begin right below its key, in the same column. Without a value it is `.null` |
 
 ## 8. Parser — Flow Collections
 
@@ -104,6 +105,7 @@
 | P-23 | Empty flow mapping `{}` parses to `.mapping([])` |
 | P-24 | Empty flow sequence `[]` parses to `.sequence([])` |
 | P-25 | Trailing comma in flow collection `[1, 2,]` does not produce an error |
+| P-26 | A key without a value (`{a, b: }`) has the value `.null`. An entry `a: 1` of a flow sequence is a mapping with this pair, if the key and its `:` stand in one line |
 
 ## 9. Parser — Multi-Document
 
@@ -113,6 +115,8 @@
 | P-31 | Multiple documents separated by `---` produce multiple `YamlDocument` entries |
 | P-32 | Document end marker `...` terminates the current document |
 | P-33 | Anchors are scoped per document — an anchor defined in document 1 is not available in document 2 |
+| P-34 | Each `---` begins a document. If nothing follows, its value is `.null`. `...` alone is no document, nor is a comment: a text with nothing else gives an empty list |
+| P-35 | The `range` of a document goes from its first to its last token, without the blanks and comments around it |
 
 ## 10. Parser — Anchors and Aliases
 
@@ -122,6 +126,7 @@
 | P-41 | An alias `*name` resolves to the value stored by the corresponding anchor |
 | P-42 | An undefined alias produces an error diagnostic with code `undefinedAlias` and resolves to `.null` |
 | P-43 | Anchors can be attached to any value type (scalars, mappings, sequences) |
+| P-44 | An anchor before a key, in its line, belongs to the key: in `&x a: 1` it is that of `a`. In a line above, it belongs to the whole mapping. An alias of a scalar can be a key. Any other alias as a key produces an error diagnostic, and the key is its text (`*x`) |
 
 ## 11. Parser — Error Handling
 
@@ -129,8 +134,13 @@
 |----|----------|
 | PR-01 | Empty or whitespace-only input returns an empty document list with an info diagnostic with code `emptyInput` |
 | PR-02 | Nesting depth exceeding 64 levels produces an error diagnostic with code `depthLimitExceeded` and returns `.null` for the over-deep value |
-| PR-03 | A token that cannot start a value inside a flow sequence produces one error diagnostic with code `unexpectedToken` and is skipped; the items around it are kept |
+| PR-03 | A mistake inside a flow collection produces an error diagnostic with code `unexpectedToken`: a missing comma or closing bracket, two commas in a row, a token that cannot begin an entry. The entries around it are kept. Only the first mistake of each collection is reported, as further ones can follow from it |
 | PR-04 | An alias whose value would make the document more than 512 levels deep produces an error diagnostic with code `depthLimitExceeded` and resolves to `.null` |
+| PR-05 | What stands behind a value in its line and does not belong to it produces an error diagnostic with code `unexpectedToken`, and is left out up to the end of the line. A block collection that begins in the line of its key (`a: b: c`, `a: - b`) or of a `---` produces this error too, but is read |
+| PR-06 | A line that belongs to no entry of the block collection around it is left out: one that is indented farther than the entries produces an error diagnostic with code `invalidIndentation`, one of another kind (`- x` between keys, or a key between `-` entries) `unexpectedToken`. Several of them in a row produce one error, and the entries behind them are read |
+| PR-07 | A key without a `:` in its line produces an error diagnostic with code `expectedMappingValue`. Its value is what stands below it and farther to the right or behind a `:`, or `.null` |
+| PR-08 | A value below a document without a `---` between them is a document of its own, and produces an error diagnostic with code `unexpectedToken`. Several of them in a row produce one error. Text behind `...` produces this error too, and is left out |
+| PR-09 | A plain scalar cannot begin with `@`, `` ` ``, `,`, `%` (except at the beginning of a line), with `&` or `*` without a name, with `|` or `>` that begins no block scalar, and inside a flow collection not with a `-` and a blank (`[- a]`). It is read as it stands, and produces an error diagnostic with code `unexpectedCharacter` |
 
 ## 12. API and Protocol Conformance
 
