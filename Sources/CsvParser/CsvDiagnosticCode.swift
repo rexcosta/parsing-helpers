@@ -16,4 +16,8 @@ public enum CsvDiagnosticCode: String, Sendable, Equatable, Codable {
   case nullRequiredField
   case fieldSizeLimitExceeded
   case intOverflow
+  case doubleOverflow
+  case invalidEncoding
+  case largeDetectionSample
+  case fileReadFailed
 }

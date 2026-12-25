@@ -98,7 +98,7 @@ final class CsvEncodingACTests: XCTestCase {
     }
 
     // MARK: - AC-ENC-008
-    /// Invalid byte sequences in the input cause the file reader to throw `invalidEncoding`.
+    /// Invalid byte sequences in the input produce a replacement character and a warning diagnostic.
     func test_AC_ENC_008_invalidByteSequences() throws {
         // Create a file with invalid UTF-8 byte sequence
         var data = Data("a,b\n".utf8)
@@ -109,19 +109,10 @@ final class CsvEncodingACTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempURL) }
 
         let parser = CsvParser(configuration: CsvConfiguration(delimiter: ",", hasHeaderRow: false))
-        // SourceFileReader detects 0xFF 0xFE as a UTF-16 LE BOM and attempts
-        // UTF-16 LE decoding of the remaining bytes, which fails → invalidEncoding.
-        XCTAssertThrowsError(try parser.parseFile(at: tempURL)) { error in
-            guard let csvError = error as? SourceFileError else {
-                XCTFail("Expected SourceFileError, got \(type(of: error))")
-                return
-            }
-            if case .invalidEncoding = csvError {
-                // expected
-            } else {
-                XCTFail("Expected invalidEncoding, got \(csvError)")
-            }
-        }
+        let doc = try parser.parseFile(at: tempURL)
+        XCTAssertEqual(doc.rows.map { $0.fields.map(\.value) }, [["a", "b"], ["\u{FFFD}\u{FFFD}", "d"]])
+        XCTAssertEqual(doc.diagnostics.map(\.severity), [.warning])
+        XCTAssertEqual(doc.diagnostics.map(\.code), [CsvDiagnosticCode.invalidEncoding.rawValue])
     }
 
     // MARK: - AC-ENC-009
