@@ -11,8 +11,16 @@ private let reservedWords: Set<String> = [
 private let clauseWords: Set<String> = reservedWords.union([
   "LIMIT", "OFFSET", "FETCH", "FOR", "MINUS", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "SET", "VALUES",
   "NOT", "EXISTS", "CASE", "END", "ASC", "DESC", "PRIMARY", "FOREIGN", "REFERENCES", "UNIQUE", "CHECK", "DEFAULT", "CONSTRAINT",
-  "NULL", "TRUE", "FALSE", "CAST", "WITH", "RETURNING",
+  "NULL", "TRUE", "FALSE", "CAST", "WITH", "RETURNING", "STRAIGHT_JOIN", "TABLESAMPLE",
 ])
+
+/// Words that go on with a query only if one of these words is the next one. Otherwise they are names.
+private let clausePairs: [String: Set<String>] = [
+  "OUTER": ["APPLY", "JOIN"], "USE": ["INDEX", "KEY"], "FORCE": ["INDEX", "KEY"], "IGNORE": ["INDEX", "KEY"], "INDEXED": ["BY"],
+]
+
+/// The same with a `(` as the next token.
+private let groupWords: Set<String> = ["PIVOT", "UNPIVOT", "PARTITION", "SAMPLE"]
 
 /// The clause words that can begin an operand. Others can too, but only as the name of a function: `LEFT(a, 1)`.
 private let operandWords: Set<String> = ["NOT", "CASE", "NULL", "TRUE", "FALSE"]
@@ -42,6 +50,8 @@ extension SqlParserState {
   private func beginsClause(at offset: Int) -> Bool {
     let word = word(at: offset)
     if word == "WINDOW" { return isWord("AS", at: offset + 2) } // Without a window behind it, it is a name.
+    if clausePairs[word]?.contains(self.word(at: offset + 1)) == true { return true }
+    if groupWords.contains(word) && kind(at: offset + 1) == .leftParen { return true }
     return clauseWords.contains(word) || isFirstInLine(at: offset) && statementWords.contains(word)
   }
 
@@ -97,15 +107,26 @@ extension SqlParserState {
   /// - Parameter description: What the name is for: "a table name".
   /// - Returns: Nil if no name stands here. This is reported.
   mutating func readName(_ description: String = "a name") -> String? {
-    var isText = false
-    if case .stringLiteral = currentKind { isText = true } // SQLite allows it, and `"users"` is a text in MySQL.
-    guard isName || isText, let first = readColumnName() else {
+    var name: String
+    switch currentKind {
+    case .namedParam where currentToken.text.hasPrefix("@"): name = advance().text // A table variable in SQL Server
+    case .stringLiteral(let text), .quotedIdentifier(let text): // SQLite allows a text, and `"users"` is one in MySQL.
+      name = quotedPart(text)
+      advance()
+    case _ where isName: name = advance().text
+    default:
       reportMissing(description)
       return nil
     }
-    var name = quotedPart(first)
-    while skip(.dot) { name += "." + quotedPart(readNameBehindDot(of: name)) }
-    return name
+    while true {
+      if skip(.dot) {
+        name += "." + quotedPart(readNameBehindDot(of: name))
+      } else if dialect == .oracle, case .namedParam = currentKind, lastEnd == start, currentToken.text.hasPrefix("@") {
+        name += advance().text // `employees@remote` is in another database.
+      } else {
+        return name
+      }
+    }
   }
 
   /// Reads the part behind the dot that was just consumed: any word, or nothing in `db..users`. A reserved word

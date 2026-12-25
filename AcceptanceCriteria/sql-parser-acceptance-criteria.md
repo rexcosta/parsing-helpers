@@ -102,8 +102,10 @@ The lexer MUST produce tokens of the following categories:
 
 #### DML (Data Manipulation Language)
 - `SELECT` — including `DISTINCT`, `ALL`, `TOP` (SQL Server), column aliases, `*`, qualified `table.*`
-- `FROM` — tables, subqueries, table-valued functions, `LATERAL` (PG), `CROSS APPLY`/`OUTER APPLY` (SQL Server)
-- `JOIN` — `INNER`, `LEFT`/`RIGHT`/`FULL OUTER`, `CROSS`, `NATURAL`, `SELF`, with `ON` or `USING`
+- `FROM` — tables, subqueries, table-valued functions, `LATERAL` (PG), `CROSS APPLY`/`OUTER APPLY` (SQL Server), with an alias and names for the columns (`AS t (a, b)`, `AS t (a int, b text)`)
+- `JOIN` — `INNER`, `LEFT`/`RIGHT`/`FULL OUTER`, `CROSS`, `NATURAL`, `SELF`, with `ON` or `USING`, and in parentheses. In `a JOIN b JOIN c ON x ON y`, the second condition belongs to the first join
+- A comma between tables is a `CROSS JOIN`. It binds less than a join, so `a, b JOIN c ON x` joins `a` with `b JOIN c`. Only in SQLite both go from left to right
+- Hints to the optimizer are read, but are not in the tree: `WITH (NOLOCK)`, `USE INDEX (a)`, `INDEXED BY a`, `INNER HASH JOIN`, and `ONLY` (PG)
 - `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` (with `ASC`/`DESC`/`NULLS FIRST`/`NULLS LAST`)
 - `LIMIT`/`OFFSET` (MySQL, PG, SQLite), `FETCH FIRST ... ROWS ONLY` (ANSI, Oracle, SQL Server)
 - `UNION`, `INTERSECT`, `EXCEPT` (with `ALL`/`DISTINCT`)
@@ -226,6 +228,7 @@ public enum DataType: Sendable, Equatable {
 - These words are names only in quotes: `SELECT`, `FROM`, `WHERE`, `GROUP`, `HAVING`, `ORDER`, `UNION`, `INTERSECT`, `EXCEPT`, `ON`, `AS`, `AND`, `OR`, `IN`, `IS`, `LIKE`, `BETWEEN`, `WHEN`, `THEN`, `ELSE`, `INTO`, `JOIN`, `USING`, `CREATE`, `DROP`, `ALTER`, `INSERT`, `UPDATE`, `DELETE`. Behind a dot or `AS`, and in a list of columns, every word is a name
 - An alias without `AS` cannot be a word that goes on with the query (`LIMIT`, `LEFT`), or a word that begins a statement if it is the first one in its line
 - Where nothing but a name can stand, a text in quotes is one: `FROM 'users'`
+- The name of a table can also be a variable (`@rows`, SQL Server), or lie in another database (`users@remote`, Oracle)
 
 ---
 
@@ -282,7 +285,7 @@ public struct ErrorNode: Sendable, Equatable {
 | `dialectNotSupported` | warning | AC 4.1 | Syntax valid in another dialect but not the active one |
 | `deprecatedSyntax` | warning | RQ-8 | Deprecated syntax (e.g., Oracle `(+)` outer join syntax, SQL Server `!<`/`!>` operators). Each warning includes the deprecated token's `SourceRange` and a suggested replacement in the message text. Consumers can suppress specific warning codes programmatically. |
 | `nullComparisonWarning` | warning | AC-EDG-010 | `= NULL` instead of `IS NULL`, `<> NULL` instead of `IS NOT NULL` |
-| `implicitCrossJoin` | info | AC 3.2 | Comma-separated FROM tables |
+| `implicitCrossJoin` | info | AC 3.2 | Comma-separated FROM tables, at the comma. Not before a function or `LATERAL`, which can use the table before it |
 | `incompleteInput` | info | AC 3.3 | Input appears truncated / expecting more |
 | `duplicateColumn` | warning | - | Duplicate column in SELECT list |
 | `ambiguousColumnReference` | warning | - | Column name exists in multiple tables |
@@ -450,6 +453,8 @@ public struct ExpressionResult: Sendable {
 | `CREATE MATERIALIZED VIEW` / `REFRESH MATERIALIZED VIEW` | PostgreSQL, Oracle |
 | `CREATE EXTENSION` | PostgreSQL |
 
+**Tables:** `JSON_TABLE(... COLUMNS (...))`, `XMLTABLE`, `ROWS FROM (...)`, `TABLESAMPLE`, `PARTITION (...)` and `FOR SYSTEM_TIME` give an error, and the next statement is read.
+
 ## 13. File Reader
 
 | ID | Expected Behavior |
@@ -496,6 +501,9 @@ public struct ExpressionResult: Sendable {
 | `SqlDialect` | `.ansi`, `.mysql`, `.postgresql`, `.sqlite`, `.sqlServer`, `.oracle` + `MySQLDialectOptions.ansiQuotes: Bool` |
 | `Statement` | Enum: selectStatement, insertStatement, updateStatement, deleteStatement, mergeStatement, createTableStatement, truncateStatement, callStatement, executeImmediateStatement, grantStatement, ... |
 | `Expression` | Enum: binaryExpr, unaryExpr, functionCall, aggregateCall, windowExpr, caseExpr, castExpr, inExpr, betweenExpr, likeExpr, isNullExpr, existsExpr, subquery, ... |
+| `TableRef` | Enum: `named`, `subquery`, `function`, `lateral`, `joined` (joins in parentheses, or behind a comma), `renamed` (with names for the columns) |
+| `SqlColumnAlias` | `name: String`, `type: String?`, `range: SourceRange` |
+| `JoinType` | Enum: `.inner`, `.left`, `.right`, `.full`, `.cross`, `.crossApply`, `.outerApply` |
 | `SqlCallOptions` | What a call has besides its arguments: `orderBy`, `separator`, `withinGroup`, `filter`, `ignoresNulls`, `window`. A call with any of them is the expression `call(function, options, range)` |
 | `SqlWindow` | `name: String?`, `partitionBy: [Expression]`, `orderBy: [OrderByItem]`, `frame: SqlWindowFrame?`, `range: SourceRange` |
 | `SqlNamedWindow` | `name: String`, `window: SqlWindow`, `range: SourceRange`. One of the `windows` of a query |

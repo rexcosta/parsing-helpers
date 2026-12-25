@@ -110,8 +110,12 @@ enum SqlText {
 
   static func table(_ table: TableRef) -> String {
     switch table {
-    case .named(let name, let alias, _): return name + (alias.map { " AS \($0)" } ?? "")
-    case .subquery(let query, let alias, _): return "(\(statement(query.value))) AS \(alias)"
+    case .named(let name, let alias, _): return name + part("AS", alias) { $0 }
+    case .subquery(let query, let alias, _): return "(\(statement(query.value)))" + part("AS", alias) { $0 }
+    case .function(let call, let alias, _): return expression(call) + part("AS", alias) { $0 }
+    case .lateral(let table, _): return "LATERAL \(Self.table(table))"
+    case .joined(let table, let joins, let alias, _): return "(\(Self.table(table))\(Self.joins(joins)))" + part("AS", alias) { $0 }
+    case .renamed(let table, let columns, _): return "\(Self.table(table)) (\(list(columns) { $0.name + ($0.type.map { " \($0)" } ?? "") }))"
     }
   }
 
@@ -120,9 +124,10 @@ enum SqlText {
       let condition = switch join.condition {
       case .on(let expression): " ON \(Self.expression(expression))"
       case .using(let columns): " USING (\(columns.joined(separator: ", ")))"
-      case nil: ""
+      case .natural, nil: ""
       }
-      return " \(join.joinType.rawValue) JOIN \(table(join.table))\(condition)"
+      let name = join.joinType.rawValue + (join.joinType == .crossApply || join.joinType == .outerApply ? "" : " JOIN")
+      return "\(join.condition == .natural ? " NATURAL" : "") \(name) \(table(join.table))\(condition)"
     }.joined()
   }
 

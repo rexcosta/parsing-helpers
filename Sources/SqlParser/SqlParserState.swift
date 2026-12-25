@@ -160,6 +160,11 @@ struct SqlParserState {
     diagnostics.append(.warning(message(token.text), at: token.range, code: code.rawValue))
   }
 
+  /// Reports something about the token at `position` that may be meant as it is.
+  mutating func hint(_ code: SqlDiagnosticCode, at position: Int, _ message: String) {
+    diagnostics.append(.info(message, at: items[position].token.range, code: code.rawValue))
+  }
+
   private var shortText: String {
     let text = currentToken.text
     return text.count > 30 ? "\(text.prefix(30))…" : text
@@ -195,6 +200,13 @@ struct SqlParserState {
     if skip(isBracket ? .rightBracket : .rightParen) { return }
     reportMissing(isBracket ? "']'" : "')'")
     if items[opening].partner >= position { position = items[opening].partner + 1 }
+  }
+
+  /// Leaves out a group in parentheses. What stands in it gives no message.
+  mutating func skipGroup() {
+    let group = openGroup()
+    if let group, isClosed(group) { position = items[group].partner }
+    closeGroup(group)
   }
 
   /// Whether the parenthesis at `opening` has another one that closes it.
@@ -246,10 +258,13 @@ struct SqlParserState {
     return range(from: first)
   }
 
-  /// Leaves out `expression`, which ends here, if it has too many levels. A long chain of operators has, though it takes no
-  /// stack to parse. Skips to the end of the group too, as all that follows there is another level.
+  /// Whether the tree has too many levels here. That of a long chain has, though it takes no stack to parse.
+  var isTreeTooDeep: Bool { stack.isReached(reserving: (depth + height) * stackPerLevel) }
+
+  /// Leaves out `expression`, which ends here, if it has too many levels. Skips to the end of the group too, as all that
+  /// follows there is another level.
   mutating func skipOverlyDeepTree(_ expression: SqlExpression) -> SqlExpression {
-    guard stack.isReached(reserving: (depth + height) * stackPerLevel) else { return expression }
+    guard isTreeTooDeep else { return expression }
     let start = expression.range.start
     if let last = diagnostics.all.last, last.code == SqlDiagnosticCode.depthLimitExceeded.rawValue, last.range.start >= start {
       lastMistake = position // It is reported already, for a part of this expression.

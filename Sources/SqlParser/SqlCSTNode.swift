@@ -223,6 +223,7 @@ public struct SelectNode: Sendable, Equatable, Codable {
   public internal(set) var isDistinct: Bool
   public internal(set) var columns: [SelectColumn]
   public internal(set) var from: FromClause?
+  /// What joins the first table. A table behind a comma is a `cross` join.
   public internal(set) var joins: [JoinClause]
   public internal(set) var whereClause: SqlExpression?
   public internal(set) var groupBy: [SqlExpression]?
@@ -284,9 +285,35 @@ public struct FromClause: Sendable, Equatable, Codable {
   }
 }
 
-public enum TableRef: Sendable, Equatable, Codable {
+/// What stands behind `FROM` or `JOIN`.
+public indirect enum TableRef: Sendable, Equatable, Codable {
   case named(String, alias: String?, SourceRange)
-  case subquery(Box<SqlStatement>, alias: String, SourceRange)
+  case subquery(Box<SqlStatement>, alias: String?, SourceRange)
+  /// `json_each(a) AS b`. If `WITH ORDINALITY` follows, the call is the operand of a unary operator with this name.
+  case function(SqlExpression, alias: String?, SourceRange)
+  /// `LATERAL (SELECT …) AS a`
+  case lateral(TableRef, SourceRange)
+  /// `(a JOIN b ON …)` or `(a, b)`. The same for a table behind a comma that has joins of its own: `x, a JOIN b ON …`.
+  case joined(TableRef, [JoinClause], alias: String?, SourceRange)
+  /// A table with names for its columns: `a AS b (c, d)`
+  case renamed(TableRef, [SqlColumnAlias], SourceRange)
+}
+
+extension TableRef {
+  public var range: SourceRange {
+    switch self {
+    case .named(_, _, let range), .subquery(_, _, let range), .function(_, _, let range), .lateral(_, let range), .joined(_, _, _, let range),
+      .renamed(_, _, let range):
+      range
+    }
+  }
+}
+
+/// A name for a column of a table. Some functions need the type too: `json_to_record(a) AS b (c int, d text)`.
+public struct SqlColumnAlias: Sendable, Equatable, Codable {
+  public let name: String
+  public let type: String?
+  public let range: SourceRange
 }
 
 public struct JoinClause: Sendable, Equatable, Codable {
@@ -309,12 +336,16 @@ public enum JoinType: String, Sendable, Equatable, Codable {
   case right = "RIGHT"
   case full = "FULL"
   case cross = "CROSS"
-  case natural = "NATURAL"
+  /// `CROSS APPLY f(a.b)` in SQL Server and Oracle
+  case crossApply = "CROSS APPLY"
+  case outerApply = "OUTER APPLY"
 }
 
 public enum JoinCondition: Sendable, Equatable, Codable {
   case on(SqlExpression)
   case using([String])
+  /// `NATURAL JOIN`, `NATURAL LEFT JOIN`
+  case natural
 }
 
 public struct OrderByItem: Sendable, Equatable, Codable {

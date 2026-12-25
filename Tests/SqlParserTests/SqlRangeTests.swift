@@ -61,11 +61,19 @@ struct SqlRangeTests {
     #expect(Self.mistakes("SELECT \(source) FROM t WINDOW w AS (PARTITION BY a)", dialect, atLeast: 12) == [])
   }
 
+  @Test("AC 1.2: each part of a table lies inside of it", arguments: [
+    (SqlDialect.ansi, "a, b c JOIN (d e, f) ON g, (h LEFT JOIN i USING (j)) k"), (.sqlServer, "a JOIN b JOIN c ON d ON e CROSS APPLY f(g) h"),
+    (.postgresql, "f(a) WITH ORDINALITY AS b(c, d), LATERAL (SELECT e) f(g), h(i) AS (j int, k text[])"), (.sqlite, "a, b NATURAL JOIN c, d"),
+  ])
+  func tables(dialect: SqlDialect, source: String) {
+    #expect(Self.mistakes("SELECT * FROM \(source) WHERE x", dialect, atLeast: 10) == [])
+  }
+
   @Test("AC 1.2: a part that is missing lies inside too", arguments: [
     "SELECT a +  FROM t", "SELECT  FROM t", "SELECT a,  FROM t", "SELECT a FROM  WHERE b", "SELECT f(a,  ) + 1", "SELECT (a,  ), (  )", "SELECT a::  , b[  ]",
     "SELECT a IN (1,  ) AND  ", "SELECT a BETWEEN  AND  ", "SELECT a LIKE  ESCAPE  ", "SELECT a COLLATE  ", "SELECT CASE  WHEN  THEN  ELSE  END", "SELECT CAST(  AS  )",
     "SELECT SUM(a) OVER (ORDER BY  ROWS  )", "SELECT f(a ORDER BY  )", "SELECT f(a) FILTER (WHERE  )", "SELECT f(a AS  )", "SELECT (a).  ", "SELECT INTERVAL '1' + ",
-    "SELECT a FROM t JOIN  ON  ", "SELECT a FROM t ORDER BY  , b LIMIT  ", "SELECT a FROM t ORDER BY  DESC, b  ", "SELECT a UNION  ", "WITH  AS (  ) SELECT  ", "UPDATE t SET a =  WHERE  ",
+    "SELECT a FROM t JOIN  ON  ", "SELECT a FROM t,  , (  ) JOIN  ", "SELECT a FROM f(  ) b(  ), LATERAL  (  )", "SELECT a FROM (t JOIN  ) JOIN  ON  ON  ", "SELECT a FROM t ORDER BY  , b LIMIT  ", "SELECT a FROM t ORDER BY  DESC, b  ", "SELECT a UNION  ", "WITH  AS (  ) SELECT  ", "UPDATE t SET a =  WHERE  ",
     "INSERT INTO t VALUES (1,  ), (  )", "DELETE FROM t WHERE  ", "  ", "CREATE TABLE t (a INT DEFAULT  , b  )", "SELECT NEXT VALUE FOR  ", "a  ",
   ])
   func missingParts(source: String) {

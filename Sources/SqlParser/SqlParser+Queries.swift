@@ -57,7 +57,8 @@ func parseQuery(_ state: inout SqlParserState) -> Box<SqlStatement> { Box(.selec
 
 private func setOperation(_ state: SqlParserState) -> SetOperationKind? { SetOperationKind(rawValue: state.word) }
 
-/// How many levels there may be around a set operation. Freeing one takes about 400 bytes, more than `isTooDeep` reserves.
+/// How many levels there may be around a set operation. Freeing one takes about 400 bytes, as much as one and a half levels of
+/// an expression.
 private let maxSetOperations = 1_000
 
 /// Reads a chain of set operations in a loop and links it up afterwards, so its length costs no stack.
@@ -78,6 +79,8 @@ private func parseSetOperations(_ state: inout SqlParserState, behind node: inou
     node = SelectNode(columns: [], range: state.range(from: state.position))
     parseSingleSelect(&state, into: &node)
   }
+
+  state.height += operators.count * 3 / 2
 
   // Each SELECT holds the operation that follows it, so the chain is linked from its end.
   while let (kind, isAll, start) = operators.popLast() {
@@ -131,52 +134,4 @@ func parseOrderByList(_ state: inout SqlParserState) -> [OrderByItem] {
     items.append(OrderByItem(expression: expression, direction: direction, nulls: nulls, range: state.range(with: expression)))
   } while state.skip(.comma)
   return items
-}
-
-// MARK: - FROM
-
-private func parseFromClause(_ state: inout SqlParserState, into node: inout SelectNode) {
-  let first = state.position
-  state.advance()
-  node.from = FromClause(table: parseTable(&state), range: state.range(from: first))
-  while let join = parseJoin(&state) { node.joins.append(join) }
-}
-
-private func parseTable(_ state: inout SqlParserState) -> TableRef {
-  if state.currentKind == .leftParen && state.isWord("SELECT", at: 1) { return parseDerivedTable(&state) }
-  let first = state.position
-  guard let name = state.readName("a table name") else { return .named("", alias: nil, state.range(from: first)) }
-  let alias = state.readAlias()
-  return .named(name, alias: alias, state.range(from: first))
-}
-
-/// Reads `(SELECT …) AS name`.
-private func parseDerivedTable(_ state: inout SqlParserState) -> TableRef {
-  let first = state.position, group = state.openGroup(), query = parseQuery(&state)
-  state.closeGroup(group)
-  let alias = state.readAlias()
-  return .subquery(query, alias: alias ?? "subquery", state.range(from: first))
-}
-
-/// Reads `LEFT JOIN t ON …`. Nil if there is no join.
-private func parseJoin(_ state: inout SqlParserState) -> JoinClause? {
-  let first = state.position
-  guard let type = parseJoinType(&state) else { return nil }
-  let table = parseTable(&state)
-  var condition: JoinCondition?
-  if state.skipWord("ON") {
-    condition = .on(parseExpression(&state))
-  } else if state.skipWord("USING") {
-    condition = .using(state.readColumnNames())
-  }
-  return JoinClause(joinType: type, table: table, condition: condition, range: state.range(from: first))
-}
-
-private func parseJoinType(_ state: inout SqlParserState) -> JoinType? {
-  if state.skipWord("JOIN") { return .inner }
-  guard let type = JoinType(rawValue: state.word) else { return nil }
-  state.advance()
-  if type == .left || type == .right || type == .full { _ = state.skipWord("OUTER") }
-  state.expectWord("JOIN")
-  return type
 }

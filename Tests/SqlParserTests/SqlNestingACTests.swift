@@ -41,6 +41,11 @@ struct SqlNestingACTests {
     ("SELECT ", "f(1) FILTER (WHERE ", "1", ")"),
     ("SELECT ", "f(1) OVER (ORDER BY ", "1", ")"),
     ("SELECT * FROM ", "(SELECT * FROM ", "t", ") x"),
+    ("SELECT * FROM ", "(", "t", ")"),
+    ("SELECT * FROM ", "(t JOIN ", "t", " ON 1)"),
+    ("SELECT * FROM t", " JOIN (t", "", ") ON 1"),
+    ("SELECT * FROM t", " JOIN t", "", " ON 1"),
+    ("SELECT * FROM ", "LATERAL f((SELECT * FROM ", "t", "))"),
     ("SELECT 1 WHERE ", "a IN (SELECT a FROM t WHERE ", "1", ")"),
     ("SELECT 1 WHERE ", "EXISTS (SELECT 1 WHERE ", "1", ")"),
     ("SELECT 1", " UNION SELECT 1", "", ""),
@@ -161,6 +166,15 @@ struct SqlNestingACTests {
       #expect(result?.diagnostics.hasErrors == true)
       result = nil
     }
+  }
+
+  /// Before the set operations counted as levels, this crashed when it freed the result.
+  @Test("AC 6.2: a long chain of operators behind a long chain of set operations can be freed")
+  func ac62_operatorsBehindAChain() {
+    var result: SqlParseResult? = SqlParser().parse("SELECT (SELECT 1" + rep(" UNION SELECT 1", 990) + ")" + rep(" + 1", 1_400) + "; SELECT 2")
+    #expect(result?.diagnostics.errors.map(\.code) == [SqlDiagnosticCode.depthLimitExceeded.rawValue])
+    #expect(result?.value?.statements.last.flatMap(firstLiteral) == "2")
+    result = nil
   }
 
   @Test("A result parsed on the main thread can be freed on a small stack", arguments: ["(", "(SELECT ", "f("])
