@@ -134,7 +134,7 @@ public struct SQLiteDialectConfig: SqlDialectConfiguration, Sendable {
 public struct SQLServerDialectConfig: SqlDialectConfiguration, Sendable {
   public let dialect: SqlDialect = .sqlServer
   public let reservedKeywords: Set<String> = ansiBaseKeywords.union([
-    "GO", "TOP", "PERCENT", "IDENTITY", "NCHAR", "NVARCHAR",
+    "TOP", "PERCENT", "IDENTITY", "NCHAR", "NVARCHAR",
     "NTEXT", "MONEY", "SMALLMONEY", "UNIQUEIDENTIFIER",
     "BIT", "IMAGE", "SQL_VARIANT", "HIERARCHYID",
     "GEOGRAPHY", "GEOMETRY", "DATETIMEOFFSET", "DATETIME2",

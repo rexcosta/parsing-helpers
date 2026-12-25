@@ -124,6 +124,9 @@ private func parseTarget(_ state: inout SqlParserState, into clause: inout SqlCo
 
 func parseUpdateStatement(_ state: inout SqlParserState) -> SqlStatement? {
   let first = state.position
+  if state.isTransact && state.isWord("STATISTICS", at: 1) && !state.isWord("SET", at: 2) && !state.isWord("SET", at: 3) {
+    return parseRawStatement(&state)
+  }
   state.advance()
   var node = UpdateNode(table: "", setClauses: [], range: state.range(from: first)), rows = SelectNode(columns: [], range: node.range)
   node.orAction = parseOrAction(&state)
@@ -227,20 +230,21 @@ private func parseSetClauses(_ state: inout SqlParserState) -> [SetClause] {
   repeat {
     let first = state.position
     let columns = state.currentKind == .leftParen ? state.readColumnNames(readListedColumn) : [readChangedColumn(&state) ?? ""]
-    let op = parseAssignment(&state), value = parseExpression(&state)
-    clauses.append(SetClause(columns: columns, op: op, value: value, range: state.range(from: first, hasStart: columns != [""])))
+    let sign = state.skipAssignment()
+    if sign == nil { state.expect(.equals, "=") }
+    let value = parseExpression(&state)
+    clauses.append(SetClause(columns: columns, op: sign ?? "=", value: value, range: state.range(from: first, hasStart: columns != [""])))
   } while state.skip(.comma)
   return clauses
 }
 
-/// Reads `=`, `:=` of MySQL, or `+=` and the like of SQL Server.
-private func parseAssignment(_ state: inout SqlParserState) -> String {
-  if case .otherOperator(let sign) = state.currentKind, sign == ":=" || state.dialect == .sqlServer && sign.hasSuffix("=") {
-    state.advance()
-    return sign
+extension SqlParserState {
+  /// Consumes `:=` of MySQL, or `+=` and the like of SQL Server. Nil if there is none.
+  mutating func skipAssignment() -> String? {
+    if case .otherOperator(let sign) = currentKind, sign == ":=" || dialect == .sqlServer && sign.hasSuffix("=") { return advance().text }
+    guard dialect == .ansi && kind(at: 1) == .equals, [.plus, .minus, .asterisk, .slash, .percent].contains(currentKind) else { return nil }
+    return advance().text + advance().text
   }
-  state.expect(.equals, "=")
-  return "="
 }
 
 /// Reads a column as it stands before its new value: `a`, `t.a`, in PostgreSQL also `a[1]`, or `@a` in SQL Server.
@@ -282,7 +286,7 @@ private func parseReturnedColumn(_ state: inout SqlParserState) -> SqlExpression
 
 private extension SqlParserState {
   /// Whether `OUTPUT deleted.a` stands here, which is the `RETURNING` of SQL Server.
-  var isOutputClause: Bool { (dialect == .sqlServer || dialect == .ansi) && isWord("OUTPUT") && isOperand(at: 1) }
+  var isOutputClause: Bool { isTransact && isWord("OUTPUT") && isOperand(at: 1) }
 }
 
 // MARK: - TRUNCATE
@@ -312,7 +316,7 @@ func parseExecuteStatement(_ state: inout SqlParserState) -> SqlStatement? {
   state.advance()
   guard let name = state.readName() else { return nil }
   // SQL Server has no parentheses here: `EXEC name 1, 2`.
-  let hasArguments = !state.isAtEnd && state.currentKind != .semicolon && !statementWords.contains(state.word)
+  let hasArguments = !state.isAtStatementEnd && !state.isNextStatement
   let arguments = state.currentKind == .leftParen ? parseArguments(&state) : hasArguments ? parseExpressionList(&state) : []
   return .call(CallNode(procedureName: name, arguments: arguments, range: state.range(from: first)))
 }

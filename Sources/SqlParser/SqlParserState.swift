@@ -12,11 +12,13 @@ struct SqlParserState {
     /// The word in capital letters, or "" if the token is none or stands in quotes. Each dialect reserves other words,
     /// so the parser asks for words and not for keywords.
     let word: String
-    /// The position of the other parenthesis or bracket of a pair, or -1 if there is none.
+    /// The position of the other parenthesis or bracket of a pair, or of the `END` for a `BEGIN`. -1 if there is none.
     var partner = -1
+    /// The position of the `GO`, the `/` or the delimiter that ends the batch of this token. -1 if there is none.
+    var batchEnd = -1
   }
 
-  private let items: [Item]
+  private var items: [Item]
   private let stack = StackLimit()
   let dialect: SqlDialect
   /// How many levels of the tree there are around the current token.
@@ -31,14 +33,8 @@ struct SqlParserState {
 
   /// - Parameter tokens: All tokens, with the end of the text as the last one.
   init(tokens: [SqlToken], dialect: SqlDialect, diagnostics: DiagnosticCollection) {
-    var items = tokens.map { token in
-      switch token.kind {
-      case .keyword(let word): Item(token: token, word: word)
-      case .identifier(let name): Item(token: token, word: name.uppercased())
-      default: Item(token: token, word: "")
-      }
-    }
-    var open: [Int] = []
+    var items = tokens.map { Item(token: $0, word: $0.word) }
+    var open: [Int] = [], hasBatches = false, hasBlocks = false
     for (position, token) in tokens.enumerated() {
       switch token.kind {
       case .leftParen, .leftBracket: open.append(position)
@@ -49,13 +45,32 @@ struct SqlParserState {
         open.removeLast()
         items[start].partner = position
         items[position].partner = start
-      case .semicolon: open = [] // No group goes over the end of a statement.
-      default: break
+      case .semicolon, .batchSeparator:
+        open = [] // No group goes over the end of a statement.
+        if token.text != ";" { hasBatches = true }
+      default: if items[position].word == "BEGIN" { hasBlocks = true }
       }
     }
     self.items = items
     self.dialect = dialect
     self.diagnostics = diagnostics
+    if hasBatches { findBatches() }
+    guard hasBlocks else { return }
+    for block in findBlocks() { (self.items[block.begin].partner, self.items[block.end].partner) = (block.end, block.begin) }
+  }
+
+  /// Finds where the batch of each token ends.
+  private mutating func findBatches() {
+    var end = -1
+    for index in items.indices.reversed() {
+      let token = items[index].token
+      if token.kind == .batchSeparator || token.kind == .semicolon && token.text != ";" && !token.text.hasPrefix("\\") { end = index }
+      items[index].batchEnd = end
+      let changesEnd = token.leadingTrivia.pieces.contains {
+        if case .command(let text) = $0 { text.uppercased().hasPrefix("DELIMITER") } else { false }
+      }
+      if changesEnd { end = -1 } // What stands before `DELIMITER //` does not go up to the first `//`.
+    }
   }
 
   // MARK: - Tokens
@@ -65,7 +80,16 @@ struct SqlParserState {
   var isAtEnd: Bool { position == items.count - 1 }
 
   /// Whether the statement ends here for sure.
-  var isAtStatementEnd: Bool { isAtEnd || currentKind == .semicolon || currentKind == .batchSeparator }
+  var isAtStatementEnd: Bool { isStatementEnd(at: 0) }
+
+  func isStatementEnd(at offset: Int) -> Bool {
+    switch kind(at: offset) {
+    case .semicolon, .batchSeparator, .eof: true
+    default: false
+    }
+  }
+
+  var count: Int { items.count }
 
   /// The position `offset` places on, or that of the end of the text if it is nearer.
   private func index(at offset: Int) -> Int { min(position + offset, items.count - 1) }
@@ -86,6 +110,9 @@ struct SqlParserState {
   }
 
   mutating func advance(by count: Int) { position = index(at: count) }
+
+  /// Consumes a token, and with the first one of a group or of a block all of it.
+  mutating func advanceOverGroup() { advance(by: max(items[position].partner - position, 0) + 1) }
 
   func isInteger(at offset: Int) -> Bool {
     if case .integerLiteral = kind(at: offset) { true } else { false }
@@ -130,7 +157,21 @@ struct SqlParserState {
   /// How many tokens the group in parentheses or brackets has that begins `offset` places on. 0 if there is none.
   func groupLength(at offset: Int) -> Int {
     let first = index(at: offset)
-    return max(items[first].partner - first + 1, 0)
+    return items[first].word.isEmpty ? max(items[first].partner - first + 1, 0) : 0
+  }
+
+  func isBatchEnd(at offset: Int) -> Bool { items[index(at: offset)].batchEnd == index(at: offset) }
+
+  /// Whether a `BEGIN` stands there that has an `END`, or the other way round.
+  func isBlockWord(at offset: Int = 0) -> Bool {
+    let item = items[index(at: offset)]
+    return item.partner >= 0 && !item.word.isEmpty
+  }
+
+  /// How far the `GO`, the `/` or the delimiter is that ends the batch here, and its text. Nil if there is none.
+  var batchEnd: (offset: Int, text: String)? {
+    let end = items[position].batchEnd
+    return end < 0 ? nil : (end - position, items[end].token.text)
   }
 
   // MARK: - Words
@@ -197,7 +238,7 @@ struct SqlParserState {
     report("Expected \(name)" + (isAtEnd ? "" : " before '\(shortText)'"), .missingToken)
   }
 
-  mutating func reportUnexpected() { report("Unexpected '\(shortText)'", .unexpectedToken) }
+  mutating func reportUnexpected() { report(isAtEnd ? "Unexpected end of the text" : "Unexpected '\(shortText)'", .unexpectedToken) }
 
   /// Leaves out what does not fit behind a name, with an error: the second word in `CREATE TABLE my table (…)`.
   mutating func skipUnexpected() {
@@ -268,9 +309,9 @@ struct SqlParserState {
   /// Without its `)`, a group goes on to the end of the statement.
   mutating func skipPart() {
     let first = position
-    advance(by: max(groupLength(at: 0), 1))
+    advanceOverGroup()
     guard items[first].token.kind == .leftParen && !isClosed(first) else { return }
-    while !isAtStatementEnd && !beginsStatement() { advance(by: max(groupLength(at: 0), 1)) }
+    while !isAtStatementEnd && !beginsStatement() { advanceOverGroup() }
     closeGroup(first)
   }
 
@@ -290,26 +331,29 @@ struct SqlParserState {
     case "WITH": endOfWith(at: offset) != nil
     case "START": isWord("TRANSACTION", at: offset + 1)
     case "DROP": !isWord("STORAGE", at: offset + 1)
-    default: true
+    case "SAVE": isTransact && (isWord("TRAN", at: offset + 1) || isWord("TRANSACTION", at: offset + 1))
+    case "RELEASE": isName(at: offset + 1)
+    case "BEGIN": isTransact || !isBlockWord(at: offset) // In the others, a block is always a part of a program.
+    case "ABORT": false
+    default: !rawWords.contains(word) || isTransactStatement(at: offset)
     }
   }
 
   /// Whether the next statement begins here, though there is no `;` before it. In the middle of a line, some words need one.
-  var isNextStatement: Bool { isStatementWord() && (isFirstInLine() || !isWord("DESC")) }
+  var isNextStatement: Bool { isStatementWord() && (isFirstInLine() || !isWord("DESC")) || isLabel() }
 
   /// Goes on to the end of the statement that began at `first`: a `;`, or a word that begins the next one.
   mutating func skipStatement(from first: Int) {
-    while !isAtEnd && currentKind != .semicolon && !(position > first && beginsStatement(behind: items[first].word)) {
-      position = max(position, items[position].partner)
-      advance()
-    }
+    while !isAtStatementEnd && !(position > first && beginsStatement(behind: items[first].word)) { advanceOverGroup() }
   }
 
   /// Whether the current word begins a statement, and does not belong to the one that began with `firstWord`.
   func beginsStatement(behind firstWord: String = "") -> Bool {
     let last = items[position - 1]
-    guard isStatementWord(), last.token.kind != .comma, !leadingWords.contains(last.word) || last.word == "ALL" && !isWord("SELECT") else { return false }
-    if word == "SET" && ["ALTER", "INSERT", "MERGE", "REPLACE", "UPDATE", "WITH"].contains(firstWord) { return false }
+    guard isStatementWord(), last.token.kind != .comma else { return false }
+    if leadingWords.contains(last.word) && (last.word != "ALL" || isWord("SELECT")) { return false }
+    if last.word == "ON" && ["COMMIT", "DELETE", "INSERT", "SELECT", "TRUNCATE", "UPDATE"].contains(word) { return false }
+    if word == "SET" && ["ALTER", "INSERT", "LOAD", "MERGE", "REPLACE", "UPDATE", "WITH"].contains(firstWord) { return false }
     return isFirstInLine() || !ambiguousWords.contains(word)
   }
 
@@ -332,10 +376,7 @@ struct SqlParserState {
         "Nesting is too deep to parse; the rest of this group is skipped",
         at: currentToken.range, code: SqlDiagnosticCode.depthLimitExceeded.rawValue))
     }
-    while !isAtEnd && ![.semicolon, .rightParen, .rightBracket].contains(currentKind) {
-      position = max(position, items[position].partner)
-      advance()
-    }
+    while !isAtStatementEnd && ![.rightParen, .rightBracket].contains(currentKind) { advanceOverGroup() }
     lastMistake = position
     return range(from: first)
   }
@@ -359,8 +400,8 @@ struct SqlParserState {
 
 /// Words behind which a word such as `DELETE` does not begin a statement: `ON DELETE`, `FOR UPDATE`, `UNION ALL SELECT`.
 private let leadingWords: Set<String> = [
-  "ON", "FOR", "OR", "OF", "AS", "TO", "WITH", "AFTER", "BEFORE", "THEN", "DO", "COMMIT", "UNION", "ALL", "INTERSECT",
-  "EXCEPT", "MINUS",
+  "FOR", "OR", "OF", "AS", "TO", "WITH", "AFTER", "BEFORE", "INSTEAD", "ALSO", "BULK", "THEN", "DO", "COMMIT", "UNION", "ALL",
+  "INTERSECT", "EXCEPT", "MINUS",
 ]
 
 /// Words that begin a statement, but often stand inside of others too: `ORDER BY a DESC`.

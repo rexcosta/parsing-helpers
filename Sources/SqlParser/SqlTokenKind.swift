@@ -58,7 +58,7 @@ public enum SqlTokenKind: Sendable, Equatable, Codable {
   case leftBracket               // [ where it does not begin a name: PG arrays
   case rightBracket              // ]
   case comma                     // ,
-  case semicolon                 // ;
+  case semicolon                 // ; or what stands behind DELIMITER (MySQL)
   case dot                       // .
   case doubleArrowRight          // => (named parameter)
 
@@ -68,7 +68,7 @@ public enum SqlTokenKind: Sendable, Equatable, Codable {
   case namedParam(String)        // :name or @name
 
   // Special
-  case batchSeparator            // GO (SQL Server)
+  case batchSeparator            // GO (SQL Server) or / (Oracle) in a line of its own
 
   // Error
   case unknown(String)           // Unrecognized

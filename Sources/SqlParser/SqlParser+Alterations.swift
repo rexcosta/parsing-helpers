@@ -5,10 +5,8 @@ import ParserCore
 func parseAlterStatement(_ state: inout SqlParserState) -> SqlStatement? {
   let first = state.position
   state.advance()
-  guard state.skipWord("TABLE") else {
-    state.reportUnexpected()
-    return nil
-  }
+  _ = state.readModifiers()
+  guard state.skipWord("TABLE") else { return parseObject(&state, first, "ALTER") }
   let isOptional = state.skipIfExists()
   state.skipOnly()
   guard let table = state.readName("a table name") else { return nil }
@@ -43,10 +41,11 @@ private let verbs: Set = ["ADD", "ALTER", "CHANGE", "DROP", "MODIFY", "RENAME"]
 
 /// Those before the others. What has a `=` behind it is one too: `ENGINE = InnoDB`.
 private let otherVerbs: Set = [
-  "SET", "RESET", "ENABLE", "DISABLE", "FORCE", "VALIDATE", "OWNER", "CLUSTER", "INHERIT", "NO", "NOT", "OF", "REPLICA", "ATTACH", "DETACH",
-  "CONVERT", "DEFAULT", "CHARACTER", "COLLATE", "COMMENT", "ENGINE", "ORDER", "DISCARD", "IMPORT", "PARTITION", "TRUNCATE", "COALESCE",
-  "REORGANIZE", "EXCHANGE", "ANALYZE", "CHECK", "OPTIMIZE", "REBUILD", "REPAIR", "REMOVE", "NOCHECK", "SWITCH", "MOVE", "SPLIT", "MERGE", "SHRINK",
-  "READ", "ROW", "STORAGE", "PCTFREE", "LOGGING", "NOLOGGING", "COMPRESS", "NOCOMPRESS", "CACHE", "NOCACHE", "PARALLEL", "NOPARALLEL",
+  "SET", "RESET", "ENABLE", "DISABLE", "FORCE", "VALIDATE", "OWNER", "CLUSTER", "INHERIT", "NO", "NOT", "OF", "REPLICA",
+  "ATTACH", "DETACH", "CONVERT", "DEFAULT", "CHARACTER", "COLLATE", "COMMENT", "ENGINE", "ORDER", "DISCARD", "IMPORT",
+  "PARTITION", "TRUNCATE", "COALESCE", "REORGANIZE", "EXCHANGE", "ANALYZE", "CHECK", "OPTIMIZE", "REBUILD", "REPAIR", "REMOVE",
+  "NOCHECK", "SWITCH", "MOVE", "SPLIT", "MERGE", "SHRINK", "READ", "ROW", "STORAGE", "PCTFREE", "LOGGING", "NOLOGGING",
+  "COMPRESS", "NOCOMPRESS", "CACHE", "NOCACHE", "PARALLEL", "NOPARALLEL",
 ]
 
 /// - Parameter verb: What stands before the change, or before the one that this one goes on with. For `DROP`, with the kind of thing.
@@ -136,8 +135,10 @@ private func parseDrop(_ state: inout SqlParserState, _ verb: inout String, into
   default: break
   }
   _ = state.skipIfExists()
-  let isConstraint = verb == "DROP CONSTRAINT"
-  let names = state.currentKind == .leftParen ? state.readColumnNames() : state.readColumnName(isConstraint ? "a name" : "a column name").map { [$0] } ?? []
+  let isConstraint = verb == "DROP CONSTRAINT", names: [String]
+  if state.currentKind == .leftParen { names = state.readColumnNames() } else {
+    names = (isConstraint ? state.readConstraintName() : state.readColumnName()).map { [$0] } ?? []
+  }
   actions += names.map { isConstraint ? .dropConstraint($0) : .dropColumn($0) }
   _ = state.skipRemovalOptions()
 }

@@ -8,25 +8,29 @@ func parseCreateStatement(_ state: inout SqlParserState) -> SqlStatement? {
   let modifiers = state.readModifiers(), object = state.word
   switch object {
   case "INDEX": return parseCreateIndex(&state, first, modifiers)
-  case _ where modifiers.contains("UNIQUE"): break
+  case _ where modifiers.contains("UNIQUE"): return nil
   case "TABLE":
     state.advance()
     return parseCreateTable(&state, first, isTemporary: modifiers.contains("TEMPORARY"))
   case "VIEW": return parseCreateView(&state, first, modifiers)
-  case "SCHEMA", "DATABASE": return parseCreateSchema(&state, first)
+  case "SCHEMA", "DATABASE": if !state.isPartOfDatabase { return parseCreateSchema(&state, first) }
+  case "PROC": return parseCreateProgram(&state, first, .procedure)
   default: if let kind = ProgramKind(rawValue: object.lowercased()) { return parseCreateProgram(&state, first, kind) }
   }
-  state.reportUnexpected()
-  return nil
+  return parseObject(&state, first, "CREATE")
 }
 
 /// Words that can stand between `CREATE` and the kind of what is made.
 private let modifiers: Set = [
-  "TEMP", "TEMPORARY", "GLOBAL", "LOCAL", "PRIVATE", "UNLOGGED", "VIRTUAL", "FOREIGN", "EXTERNAL", "MATERIALIZED", "RECURSIVE", "NO", "FORCE", "NOFORCE",
-  "EDITIONABLE", "NONEDITIONABLE", "CONSTRAINT", "UNIQUE", "CLUSTERED", "NONCLUSTERED", "COLUMNSTORE", "FULLTEXT", "SPATIAL", "BITMAP",
+  "TEMP", "TEMPORARY", "GLOBAL", "LOCAL", "PRIVATE", "UNLOGGED", "VIRTUAL", "FOREIGN", "EXTERNAL", "MATERIALIZED",
+  "RECURSIVE", "NO", "FORCE", "NOFORCE", "EDITIONABLE", "NONEDITIONABLE", "CONSTRAINT", "UNIQUE", "CLUSTERED", "NONCLUSTERED",
+  "COLUMNSTORE", "FULLTEXT", "SPATIAL", "BITMAP",
 ]
 
-private extension SqlParserState {
+extension SqlParserState {
+  /// Whether `DATABASE LINK` or a like word stands here, which is no database.
+  fileprivate var isPartOfDatabase: Bool { ["AUDIT", "ENCRYPTION", "LINK", "SCOPED"].contains(word(at: 1)) && isName(at: 2) }
+
   /// Reads the words between `CREATE` and the kind of what is made, with `TEMPORARY` for `TEMP`. Those with a value, such as
   /// `DEFINER = a`, and `OR REPLACE` are left out.
   mutating func readModifiers() -> [String] {
@@ -115,13 +119,14 @@ private func parseCreateSchema(_ state: inout SqlParserState, _ first: Int) -> S
   return .createSchema(CreateSchemaNode(name: name, ifNotExists: isOptional || isLate, range: state.range(from: first)))
 }
 
-/// The body of a program is kept as it is, up to the end of the statement.
+/// The body of a program is kept as it is.
 private func parseCreateProgram(_ state: inout SqlParserState, _ first: Int, _ kind: ProgramKind) -> SqlStatement? {
   state.advance()
+  _ = state.skipIfNotExists()
   guard let name = state.readName() else { return nil }
   _ = state.skipLateIfNotExists()
   let start = state.position
-  while !state.isAtEnd && state.currentKind != .semicolon { state.advance() }
+  state.skipProgram()
   let body = RawBodyNode(tokens: state.tokens(from: start), range: state.range(from: start))
   return .createProgram(CreateProgramNode(kind: kind, name: name, body: body, range: state.range(from: first)))
 }
@@ -133,9 +138,8 @@ func parseDropStatement(_ state: inout SqlParserState) -> SqlStatement? {
   state.advance()
   _ = state.skipWord("TEMPORARY") || state.skipWord("MATERIALIZED")
   let object = state.word
-  guard ["TABLE", "VIEW", "INDEX", "SCHEMA", "DATABASE"].contains(object) else {
-    state.reportUnexpected()
-    return nil
+  guard ["TABLE", "VIEW", "INDEX", "SCHEMA", "DATABASE"].contains(object) && !state.isPartOfDatabase else {
+    return parseObject(&state, first, "DROP")
   }
   state.advance()
   if object == "INDEX" { _ = state.skipWord("CONCURRENTLY") }
@@ -152,7 +156,10 @@ func parseDropStatement(_ state: inout SqlParserState) -> SqlStatement? {
     (node.otherNames, node.isCascade) = (others, isCascade)
     return .dropTable(node)
   case "VIEW": return .dropView(DropViewNode(name: name, otherNames: others, ifExists: isOptional, isCascade: isCascade, range: range))
-  case "INDEX": return .dropIndex(DropIndexNode(name: name, otherNames: others, ifExists: isOptional, isCascade: isCascade, tableName: table, range: range))
+  case "INDEX":
+    var node = DropIndexNode(name: name, otherNames: others, ifExists: isOptional, isCascade: isCascade, range: range)
+    node.tableName = table
+    return .dropIndex(node)
   default: return .dropSchema(DropSchemaNode(name: name, otherNames: others, ifExists: isOptional, isCascade: isCascade, range: range))
   }
 }
@@ -170,14 +177,15 @@ func parseTruncateStatement(_ state: inout SqlParserState) -> SqlStatement? {
 
 /// What can follow the names in `DROP` and `TRUNCATE`, with the number of words or groups behind each.
 private let removalOptions = [
-  "CASCADE": 0, "CONSTRAINTS": 0, "RESTRICT": 0, "PURGE": 0, "WITH": 1, "ALGORITHM": 1, "LOCK": 1, "RESTART": 1, "CONTINUE": 1, "DROP": 1, "REUSE": 1,
+  "CASCADE": 0, "CONSTRAINTS": 0, "RESTRICT": 0, "PURGE": 0, "WITH": 1, "ALGORITHM": 1, "LOCK": 1, "RESTART": 1, "CONTINUE": 1,
+  "DROP": 1, "REUSE": 1, "KEEP": 1, "ONLINE": 0, "INVALIDATE": 0, "CHECKPOINT": 1,
 ]
 
 extension SqlParserState {
   /// Leaves out what can follow the names in `DROP` and `TRUNCATE`. True if `CASCADE` is one of it.
   mutating func skipRemovalOptions() -> Bool {
     var isCascade = false
-    while let count = removalOptions[word], !isWord("DROP") || isWord("STORAGE", at: 1) {
+    while let count = removalOptions[word], !isNextStatement {
       isCascade = isCascade || isWord("CASCADE")
       advance()
       _ = skip(.equals)

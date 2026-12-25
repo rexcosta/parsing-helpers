@@ -33,50 +33,6 @@ private func parsePrivileges(_ state: inout SqlParserState) -> (privileges: [Str
   return (privileges, state.skipWord("ON") ? state.readName() : nil)
 }
 
-// MARK: - Transactions
-
-func parseBeginStatement(_ state: inout SqlParserState) -> SqlStatement? {
-  let first = state.position
-  skipTransactionWords(&state)
-  return .beginTransaction(BeginTransactionNode(range: state.range(from: first)))
-}
-
-func parseCommitStatement(_ state: inout SqlParserState) -> SqlStatement? {
-  let first = state.position
-  skipTransactionWords(&state)
-  return .commit(CommitNode(range: state.range(from: first)))
-}
-
-func parseRollbackStatement(_ state: inout SqlParserState) -> SqlStatement? {
-  let first = state.position
-  skipTransactionWords(&state)
-  guard state.skipWord("TO") else { return .rollback(RollbackNode(toSavepoint: nil, range: state.range(from: first))) }
-  _ = state.skipWord("SAVEPOINT")
-  let name = state.readName()
-  return .rollback(RollbackNode(toSavepoint: name, range: state.range(from: first)))
-}
-
-/// Reads `COMMIT TRANSACTION`, `BEGIN WORK` and so on. The last word means nothing.
-private func skipTransactionWords(_ state: inout SqlParserState) {
-  state.advance()
-  _ = state.skipWord("TRANSACTION") || state.skipWord("WORK")
-}
-
-func parseSavepointStatement(_ state: inout SqlParserState) -> SqlStatement? {
-  let first = state.position
-  state.advance()
-  guard let name = state.readName() else { return nil }
-  return .savepoint(SavepointNode(name: name, range: state.range(from: first)))
-}
-
-func parseReleaseSavepointStatement(_ state: inout SqlParserState) -> SqlStatement? {
-  let first = state.position
-  state.advance()
-  _ = state.skipWord("SAVEPOINT")
-  guard let name = state.readName() else { return nil }
-  return .releaseSavepoint(ReleaseSavepointNode(name: name, range: state.range(from: first)))
-}
-
 // MARK: - Utility
 
 func parseExplainStatement(_ state: inout SqlParserState) -> SqlStatement? {
@@ -103,9 +59,10 @@ func parseSetStatement(_ state: inout SqlParserState) -> SqlStatement? {
   let first = state.position
   state.advance()
   guard let name = state.readName() else { return nil }
+  let sign = state.skipAssignment()
   _ = state.skip(.equals) || state.skipWord("TO")
   let value = parseSetting(&state)
-  return .set(SetNode(variable: name, value: value, range: state.range(from: first)))
+  return .set(SetNode(variable: name, op: sign ?? "=", value: value, range: state.range(from: first)))
 }
 
 /// Reads the value of a setting. Elsewhere, `ON` is no name.

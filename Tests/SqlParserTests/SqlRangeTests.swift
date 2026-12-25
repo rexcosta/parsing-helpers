@@ -108,6 +108,19 @@ struct SqlRangeTests {
     }
   }
 
+  @Test("AC 1.2: each statement of a script has its own place", arguments: [
+    (SqlDialect.sqlServer, "USE a\nGO\nDECLARE @a int = 1\nIF @a = 1\nBEGIN TRY\nSELECT 1\nEND TRY\nGO 5\nCREATE PROC p AS SELECT 1; SELECT 2\nGO\nBEGIN TRAN t WITH MARK 'x'\nSAVE TRAN s\nROLLBACK TRAN s\nGOTO a\na:\nCOMMIT"),
+    (.oracle, "SET ECHO OFF\nPROMPT x\nBEGIN\na;\nEND;\n/\nCREATE TYPE BODY t AS a; END;\n/\nDROP PACKAGE p;\nexit"),
+    (.mysql, "/*!50001 CREATE */ /*!50001 VIEW a AS SELECT 1 */;\nDELIMITER //\nCREATE PROCEDURE p() BEGIN SELECT 1; END //\nDROP EVENT e//\nDELIMITER ;\nCOMMIT AND CHAIN"),
+    (.postgresql, "\\c a\nCOPY a FROM stdin;\n1\n\\.\nSELECT 1 \\g\nBEGIN READ ONLY; ALTER TABLE a OWNER TO b; ALTER SEQUENCE a RESTART; ROLLBACK TO b; RELEASE c"),
+    (.ansi, "x; ; BEGIN; COMMIT; START TRANSACTION; END; ROLLBACK"),
+  ])
+  func scripts(dialect: SqlDialect, source: String) {
+    #expect(Self.mistakes(source, dialect, atLeast: 0) == [])
+    let ranges = SqlParser(dialect: dialect).parse(source).statements.map(\.range)
+    #expect(ranges.count > 3 && ranges.allSatisfy { $0.start < $0.end } && zip(ranges, ranges.dropFirst()).allSatisfy { $0.end <= $1.start })
+  }
+
   @Test("AC 1.2: each part of a definition lies inside of it", arguments: definitionSources)
   func definitions(dialect: SqlDialect, source: String) {
     #expect(SqlParser(dialect: dialect).parse(source).diagnostics.errors.map(\.message) == [])

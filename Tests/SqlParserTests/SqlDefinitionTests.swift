@@ -345,9 +345,11 @@ struct SqlDefinitionTests {
     (.postgresql, "ALTER index TYPE text, ALTER index SET DEFAULT 1", "MODIFY COLUMN index TEXT, MODIFY COLUMN index  DEFAULT 1"),
     (.sqlServer, "SWITCH PARTITION 1 TO b", "SWITCH PARTITION 1 TO b"), (.sqlServer, "ALTER COLUMN b ADD PERSISTED", "ALTER COLUMN b ADD PERSISTED"), (.sqlServer, "SET (LOCK_ESCALATION = AUTO)", "SET (LOCK_ESCALATION = AUTO)"),
     (.oracle, "ADD (b NUMBER, c DATE)", "ADD COLUMN b NUMBER, ADD COLUMN c DATE"), (.oracle, "MODIFY (b NUMBER NOT NULL, c DEFAULT 1)", "MODIFY COLUMN b NUMBER NOT NULL, MODIFY COLUMN c  DEFAULT 1"),
+    (.ansi, "DROP CONSTRAINT b.c", "DROP CONSTRAINT b.c"),
     (.oracle, "ADD CONSTRAINT x PRIMARY KEY (b) USING INDEX ENABLE", "ADD PRIMARY KEY (b)"), (.oracle, "ADD (CONSTRAINT x CHECK (b > 0))", "ADD CHECK ({b > 0})"), (.oracle, "DROP CONSTRAINT x CASCADE", "DROP CONSTRAINT x"),
     (.oracle, "DROP UNIQUE (b, c) CASCADE", "DROP UNIQUE (b, c) CASCADE"), (.oracle, "DROP UNUSED COLUMNS", "DROP UNUSED COLUMNS"), (.oracle, "DROP SUPPLEMENTAL LOG GROUP b", "DROP SUPPLEMENTAL LOG GROUP b"),
     (.sqlServer, "DROP PERIOD FOR SYSTEM_TIME", "DROP PERIOD FOR SYSTEM_TIME"), (.sqlServer, "DROP COLUMN period, unused", "DROP COLUMN period, DROP COLUMN unused"),
+    (.oracle, "DROP CONSTRAINT b KEEP INDEX ONLINE", "DROP CONSTRAINT b"), (.oracle, "DROP (b) INVALIDATE CHECKPOINT 100", "DROP COLUMN b"),
     (.oracle, "DROP CONSTRAINT b CASCADE DROP CONSTRAINT c DROP PRIMARY KEY DROP UNIQUE (d)", "DROP CONSTRAINT b, DROP CONSTRAINT c, DROP PRIMARY KEY, DROP UNIQUE (d)"),
     (.oracle, "ADD (b INT) DROP COLUMN c DROP (d) ADD e INT", "ADD COLUMN b INT, DROP COLUMN c, DROP COLUMN d, ADD COLUMN e INT"),
     (.oracle, "DROP (b, c)", "DROP COLUMN b, DROP COLUMN c"), (.oracle, "DROP COLUMN b CASCADE CONSTRAINTS", "DROP COLUMN b"), (.oracle, "MODIFY b NOT NULL", "MODIFY COLUMN b  NOT NULL"),
@@ -370,6 +372,7 @@ struct SqlDefinitionTests {
     #expect(read("ALTER TABLE IF EXISTS ONLY a DROP COLUMN c", .postgresql) == "ALTER TABLE IF EXISTS a DROP COLUMN c")
     #expect(read("ALTER TABLE only DROP COLUMN c", .postgresql) == "ALTER TABLE only DROP COLUMN c")
     #expect(read("ALTER TABLE a * DROP COLUMN c", .postgresql) == "ALTER TABLE a DROP COLUMN c")
+    #expect(read("ALTER FOREIGN TABLE a DROP COLUMN c", .postgresql) == "ALTER TABLE a DROP COLUMN c")
     #expect(read("ALTER TABLE a") == "ALTER TABLE a ")
     #expect(read("ALTER TABLE a\nTRUNCATE PARTITION b", .mysql) == "ALTER TABLE a TRUNCATE PARTITION b")
     #expect(read("ALTER TABLE a ALTER COLUMN b RESTART; SELECT 1", .postgresql) == "ALTER TABLE a ALTER COLUMN b RESTART; SELECT 1")
@@ -424,6 +427,7 @@ struct SqlDefinitionTests {
     (.sqlServer, "DROP INDEX a ON b WITH (ONLINE = ON; SELECT 1", "DROP INDEX a ON b; SELECT 1 !! 1:36 Expected ')' before ';'"),
     (.postgresql, "CREATE INDEX a ON b (c) WITH (d = f(1), e = g(2); SELECT 1", "CREATE INDEX a ON b (c); SELECT 1 !! 1:49 Expected ')' before ';'"),
     (.mysql, "CREATE TABLE t IF NOT EXISTS (a INT) (SELECT 1)", "CREATE TABLE IF NOT EXISTS t (a INT) AS (SELECT 1) !! 1:16 Unexpected 'IF'"),
+    (.sqlServer, "CREATE DATABASE a IF NOT EXISTS (SELECT 1) SELECT 2", "CREATE SCHEMA a; RAW(IF NOT EXISTS ( SELECT 1 )); SELECT 2"),
   ])
   func mistakesOfOneDialect(dialect: SqlDialect, source: String, tree: String) {
     #expect(read(source, dialect) == tree)

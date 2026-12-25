@@ -45,7 +45,7 @@ public struct SqlParser: ParserProtocol, Sendable {
   // MARK: - Public Expression API
 
   public func parseExpression(_ source: String) -> ExpressionResult {
-    var lexer = SqlLexer(source, dialect: dialect)
+    var lexer = SqlLexer(source, config: dialect.makeConfiguration(), isScript: false)
     let tokens = lexer.tokenize()
     var state = SqlParserState(tokens: tokens, dialect: dialect, diagnostics: lexer.diagnostics)
 
@@ -75,14 +75,18 @@ public struct SqlParser: ParserProtocol, Sendable {
 
 /// What reads a statement, by the word it begins with. A table and no `switch`, because `EXPLAIN` nests statements:
 /// in a debug build, each case of a `switch` takes stack for a statement of its own.
-private let statementParsers: [String: @Sendable (inout SqlParserState) -> SqlStatement?] = [
+private let statementParsers = nodeParsers.merging(rawWords.map { ($0, parseRawStatement) }) { parser, _ in parser }
+
+private let nodeParsers: [String: @Sendable (inout SqlParserState) -> SqlStatement?] = [
   "SELECT": parseSelectStatement, "WITH": parseWithStatement,
-  "INSERT": parseInsertStatement, "REPLACE": parseInsertStatement, "UPDATE": parseUpdateStatement, "DELETE": parseDeleteStatement, "MERGE": parseMergeStatement,
+  "INSERT": parseInsertStatement, "REPLACE": parseInsertStatement, "UPDATE": parseUpdateStatement,
+  "DELETE": parseDeleteStatement, "MERGE": parseMergeStatement,
   "TRUNCATE": parseTruncateStatement, "CALL": parseCallStatement, "EXEC": parseExecuteStatement, "EXECUTE": parseExecuteStatement,
   "CREATE": parseCreateStatement, "ALTER": parseAlterStatement, "DROP": parseDropStatement,
   "GRANT": parseGrantStatement, "REVOKE": parseRevokeStatement, "DENY": parseDenyStatement,
-  "BEGIN": parseBeginStatement, "START": parseBeginStatement, "COMMIT": parseCommitStatement, "ROLLBACK": parseRollbackStatement,
-  "SAVEPOINT": parseSavepointStatement, "RELEASE": parseReleaseSavepointStatement,
+  "BEGIN": parseBeginStatement, "START": parseBeginStatement, "DECLARE": parseDeclareStatement,
+  "COMMIT": parseCommitStatement, "END": parseEndStatement, "ROLLBACK": parseRollbackStatement, "ABORT": parseRollbackStatement,
+  "SAVEPOINT": parseSavepointStatement, "SAVE": parseSavepointStatement, "RELEASE": parseReleaseSavepointStatement,
   "EXPLAIN": parseExplainStatement, "USE": parseUseStatement, "SET": parseSetStatement, "SHOW": parseShowStatement,
   "DESCRIBE": parseDescribeStatement, "DESC": parseDescribeStatement, "VACUUM": parseVacuumStatement, "PRAGMA": parsePragmaStatement,
 ]
@@ -97,12 +101,13 @@ func parseStatement(_ state: inout SqlParserState) -> SqlStatement? {
     return nil
   }
   if let parse = statementParsers[state.word] { return parse(&state) }
-  return state.isNestedQuery() ? parseSelectStatement(&state) : nil // `(SELECT 1) UNION …`, `VALUES (1)`
+  return state.isNestedQuery() ? parseSelectStatement(&state) : parseLabel(&state) // `(SELECT 1) UNION …`, `VALUES (1)`
 }
 
 func parseStatementList(_ state: inout SqlParserState) -> [SqlStatement] {
   var statements: [SqlStatement] = []
   while !state.isAtEnd {
+    if state.skip(.batchSeparator) { continue }
     if state.currentKind == .semicolon {
       statements.append(.empty(state.advance().range))
       continue
@@ -111,7 +116,7 @@ func parseStatementList(_ state: inout SqlParserState) -> [SqlStatement] {
     let first = state.position, messages = state.diagnostics.count
     if let statement = parseStatement(&state) {
       statements.append(statement)
-      if !state.isAtEnd && state.currentKind != .semicolon && !state.isNextStatement {
+      if !state.isAtStatementEnd && !state.isNextStatement {
         statements.append(skipRest(&state, of: first, from: state.position, messages))
       }
     } else {

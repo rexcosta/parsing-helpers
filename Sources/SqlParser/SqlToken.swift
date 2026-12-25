@@ -30,6 +30,15 @@ public struct SqlToken: TokenProtocol, Sendable, Equatable, Codable {
     return false
   }
 
+  /// The word in capital letters, or "" if the token is none or stands in quotes.
+  var word: String {
+    switch kind {
+    case .keyword(let word): word
+    case .identifier(let name): name.uppercased()
+    default: ""
+    }
+  }
+
   /// Full text including trivia, for round-trip reconstruction.
   public var fullText: String {
     leadingTrivia.text + text + trailingTrivia.text

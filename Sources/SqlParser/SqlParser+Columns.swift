@@ -105,7 +105,10 @@ private func parseColumnConstraint(_ state: inout SqlParserState, into constrain
     constraints += [.defaultValue(text), .collate(name)] // `COLLATE` belongs to the column here.
   case "COLLATE": constraints.append(.collate(state.readName() ?? ""))
   case "COMMENT":
-    if case .stringLiteral(let text) = state.currentKind { constraints.append(.comment(text)); state.advance() } else { state.reportMissing("a text") }
+    if case .stringLiteral(let text) = state.currentKind {
+      constraints.append(.comment(text))
+      state.advance()
+    } else { state.reportMissing("a text") }
   case "AUTO_INCREMENT", "AUTOINCREMENT": constraints.append(.autoIncrement)
   case "IDENTITY":
     if state.currentKind == .leftParen { state.skipPart() }
@@ -122,7 +125,7 @@ private func parseColumnConstraint(_ state: inout SqlParserState, into constrain
   case "AS":
     if state.isWord("IDENTITY") { break } // the same
     if state.isName && ["START", "END"].contains(state.word(at: 1)) { state.advance(by: 2) } else { // `ROW START` is of SQL Server.
-      constraints.append(.generated([.sqlServer, .ansi].contains(state.dialect) ? parseComputedValue(&state) : parseCondition(&state)))
+      constraints.append(.generated(state.isTransact ? parseComputedValue(&state) : parseCondition(&state)))
     }
   case "FOREIGN": state.expectWord("KEY") // `REFERENCES` follows.
   case "REFERENCES":
@@ -294,9 +297,10 @@ private func parseKeyPart(_ state: inout SqlParserState) -> SqlExpression? {
 
 /// What a column, a constraint or a key can have that is not in the tree, with the number of words, values or groups behind each.
 private let settings: [String: Int] = [
-  "ASC": 0, "DESC": 0, "NULL": 0, "NULLS": 2, "CLUSTERED": 0, "NONCLUSTERED": 0, "DEFERRABLE": 0, "INITIALLY": 1, "MATCH": 1, "NO": 1, "ENFORCED": 0,
-  "ENABLE": 0, "DISABLE": 0, "VALIDATE": 0, "NOVALIDATE": 0, "RELY": 0, "NORELY": 0, "INCLUDE": 1, "KEY_BLOCK_SIZE": 1,
-  "STORED": 0, "VIRTUAL": 0, "PERSISTED": 0, "VISIBLE": 0, "INVISIBLE": 0, "HIDDEN": 0, "SPARSE": 0, "ROWGUIDCOL": 0, "FILESTREAM": 0, "MASKED": 0,
+  "ASC": 0, "DESC": 0, "NULL": 0, "NULLS": 2, "CLUSTERED": 0, "NONCLUSTERED": 0, "DEFERRABLE": 0, "INITIALLY": 1, "MATCH": 1,
+  "NO": 1, "ENFORCED": 0, "ENABLE": 0, "DISABLE": 0, "VALIDATE": 0, "NOVALIDATE": 0, "RELY": 0, "NORELY": 0, "INCLUDE": 1,
+  "KEY_BLOCK_SIZE": 1, "STORED": 0, "VIRTUAL": 0, "PERSISTED": 0, "VISIBLE": 0, "INVISIBLE": 0, "HIDDEN": 0, "SPARSE": 0,
+  "ROWGUIDCOL": 0, "FILESTREAM": 0, "MASKED": 0,
   "CHARACTER": 2, "CHARSET": 1, "COLUMN_FORMAT": 1, "STORAGE": 1, "COMPRESSION": 1, "SRID": 1, "FIRST": 0, "AFTER": 1, "ENCRYPTED": 0,
   "COLUMN_SET": 2,
 ]
@@ -425,7 +429,9 @@ private extension SqlParserState {
     var next = self
     next.advance(by: offset + 1)
     let length = next.columnTypeLength
-    return length > 0 && ([.comma, .rightParen].contains(next.kind(at: length)) || ["NOT", "PRIMARY", "UNIQUE", "DEFAULT"].contains(next.word(at: length)))
+    guard length > 0 else { return false }
+    return [.comma, .rightParen].contains(next.kind(at: length))
+      || ["NOT", "PRIMARY", "UNIQUE", "DEFAULT"].contains(next.word(at: length))
   }
 
   /// The same for a column whose type the tree has a case for.

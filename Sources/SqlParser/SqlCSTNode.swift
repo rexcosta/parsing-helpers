@@ -107,6 +107,48 @@ public indirect enum SqlStatement: Sendable, Equatable, Codable {
   case describe(DescribeNode)
   case vacuum(VacuumNode)
   case pragma(PragmaNode)
+
+  /// From the first to the last token, without the `;` behind it. That of an empty statement is its `;`.
+  public var range: SourceRange {
+    switch self {
+    case .empty(let range): range
+    case .raw(let tokens): tokens.last.map { SourceRange(start: tokens[0].range.start, end: $0.range.end) } ?? .empty
+    case .select(let node): node.range
+    case .insert(let node): node.range
+    case .update(let node): node.range
+    case .delete(let node): node.range
+    case .createTable(let node): node.range
+    case .dropTable(let node): node.range
+    case .truncateTable(let node): node.range
+    case .call(let node): node.range
+    case .merge(let node): node.range
+    case .executeImmediate(let node): node.range
+    case .alterTable(let node): node.range
+    case .createView(let node): node.range
+    case .dropView(let node): node.range
+    case .createIndex(let node): node.range
+    case .dropIndex(let node): node.range
+    case .createSchema(let node): node.range
+    case .dropSchema(let node): node.range
+    case .createProgram(let node): node.range
+    case .grant(let node): node.range
+    case .revoke(let node): node.range
+    case .deny(let node): node.range
+    case .beginTransaction(let node): node.range
+    case .commit(let node): node.range
+    case .rollback(let node): node.range
+    case .savepoint(let node): node.range
+    case .releaseSavepoint(let node): node.range
+    case .explain(let node): node.range
+    case .use(let node): node.range
+    case .set(let node): node.range
+    case .show(let node): node.range
+    case .describe(let node): node.range
+    case .vacuum(let node): node.range
+    case .pragma(let node): node.range
+    case .error(let node): node.range
+    }
+  }
 }
 
 // MARK: - Error Node
@@ -998,6 +1040,8 @@ public struct UseNode: Sendable, Equatable, Codable {
 
 public struct SetNode: Sendable, Equatable, Codable {
   public let variable: String
+  /// `=`, `:=`, or in SQL Server also `+=` and the like. Where the text has no sign, it is `=`.
+  public let op: String
   public let value: SqlExpression
   public let range: SourceRange
 }

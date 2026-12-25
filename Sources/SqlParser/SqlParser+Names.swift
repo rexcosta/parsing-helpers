@@ -17,11 +17,17 @@ private let clauseWords: Set<String> = reservedWords.union([
 
 /// Words that go on with a query only if one of these words is the next one. Otherwise they are names.
 private let clausePairs: [String: Set<String>] = [
-  "OUTER": ["APPLY", "JOIN"], "START": ["WITH"], "CONNECT": ["BY"], "USE": ["INDEX", "KEY"], "FORCE": ["INDEX", "KEY"], "IGNORE": ["INDEX", "KEY"], "INDEXED": ["BY"],
+  "OUTER": ["APPLY", "JOIN"], "START": ["WITH"], "CONNECT": ["BY"], "INDEXED": ["BY"],
+  "USE": ["INDEX", "KEY"], "FORCE": ["INDEX", "KEY"], "IGNORE": ["INDEX", "KEY"],
 ]
 
+/// More words that a name or a value follows.
+private let nameLeaders: Set<String> = ["ADD", "BY", "CASE", "COLUMN", "LIMIT", "OFFSET", "RETURNING", "SET", "TABLE", "TO"]
+
 /// The clause words of one dialect
-private let dialectWords: [SqlDialect: Set<String>] = [.sqlServer: ["EXEC", "EXECUTE"]]
+private let dialectWords: [SqlDialect: Set<String>] = [
+  .sqlServer: ["BEGIN", "COMMIT", "DENY", "EXEC", "EXECUTE", "GRANT", "MERGE", "REVOKE", "ROLLBACK", "SAVE", "TRUNCATE", "USE"],
+]
 
 /// The same with a `(` as the next token.
 private let groupWords: [SqlDialect: Set<String>] = [
@@ -65,7 +71,24 @@ extension SqlParserState {
     if word == "WINDOW" { return isWindowClause(at: offset) }
     if clausePairs[word]?.contains(self.word(at: offset + 1)) == true { return true }
     if groupWords[dialect]?.contains(word) == true && kind(at: offset + 1) == .leftParen { return true }
-    return clauseWords.contains(word) || dialectWords[dialect]?.contains(word) == true || isFirstInLine(at: offset) && isStatementWord(at: offset)
+    if clauseWords.contains(word) || dialectWords[dialect]?.contains(word) == true || isBlockWord(at: offset) { return true }
+    guard isFirstInLine(at: offset) || dialect == .sqlServer && rawWords.contains(word) else { return false }
+    return isStatementWord(at: offset) && (!rawWords.contains(word) || isBehindOperand(at: offset)) || isLabel(at: offset)
+  }
+
+  func isClauseWord(at offset: Int) -> Bool { clauseWords.contains(word(at: offset)) }
+
+  /// Whether something ends with the token before the one there: a name, a value or a group. Otherwise a word such as `end` or
+  /// `open` there can only be a name.
+  func isBehindOperand(at offset: Int) -> Bool {
+    guard position + offset > 0 else { return false }
+    let last = word(at: offset - 1)
+    return switch kind(at: offset - 1) {
+    case .identifier, .keyword: last == "NULL" || !reservedWords.contains(last) && !nameLeaders.contains(last)
+    case .quotedIdentifier, .stringLiteral, .integerLiteral, .decimalLiteral, .hexLiteral, .bitLiteral, .questionMark, .numberedParam,
+      .namedParam, .rightParen, .rightBracket: true
+    default: false
+    }
   }
 
   /// Whether `WINDOW a AS` stands there. Otherwise `WINDOW` is a name.
@@ -183,7 +206,7 @@ extension SqlParserState {
     if case .stringLiteral = currentKind, [.oracle, .postgresql].contains(dialect) { reportMissing("a name") }
     guard hasWord else { return isAlias() ? readColumnName() : nil }
     // In `1 AS FROM t`, the name is missing. In `1 AS from, 2` it is not.
-    guard !reservedWords.contains(word) || isWord("FROM", at: 1) || [.comma, .rightParen, .semicolon, .eof].contains(kind(at: 1)) else {
+    guard !reservedWords.contains(word) || isWord("FROM", at: 1) || [.comma, .rightParen].contains(kind(at: 1)) || isStatementEnd(at: 1) else {
       reportMissing("a name")
       return nil
     }

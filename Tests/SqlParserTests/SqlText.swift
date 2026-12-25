@@ -327,7 +327,7 @@ enum SqlText {
     case .releaseSavepoint(let node): return "RELEASE SAVEPOINT \(node.name)"
     case .explain(let node): return "EXPLAIN \(node.isAnalyze ? "ANALYZE " : "")\(Self.statement(node.statement.value))"
     case .use(let node): return "USE \(node.databaseName)"
-    case .set(let node): return "SET \(node.variable) = \(expression(node.value))"
+    case .set(let node): return "SET \(node.variable) \(node.op) \(expression(node.value))"
     case .show(let node): return "SHOW \(node.objectType)"
     case .describe(let node): return "DESCRIBE \(node.tableName)"
     case .vacuum(let node): return "VACUUM\(node.tableName.map { " \($0)" } ?? "")"
