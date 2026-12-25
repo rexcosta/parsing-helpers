@@ -173,7 +173,7 @@ private extension NodeStyleOverride {
     Self(
       fillColor: other.fillColor ?? fillColor, strokeColor: other.strokeColor ?? strokeColor, strokeWidth: other.strokeWidth ?? strokeWidth,
       fontColor: other.fontColor ?? fontColor, strokePattern: other.strokePattern ?? strokePattern,
-      innerFillColor: other.innerFillColor ?? innerFillColor
+      innerFillColor: other.innerFillColor ?? innerFillColor, isBehindLines: other.isBehindLines ?? isBehindLines
     )
   }
 }

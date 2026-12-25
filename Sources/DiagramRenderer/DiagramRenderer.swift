@@ -18,19 +18,24 @@ public enum DiagramRenderer {
     targetLabels: [String: String] = [:]
   ) {
     // A group comes before everything inside it, so it hides nothing.
-    var groups: [PositionedNode] = [], boxes: [PositionedNode] = []
+    var background: [PositionedNode] = [], boxes: [PositionedNode] = []
     var rest = Array(result.nodes.reversed())
     while let node = rest.popLast() {
-      if node.children.isEmpty {
+      if node.children.isEmpty, style.nodeStyles[node.id]?.isBehindLines != true {
         boxes.append(node)
       } else {
-        groups.append(node)
+        background.append(node)
         rest += node.children.reversed()
       }
     }
+    func draw(_ box: PositionedNode) {
+      NodeDrawing.draw(box, in: &context, style: style, labelText: nodeLabels[box.id], table: nodeTables[box.id])
+    }
 
-    for group in groups {
-      NodeDrawing.drawGroup(group, in: &context, style: style, labelText: nodeLabels[group.id])
+    for node in background {
+      if node.children.isEmpty { draw(node) } else {
+        NodeDrawing.drawGroup(node, in: &context, style: style, labelText: nodeLabels[node.id])
+      }
     }
     for edge in result.edges {
       EdgeDrawing.draw(edge, in: &context, style: style)
@@ -41,8 +46,6 @@ public enum DiagramRenderer {
       EdgeDrawing.drawLabel(edge.sourceLabel, text: sourceLabels[edge.id], margin: .zero, in: &context, style: style)
       EdgeDrawing.drawLabel(edge.targetLabel, text: targetLabels[edge.id], margin: .zero, in: &context, style: style)
     }
-    for box in boxes {
-      NodeDrawing.draw(box, in: &context, style: style, labelText: nodeLabels[box.id], table: nodeTables[box.id])
-    }
+    for box in boxes { draw(box) }
   }
 }

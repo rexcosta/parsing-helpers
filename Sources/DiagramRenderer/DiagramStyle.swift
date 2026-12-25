@@ -96,6 +96,8 @@ public struct NodeStyleOverride: Sendable, Equatable {
   public var strokePattern: GroupStrokePattern?
   /// The filling of the inner circle of `.doubleCircle`. Nil means the filling of the box.
   public var innerFillColor: Color?
+  /// Whether a box stands behind all lines, as groups do. Nil means in front of them.
+  public var isBehindLines: Bool?
 
   public init(
     fillColor: Color? = nil,
@@ -103,7 +105,8 @@ public struct NodeStyleOverride: Sendable, Equatable {
     strokeWidth: Double? = nil,
     fontColor: Color? = nil,
     strokePattern: GroupStrokePattern? = nil,
-    innerFillColor: Color? = nil
+    innerFillColor: Color? = nil,
+    isBehindLines: Bool? = nil
   ) {
     self.fillColor = fillColor
     self.strokeColor = strokeColor
@@ -111,6 +114,7 @@ public struct NodeStyleOverride: Sendable, Equatable {
     self.fontColor = fontColor
     self.strokePattern = strokePattern
     self.innerFillColor = innerFillColor
+    self.isBehindLines = isBehindLines
   }
 }
 
