@@ -1,332 +1,164 @@
 import ParserCore
 
-// MARK: - INSERT Statement
+// MARK: - INSERT, UPDATE, DELETE
 
-func parseInsertStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let startToken = state.advance() // consume INSERT
-  state.expect(keyword: "INTO")
-
-  guard let tableName = state.identifierText() else {
-    return recoverToNextStatement(&state, message: "Expected table name after INSERT INTO")
-  }
+func parseInsertStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
   state.advance()
-
-  // Optional column list
-  var columns: [String]?
-  if case .leftParen = state.currentKind {
-    // Check if this is a column list (not VALUES with parens)
-    // It's a column list if the next non-paren token is an identifier
-    state.advance() // consume (
-    var cols: [String] = []
-    repeat {
-      if let colName = state.identifierText() {
-        cols.append(colName)
-        state.advance()
-      }
-    } while consumeComma(&state)
-    state.expectKind(.rightParen)
-    columns = cols
-  }
-
-  // VALUES or SELECT
+  state.expectWord("INTO")
+  guard let table = state.readName("a table name") else { return nil }
+  let columns = state.currentKind == .leftParen ? state.readColumnNames() : nil
   let source: InsertSource
-  if state.isKeyword("VALUES") {
-    state.advance()
-    var rows: [[SqlExpression]] = []
-    repeat {
-      state.expectKind(.leftParen)
-      let row = parseExpressionList(&state)
-      state.expectKind(.rightParen)
-      rows.append(row)
-    } while consumeComma(&state)
-    source = .values(rows)
-  } else if state.isKeyword("SELECT") {
-    let selectNode = parseSelectNode(&state)
-    source = .select(Box(selectNode))
+  if state.skipWord("VALUES") {
+    source = .values(parseRows(&state))
+  } else if state.isWord("SELECT") {
+    source = .select(Box(parseSelect(&state)))
   } else {
-    return recoverToNextStatement(&state, message: "Expected VALUES or SELECT after INSERT INTO")
+    state.reportMissing("'VALUES' or 'SELECT'")
+    return nil
   }
-
-  // RETURNING clause
-  var returning: ReturningClauseNode?
-  if state.isKeywordOrIdentifier("RETURNING") {
-    returning = parseReturningClause(&state)
-  }
-
-  let endPos = state.tokens[state.position - 1].range.end
-  let node = InsertNode(
-    table: tableName,
-    columns: columns,
-    source: source,
-    returning: returning,
-    range: SourceRange(start: startToken.range.start, end: endPos)
-  )
-  return .insert(node)
+  let returning = parseReturning(&state)
+  return .insert(InsertNode(table: table, columns: columns, source: source, returning: returning, range: state.range(from: first)))
 }
 
-// MARK: - UPDATE Statement
+/// Reads `(1, 2), (3, 4)`.
+private func parseRows(_ state: inout SqlParserState) -> [[SqlExpression]] {
+  var rows: [[SqlExpression]] = []
+  repeat { rows.append(parseRow(&state)) } while state.skip(.comma)
+  return rows
+}
 
-func parseUpdateStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let startToken = state.advance() // consume UPDATE
+private func parseRow(_ state: inout SqlParserState) -> [SqlExpression] {
+  let group = state.openGroup(), values = parseExpressionList(&state)
+  state.closeGroup(group)
+  return values
+}
 
-  guard let tableName = state.identifierText() else {
-    return recoverToNextStatement(&state, message: "Expected table name after UPDATE")
-  }
+func parseUpdateStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
   state.advance()
+  guard let table = state.readName("a table name") else { return nil }
+  let alias = state.readAlias()
+  guard state.skipWord("SET") else {
+    state.reportMissing("'SET'")
+    return nil
+  }
+  let changes = parseSetClauses(&state)
+  let condition = state.skipWord("WHERE") ? parseExpression(&state) : nil
+  let returning = parseReturning(&state)
+  return .update(UpdateNode(
+    table: table, alias: alias, setClauses: changes, whereClause: condition, returning: returning, range: state.range(from: first)))
+}
 
-  let alias = parseOptionalAlias(&state)
-
-  state.expect(keyword: "SET")
-
-  var setClauses: [SetClause] = []
+/// Reads `a = 1, t.b = 2`.
+private func parseSetClauses(_ state: inout SqlParserState) -> [SetClause] {
+  var clauses: [SetClause] = []
   repeat {
-    let clauseStart = state.currentToken.range
-    guard let colName = state.identifierText() else {
-      break
-    }
-    state.advance()
-    state.expectKind(.equals)
+    let first = state.position, column = state.readName("a column name") ?? ""
+    state.expect(.equals, "=")
     let value = parseExpression(&state)
-    let clauseEnd = state.tokens[state.position - 1].range.end
-    setClauses.append(SetClause(
-      column: colName,
-      value: value,
-      range: SourceRange(start: clauseStart.start, end: clauseEnd)
-    ))
-  } while consumeComma(&state)
-
-  var whereClause: SqlExpression?
-  if state.isKeyword("WHERE") {
-    state.advance()
-    whereClause = parseExpression(&state)
-  }
-
-  // RETURNING clause
-  var returning: ReturningClauseNode?
-  if state.isKeywordOrIdentifier("RETURNING") {
-    returning = parseReturningClause(&state)
-  }
-
-  let endPos = state.tokens[state.position - 1].range.end
-  let node = UpdateNode(
-    table: tableName,
-    alias: alias,
-    setClauses: setClauses,
-    whereClause: whereClause,
-    returning: returning,
-    range: SourceRange(start: startToken.range.start, end: endPos)
-  )
-  return .update(node)
+    clauses.append(SetClause(column: column, value: value, range: state.range(from: first)))
+  } while state.skip(.comma)
+  return clauses
 }
 
-// MARK: - DELETE Statement
-
-func parseDeleteStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let startToken = state.advance() // consume DELETE
-  state.expect(keyword: "FROM")
-
-  guard let tableName = state.identifierText() else {
-    return recoverToNextStatement(&state, message: "Expected table name after DELETE FROM")
-  }
+func parseDeleteStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
   state.advance()
-
-  let alias = parseOptionalAlias(&state)
-
-  var whereClause: SqlExpression?
-  if state.isKeyword("WHERE") {
-    state.advance()
-    whereClause = parseExpression(&state)
-  }
-
-  // RETURNING clause
-  var returning: ReturningClauseNode?
-  if state.isKeywordOrIdentifier("RETURNING") {
-    returning = parseReturningClause(&state)
-  }
-
-  let endPos = state.tokens[state.position - 1].range.end
-  let node = DeleteNode(
-    table: tableName,
-    alias: alias,
-    whereClause: whereClause,
-    returning: returning,
-    range: SourceRange(start: startToken.range.start, end: endPos)
-  )
-  return .delete(node)
+  state.expectWord("FROM")
+  guard let table = state.readName("a table name") else { return nil }
+  let alias = state.readAlias()
+  let condition = state.skipWord("WHERE") ? parseExpression(&state) : nil
+  let returning = parseReturning(&state)
+  return .delete(DeleteNode(table: table, alias: alias, whereClause: condition, returning: returning, range: state.range(from: first)))
 }
 
-// MARK: - RETURNING Clause
-
-private func parseReturningClause(_ state: inout SqlParserState) -> ReturningClauseNode {
-  let retStart = state.currentToken.range.start
-  state.advance() // consume RETURNING
-  let exprs = parseExpressionList(&state)
-  let retEnd = state.tokens[state.position - 1].range.end
-  return ReturningClauseNode(columns: exprs, range: SourceRange(start: retStart, end: retEnd))
+private func parseReturning(_ state: inout SqlParserState) -> ReturningClauseNode? {
+  let first = state.position
+  guard state.skipWord("RETURNING") else { return nil }
+  let columns = parseExpressionList(&state)
+  return ReturningClauseNode(columns: columns, range: state.range(from: first))
 }
 
-// MARK: - TRUNCATE Statement
-
-func parseTruncateStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // TRUNCATE
-  if state.isKeyword("TABLE") { state.advance() }
-  let tableName = readIdentifier(&state)
-  let end = state.tokens[state.position - 1].range.end
-  return .truncateTable(TruncateTableNode(tableName: tableName, range: SourceRange(start: start, end: end)))
+func parseTruncateStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  state.advance()
+  _ = state.skipWord("TABLE")
+  guard let table = state.readName("a table name") else { return nil }
+  return .truncateTable(TruncateTableNode(tableName: table, range: state.range(from: first)))
 }
 
-// MARK: - CALL Statement
+// MARK: - CALL, EXECUTE
 
-func parseCallStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // CALL
-  let procName = readIdentifier(&state)
-  var args: [SqlExpression] = []
-  if case .leftParen = state.currentKind {
-    state.advance()
-    if case .rightParen = state.currentKind {
-      state.advance()
-    } else {
-      args = parseExpressionList(&state)
-      if case .rightParen = state.currentKind { state.advance() }
-    }
-  }
-  let end = state.tokens[state.position - 1].range.end
-  return .call(CallNode(procedureName: procName, arguments: args, range: SourceRange(start: start, end: end)))
+func parseCallStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  state.advance()
+  guard let name = state.readName() else { return nil }
+  let arguments = state.currentKind == .leftParen ? parseArguments(&state) : []
+  return .call(CallNode(procedureName: name, arguments: arguments, range: state.range(from: first)))
 }
 
-// MARK: - EXECUTE Statement
-
-func parseExecuteStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // EXEC or EXECUTE
-
-  // EXECUTE IMMEDIATE 'sql'
-  if state.isKeyword("IMMEDIATE") {
-    state.advance()
-    let dynamicSql = parseExpression(&state)
-    var intoVars: [SqlExpression]?
-    var usingArgs: [SqlExpression]?
-    if state.isKeyword("INTO") {
-      state.advance()
-      intoVars = parseExpressionList(&state)
-    }
-    if state.isKeyword("USING") {
-      state.advance()
-      usingArgs = parseExpressionList(&state)
-    }
-    let end = state.tokens[state.position - 1].range.end
-    return .executeImmediate(ExecuteImmediateNode(dynamicSql: dynamicSql, intoVariables: intoVars, usingArguments: usingArgs, range: SourceRange(start: start, end: end)))
-  }
-
-  // EXEC procedure_name [args] (SQL Server style)
-  let procName = readIdentifier(&state)
-  var args: [SqlExpression] = []
-  // SQL Server EXEC doesn't use parentheses — args are comma-separated
-  if !state.isAtEnd && state.currentKind != .semicolon {
-    if case .leftParen = state.currentKind {
-      state.advance()
-      if case .rightParen = state.currentKind {
-        state.advance()
-      } else {
-        args = parseExpressionList(&state)
-        if case .rightParen = state.currentKind { state.advance() }
-      }
-    } else {
-      // Bare arguments without parens
-      while !state.isAtEnd && state.currentKind != .semicolon {
-        if case .keyword(let kw) = state.currentKind, statementKeywords.contains(kw) { break }
-        args.append(parseExpression(&state))
-        if case .comma = state.currentKind { state.advance() } else { break }
-      }
-    }
-  }
-  let end = state.tokens[state.position - 1].range.end
-  return .call(CallNode(procedureName: procName, arguments: args, range: SourceRange(start: start, end: end)))
+/// Reads `(1, 2)` or `()`.
+private func parseArguments(_ state: inout SqlParserState) -> [SqlExpression] {
+  let group = state.openGroup(), arguments = state.currentKind == .rightParen ? [] : parseExpressionList(&state)
+  state.closeGroup(group)
+  return arguments
 }
 
-// MARK: - MERGE Statement
+func parseExecuteStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  if state.isWord("IMMEDIATE", at: 1) { return parseExecuteImmediate(&state) }
+  let first = state.position
+  state.advance()
+  guard let name = state.readName() else { return nil }
+  // SQL Server has no parentheses here: `EXEC name 1, 2`.
+  let hasArguments = !state.isAtEnd && state.currentKind != .semicolon && !statementWords.contains(state.word)
+  let arguments = state.currentKind == .leftParen ? parseArguments(&state) : hasArguments ? parseExpressionList(&state) : []
+  return .call(CallNode(procedureName: name, arguments: arguments, range: state.range(from: first)))
+}
 
-func parseMergeStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // MERGE
-  if state.isKeyword("INTO") { state.advance() }
-  let targetTable = readIdentifier(&state)
-  // Optional alias
-  if state.isIdentifierOrKeyword() && !state.isKeyword("USING") {
-    state.advance()
-  }
-  state.expect(keyword: "USING")
-  let sourceTable = parseExpression(&state)
-  // Optional alias for source
-  if state.isIdentifierOrKeyword() && !state.isKeyword("ON") {
-    state.advance()
-  }
-  state.expect(keyword: "ON")
-  let onCondition = parseExpression(&state)
+private func parseExecuteImmediate(_ state: inout SqlParserState) -> SqlStatement {
+  let first = state.position
+  state.advance()
+  state.advance()
+  let sql = parseExpression(&state)
+  let variables = state.skipWord("INTO") ? parseExpressionList(&state) : nil
+  let arguments = state.skipWord("USING") ? parseExpressionList(&state) : nil
+  return .executeImmediate(ExecuteImmediateNode(
+    dynamicSql: sql, intoVariables: variables, usingArguments: arguments, range: state.range(from: first)))
+}
 
+// MARK: - MERGE
+
+func parseMergeStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  state.advance()
+  _ = state.skipWord("INTO")
+  guard let target = state.readName("a table name") else { return nil }
+  _ = state.readAlias()
+  state.expectWord("USING")
+  let source = parseExpression(&state)
+  _ = state.readAlias()
+  state.expectWord("ON")
+  let condition = parseExpression(&state)
   var clauses: [MergeClause] = []
-  while state.isKeyword("WHEN") {
-    state.advance() // WHEN
-    if state.isKeyword("MATCHED") {
-      state.advance() // MATCHED
-      if state.isKeyword("THEN") { state.advance() }
-      if state.isKeyword("UPDATE") {
-        state.advance()
-        state.expect(keyword: "SET")
-        var setClauses: [SetClause] = []
-        repeat {
-          let clauseStart = state.currentToken.range
-          guard let colName = state.identifierText() else { break }
-          state.advance()
-          // Handle qualified column names (e.g., target.name)
-          var fullColName = colName
-          if case .dot = state.currentKind {
-            state.advance() // consume dot
-            if let qualName = state.identifierText() {
-              fullColName = qualName
-              state.advance()
-            }
-          }
-          state.expectKind(.equals)
-          let value = parseExpression(&state)
-          let clauseEnd = state.tokens[state.position - 1].range.end
-          setClauses.append(SetClause(column: fullColName, value: value, range: SourceRange(start: clauseStart.start, end: clauseEnd)))
-        } while consumeComma(&state)
-        clauses.append(.whenMatched(setClauses: setClauses))
-      } else if state.isKeyword("DELETE") {
-        state.advance()
-        clauses.append(.whenMatched(setClauses: []))
-      }
-    } else if state.isKeyword("NOT") {
-      state.advance() // NOT
-      if state.isKeyword("MATCHED") { state.advance() }
-      if state.isKeyword("THEN") { state.advance() }
-      if state.isKeyword("INSERT") {
-        state.advance()
-        var columns: [String] = []
-        if case .leftParen = state.currentKind {
-          state.advance()
-          repeat {
-            if let colName = state.identifierText() {
-              columns.append(colName)
-              state.advance()
-            }
-          } while consumeComma(&state)
-          if case .rightParen = state.currentKind { state.advance() }
-        }
-        state.expect(keyword: "VALUES")
-        state.expectKind(.leftParen)
-        let values = parseExpressionList(&state)
-        if case .rightParen = state.currentKind { state.advance() }
-        clauses.append(.whenNotMatched(columns: columns, values: values))
-      }
-    } else {
-      break
-    }
-  }
+  while let clause = parseMergeClause(&state) { clauses.append(clause) }
+  return .merge(MergeNode(targetTable: target, sourceTable: source, onCondition: condition, clauses: clauses, range: state.range(from: first)))
+}
 
-  let end = state.tokens[state.position - 1].range.end
-  return .merge(MergeNode(targetTable: targetTable, sourceTable: sourceTable, onCondition: onCondition, clauses: clauses, range: SourceRange(start: start, end: end)))
+/// Reads `WHEN MATCHED THEN …` or `WHEN NOT MATCHED THEN …`. Nil if there is none.
+private func parseMergeClause(_ state: inout SqlParserState) -> MergeClause? {
+  guard state.skipWord("WHEN") else { return nil }
+  let isMatched = !state.skipWord("NOT")
+  state.expectWord("MATCHED")
+  state.expectWord("THEN")
+  if isMatched {
+    if state.skipWord("DELETE") { return .whenMatched(setClauses: []) }
+    state.expectWord("UPDATE")
+    state.expectWord("SET")
+    return .whenMatched(setClauses: parseSetClauses(&state))
+  }
+  state.expectWord("INSERT")
+  let columns = state.currentKind == .leftParen ? state.readColumnNames() : []
+  state.expectWord("VALUES")
+  return .whenNotMatched(columns: columns, values: parseRow(&state))
 }

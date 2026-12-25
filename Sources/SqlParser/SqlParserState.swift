@@ -1,287 +1,232 @@
 import ParserCore
 
-// MARK: - Parser State
+/// The stack that each level of the tree takes away from the nesting, in bytes. Some levels take less stack to parse than
+/// to free, and a result has to be freed on a `Task` thread too.
+private let stackPerLevel = 256
 
-/// How deep parentheses and set operations may nest. They are read in loops, so they cost no stack to
-/// parse, but freeing the resulting tree does: about 400 KB for 1,000 set operations.
-let maxLoopedDepth = 1_000
-
-/// The stack that each of these levels takes away from all other nesting, in bytes, so that a result with
-/// both can still be freed on a `Task` thread.
-private let stackPerLoopedLevel = 256
-
-/// Keep this small. Helpers take it by value, so it is on the stack several times per nesting level: one more
-/// `Bool` took up to a third of the nesting depth away in a release build.
+/// Keep this small. Helpers take it by value, so it is on the stack several times per nesting level: three more
+/// properties took up to a third of the nesting depth away in a release build.
 struct SqlParserState {
-  let tokens: [SqlToken]
-  let stack = StackLimit()
-  /// Parentheses and set operations around the current token that were read in a loop.
-  var loopedDepth = 0
-  /// Where the last overly deep group ended, or -1 once something fits again. The levels around the group
-  /// still look for their next part there, and must neither report that it is missing nor consume the token.
-  /// Those that do not fit either belong to the same report.
-  var overlyDeepEnd = -1
-  var position: Int = 0
+  private struct Item {
+    let token: SqlToken
+    /// The word in capital letters, or "" if the token is none or stands in quotes. Each dialect reserves other words,
+    /// so the parser asks for words and not for keywords.
+    let word: String
+    /// The position of the other parenthesis of a pair, or -1 if there is none.
+    var partner = -1
+  }
+
+  private let items: [Item]
+  private let stack = StackLimit()
+  /// How many levels of the tree there are around the current token.
+  var depth = 0
+  /// How many levels the expression right before the current token has.
+  var height = 0
+  /// Where the last mistake was reported or an overly deep group ended, or -1 once something fits again. The parts
+  /// around it still look for what they need there, and must not report that this is missing too.
+  private var lastMistake = -1
+  private(set) var position = 0
   var diagnostics: DiagnosticCollection
 
-  /// Whether there is no room for the statement, SELECT or expression that starts here.
-  mutating func isTooDeep() -> Bool {
-    guard stack.isReached(reserving: loopedDepth * stackPerLoopedLevel) else {
-      if position != overlyDeepEnd { overlyDeepEnd = -1 }
-      return false
+  /// - Parameter tokens: All tokens, with the end of the text as the last one.
+  init(tokens: [SqlToken], diagnostics: DiagnosticCollection) {
+    var items = tokens.map { token in
+      switch token.kind {
+      case .keyword(let word): Item(token: token, word: word)
+      case .identifier(let name): Item(token: token, word: name.uppercased())
+      default: Item(token: token, word: "")
+      }
     }
-    return true
-  }
-
-  var currentToken: SqlToken {
-    guard position < tokens.count else {
-      return tokens[tokens.count - 1] // EOF
+    var open: [Int] = []
+    for (position, token) in tokens.enumerated() {
+      switch token.kind {
+      case .leftParen: open.append(position)
+      case .rightParen:
+        guard let start = open.popLast() else { break }
+        items[start].partner = position
+        items[position].partner = start
+      case .semicolon: open = [] // No group goes over the end of a statement.
+      default: break
+      }
     }
-    return tokens[position]
+    self.items = items
+    self.diagnostics = diagnostics
   }
 
-  var currentKind: SqlTokenKind {
-    currentToken.kind
-  }
+  // MARK: - Tokens
 
-  var isAtEnd: Bool {
-    if case .eof = currentKind { return true }
-    return false
-  }
+  var currentToken: SqlToken { items[position].token }
+  var currentKind: SqlTokenKind { items[position].token.kind }
+  var isAtEnd: Bool { position == items.count - 1 }
+
+  func kind(at offset: Int) -> SqlTokenKind { items[min(position + offset, items.count - 1)].token.kind }
+
+  /// The tokens from `first` up to the current one.
+  func tokens(from first: Int) -> [SqlToken] { items[first..<position].map(\.token) }
 
   @discardableResult
   mutating func advance() -> SqlToken {
     let token = currentToken
-    if position < tokens.count - 1 {
-      position += 1
-    }
+    if !isAtEnd { position += 1 }
     return token
+  }
+
+  /// Consumes the token if it is of this kind.
+  mutating func skip(_ kind: SqlTokenKind) -> Bool {
+    guard currentKind == kind else { return false }
+    advance()
+    return true
+  }
+
+  var start: SourcePosition { items[position].token.range.start }
+
+  /// The end of the last token that was consumed.
+  var lastEnd: SourcePosition { items[max(position - 1, 0)].token.range.end }
+
+  /// From the token at `first` to the last one that was consumed. Empty if there is none.
+  func range(from first: Int) -> SourceRange {
+    let start = items[first].token.range.start
+    return SourceRange(start: start, end: position > first ? lastEnd : start)
+  }
+
+  // MARK: - Words
+
+  /// The word at the current position in capital letters, or "" if there is none.
+  var word: String { items[position].word }
+
+  func word(at offset: Int) -> String { items[min(position + offset, items.count - 1)].word }
+
+  func isWord(_ word: String) -> Bool { items[position].word == word }
+
+  func isWord(_ word: String, at offset: Int) -> Bool { self.word(at: offset) == word }
+
+  /// Consumes the word if it stands here.
+  mutating func skipWord(_ word: String) -> Bool {
+    guard isWord(word) else { return false }
+    advance()
+    return true
+  }
+
+  /// Whether the current token is the first one in its line.
+  var isFirstInLine: Bool { position == 0 || items[position - 1].token.range.end.line < start.line }
+
+  // MARK: - Mistakes
+
+  /// To call where a statement begins: what is wrong there has nothing to do with the statement before it.
+  mutating func forgetMistake() { lastMistake = -1 }
+
+  /// Reports a mistake at the current token, but not one that the mistake right before it can have caused.
+  mutating func report(_ message: String, _ code: SqlDiagnosticCode) {
+    if lastMistake < 0 || position > lastMistake + 1 {
+      diagnostics.append(.error(message, at: currentToken.range, code: code.rawValue))
+    }
+    lastMistake = position
+  }
+
+  /// - Parameter name: What is missing: "a table name".
+  mutating func reportMissing(_ name: String) {
+    report("Expected \(name)" + (isAtEnd ? "" : " before '\(shortText)'"), .missingToken)
+  }
+
+  mutating func reportUnexpected() { report("Unexpected '\(shortText)'", .unexpectedToken) }
+
+  private var shortText: String {
+    let text = currentToken.text
+    return text.count > 30 ? "\(text.prefix(30))…" : text
+  }
+
+  /// Consumes the word, or reports that it is missing.
+  mutating func expectWord(_ word: String) {
+    if !skipWord(word) { reportMissing("'\(word)'") }
+  }
+
+  /// Consumes the sign, or reports that it is missing.
+  mutating func expect(_ kind: SqlTokenKind, _ text: String) {
+    if !skip(kind) { reportMissing("'\(text)'") }
+  }
+
+  /// Consumes a `(`. Returns its position for `closeGroup`, or nil if it is missing, which is reported.
+  mutating func openGroup() -> Int? {
+    guard skip(.leftParen) else {
+      reportMissing("'('")
+      return nil
+    }
+    return position - 1
+  }
+
+  /// Consumes the `)` for the `(` at `opening`. What stands before it and does not fit is left out, with an error.
+  mutating func closeGroup(_ opening: Int?) {
+    guard let opening else {
+      if currentKind == .rightParen && items[position].partner < 0 { advance() } // It belongs to the missing `(`.
+      return
+    }
+    if skip(.rightParen) { return }
+    reportMissing("')'")
+    if items[opening].partner >= position { position = items[opening].partner + 1 }
+  }
+
+  /// Goes on to the end of the statement that began at `first`: a `;`, or a word that begins the next one.
+  mutating func skipStatement(from first: Int) {
+    while !isAtEnd && currentKind != .semicolon && !(position > first && beginsStatement(behind: items[first].word)) {
+      position = max(position, items[position].partner)
+      advance()
+    }
+  }
+
+  /// Whether the current word begins a statement, and does not belong to the one that began with `firstWord`.
+  private func beginsStatement(behind firstWord: String) -> Bool {
+    let last = items[position - 1]
+    guard statementWords.contains(word), last.token.kind != .comma, !leadingWords.contains(last.word) else { return false }
+    if word == "SET" && ["ALTER", "INSERT", "MERGE", "UPDATE"].contains(firstWord) { return false }
+    return isFirstInLine || !ambiguousWords.contains(word)
+  }
+
+  // MARK: - Overly deep nesting
+
+  /// Whether there is no room for the statement, SELECT or expression that starts here.
+  mutating func isTooDeep() -> Bool {
+    guard stack.isReached(reserving: depth * stackPerLevel) else {
+      if position > lastMistake + 1 { lastMistake = -1 }
+      return false
+    }
+    return true
   }
 
   /// Reports that nesting is too deep here, then skips to the end of the enclosing group or statement.
   mutating func skipOverlyDeepNesting() -> SourceRange {
     let first = position
-    let start = currentToken.range
-    if overlyDeepEnd < 0 {
-      diagnostics.append(overlyDeepDiagnostic(at: start))
+    if lastMistake < 0 {
+      diagnostics.append(.error(
+        "Nesting is too deep to parse; the rest of this group is skipped",
+        at: currentToken.range, code: SqlDiagnosticCode.depthLimitExceeded.rawValue))
     }
-    var open = 0
-    while !isAtEnd {
-      if case .semicolon = currentKind { break }
-      if case .leftParen = currentKind { open += 1 }
-      if case .rightParen = currentKind {
-        if open == 0 { break }
-        open -= 1
-      }
+    while !isAtEnd && currentKind != .semicolon && currentKind != .rightParen {
+      position = max(position, items[position].partner)
       advance()
     }
-    overlyDeepEnd = position
-    return SourceRange(start: start.start, end: position > first ? tokens[position - 1].range.end : start.end)
+    lastMistake = position
+    return range(from: first)
   }
 
-  func peek(offset: Int = 1) -> SqlToken {
-    let idx = position + offset
-    guard idx < tokens.count else {
-      return tokens[tokens.count - 1]
+  /// Leaves out `expression`, which ends here, if it has too many levels. A long chain of operators has, though it takes no
+  /// stack to parse. Skips to the end of the group too, as all that follows there is another level.
+  mutating func skipOverlyDeepTree(_ expression: SqlExpression) -> SqlExpression {
+    guard stack.isReached(reserving: (depth + height) * stackPerLevel) else { return expression }
+    let start = expression.range.start
+    if let last = diagnostics.all.last, last.code == SqlDiagnosticCode.depthLimitExceeded.rawValue, last.range.start >= start {
+      lastMistake = position // It is reported already, for a part of this expression.
     }
-    return tokens[idx]
-  }
-
-  @discardableResult
-  mutating func expect(keyword: String) -> SqlToken? {
-    if case .keyword(let kw) = currentKind, kw == keyword {
-      return advance()
-    }
-    guard position != overlyDeepEnd else { return nil }
-    diagnostics.append(Diagnostic.error(
-      "Expected '\(keyword)'",
-      at: currentToken.range,
-      code: SqlDiagnosticCode.missingToken.rawValue
-    ))
-    return nil
-  }
-
-  @discardableResult
-  mutating func expectKind(_ expected: SqlTokenKind) -> SqlToken? {
-    if currentKind == expected {
-      return advance()
-    }
-    guard position != overlyDeepEnd else { return nil }
-    diagnostics.append(Diagnostic.error(
-      "Expected '\(expected)'",
-      at: currentToken.range,
-      code: SqlDiagnosticCode.missingToken.rawValue
-    ))
-    return nil
-  }
-
-  func isKeyword(_ kw: String) -> Bool {
-    if case .keyword(let k) = currentKind, k == kw {
-      return true
-    }
-    return false
-  }
-
-  /// Check for a keyword that might be tokenized as an identifier in some dialects
-  func isKeywordOrIdentifier(_ kw: String) -> Bool {
-    if case .keyword(let k) = currentKind, k == kw {
-      return true
-    }
-    if case .identifier(let name) = currentKind, name.uppercased() == kw {
-      return true
-    }
-    return false
-  }
-
-  func isIdentifierOrKeyword() -> Bool {
-    switch currentKind {
-    case .identifier, .keyword, .quotedIdentifier:
-      return true
-    default:
-      return false
-    }
-  }
-
-  /// Extract identifier text from current token (works for identifiers, quoted identifiers, and keywords used as identifiers)
-  func identifierText() -> String? {
-    switch currentKind {
-    case .identifier(let name):
-      return name
-    case .quotedIdentifier(let name):
-      return name
-    case .keyword(let name):
-      return name
-    default:
-      return nil
-    }
+    let end = skipOverlyDeepNesting().end
+    height = 0
+    return .identifier("", SourceRange(start: start, end: max(end, expression.range.end)))
   }
 }
 
-// MARK: - Overly Deep Nesting
-
-private func overlyDeepDiagnostic(at range: SourceRange) -> Diagnostic {
-  .error(
-    "Nesting is too deep to parse; the rest of this group is skipped",
-    at: range,
-    code: SqlDiagnosticCode.depthLimitExceeded.rawValue
-  )
-}
-
-func overlyDeepExpression(_ state: inout SqlParserState) -> SqlExpression {
-  .identifier("", state.skipOverlyDeepNesting())
-}
-
-func overlyDeepSelect(_ state: inout SqlParserState) -> SelectNode {
-  SelectNode(columns: [], range: state.skipOverlyDeepNesting())
-}
-
-func overlyDeepStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let first = state.position
-  let range = state.skipOverlyDeepNesting()
-  if state.position == first { state.advance() } // or `parseStatementList` would never end
-  let skipped = Array(state.tokens[first..<state.position])
-  return .error(ErrorNode(rawTokens: skipped, range: range, expectedKinds: [], diagnostic: overlyDeepDiagnostic(at: range)))
-}
-
-// MARK: - Helper: Read Identifier
-
-func readIdentifier(_ state: inout SqlParserState) -> String {
-  if let text = state.identifierText() {
-    state.advance()
-    return text
-  }
-  // If not an identifier, return empty and let the caller handle it
-  return ""
-}
-
-// MARK: - Utility
-
-func parseExpressionList(_ state: inout SqlParserState) -> [SqlExpression] {
-  var exprs: [SqlExpression] = []
-  exprs.append(parseExpression(&state))
-  while consumeComma(&state) {
-    exprs.append(parseExpression(&state))
-  }
-  return exprs
-}
-
-func consumeComma(_ state: inout SqlParserState) -> Bool {
-  if case .comma = state.currentKind {
-    state.advance()
-    return true
-  }
-  return false
-}
-
-func parseOptionalAlias(_ state: inout SqlParserState) -> String? {
-  if state.isKeyword("AS") {
-    state.advance()
-    guard let alias = state.identifierText() else { return nil }
-    state.advance()
-    return alias
-  }
-
-  // Implicit alias (identifier not followed by clause keyword)
-  if state.isIdentifierOrKeyword(), !isClauseKeyword(state) {
-    let alias = state.identifierText()
-    state.advance()
-    return alias
-  }
-
-  return nil
-}
-
-/// Identifiers that act as clause keywords even when not reserved (dialect-dependent)
-private let softClauseKeywords: Set<String> = ["LIMIT", "OFFSET"]
-
-private let clauseKeywordSet: Set<String> = [
-  "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET",
-  "UNION", "INTERSECT", "EXCEPT", "MINUS", "JOIN", "INNER", "LEFT", "RIGHT",
-  "FULL", "CROSS", "NATURAL", "ON", "SET", "VALUES", "INTO",
-  "SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER",
-  "AND", "OR", "NOT", "IN", "BETWEEN", "LIKE", "IS", "EXISTS",
-  "CASE", "WHEN", "THEN", "ELSE", "END", "AS", "ASC", "DESC",
-  "PRIMARY", "KEY", "FOREIGN", "REFERENCES", "UNIQUE", "CHECK",
-  "DEFAULT", "CONSTRAINT", "NULL", "TRUE", "FALSE", "CAST",
-  "WITH", "RECURSIVE", "USING", "RETURNING"
+/// Words behind which a word such as `DELETE` does not begin a statement: `ON DELETE`, `FOR UPDATE`, `UNION ALL SELECT`.
+private let leadingWords: Set<String> = [
+  "ON", "FOR", "OR", "OF", "AS", "TO", "WITH", "AFTER", "BEFORE", "THEN", "DO", "COMMIT", "UNION", "ALL", "INTERSECT",
+  "EXCEPT", "MINUS",
 ]
 
-func isClauseKeyword(_ state: SqlParserState) -> Bool {
-  switch state.currentKind {
-  case .keyword(let kw):
-    return clauseKeywordSet.contains(kw)
-  case .identifier(let name):
-    return softClauseKeywords.contains(name.uppercased())
-  default:
-    return false
-  }
-}
-
-func expressionRange(_ expr: SqlExpression) -> SourceRange {
-  switch expr {
-  case .identifier(_, let r): return r
-  case .qualifiedIdentifier(_, _, let r): return r
-  case .stringLiteral(_, let r): return r
-  case .integerLiteral(_, let r): return r
-  case .decimalLiteral(_, let r): return r
-  case .boolLiteral(_, let r): return r
-  case .nullLiteral(let r): return r
-  case .binary(_, _, _, let r): return r
-  case .unary(_, _, let r): return r
-  case .parenthesized(_, let r): return r
-  case .functionCall(_, _, _, let r): return r
-  case .aggregate(_, _, _, let r): return r
-  case .star(let r): return r
-  case .qualifiedStar(_, let r): return r
-  case .caseExpr(_, _, _, let r): return r
-  case .cast(_, _, let r): return r
-  case .inList(_, _, _, let r): return r
-  case .inSubquery(_, _, _, let r): return r
-  case .between(_, _, _, _, let r): return r
-  case .like(_, _, _, _, let r): return r
-  case .isNull(_, _, let r): return r
-  case .exists(_, let r): return r
-  case .subquery(_, let r): return r
-  case .placeholder(_, let r): return r
-  }
-}
+/// Words that begin a statement, but often stand inside of others too: `ORDER BY a DESC`.
+private let ambiguousWords: Set<String> = ["CALL", "DESC", "EXEC", "EXECUTE", "RELEASE", "SET", "SHOW", "START", "USE", "WITH"]

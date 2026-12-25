@@ -1,222 +1,155 @@
 import ParserCore
 
-// MARK: - GRANT Statement
+// MARK: - GRANT, REVOKE, DENY
 
-func parseGrantStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // GRANT
+func parseGrantStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position, (privileges, object) = parsePrivileges(&state)
+  state.expectWord("TO")
+  guard let user = state.readName() else { return nil }
+  return .grant(GrantNode(privileges: privileges, onObject: object, toGrantee: user, range: state.range(from: first)))
+}
+
+func parseRevokeStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position, (privileges, object) = parsePrivileges(&state)
+  state.expectWord("FROM")
+  guard let user = state.readName() else { return nil }
+  return .revoke(RevokeNode(privileges: privileges, onObject: object, fromGrantee: user, range: state.range(from: first)))
+}
+
+func parseDenyStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position, (privileges, object) = parsePrivileges(&state)
+  state.expectWord("TO")
+  guard let user = state.readName() else { return nil }
+  return .deny(DenyNode(privileges: privileges, onObject: object, toGrantee: user, range: state.range(from: first)))
+}
+
+/// Reads `GRANT SELECT, INSERT ON a.b`, also with REVOKE and DENY.
+private func parsePrivileges(_ state: inout SqlParserState) -> (privileges: [String], object: String?) {
   var privileges: [String] = []
   repeat {
-    privileges.append(readIdentifier(&state))
-  } while consumeComma(&state)
-  var onObject: String?
-  if state.isKeyword("ON") {
-    state.advance()
-    onObject = readIdentifier(&state)
+    state.advance() // the first word, or a comma
+    if state.word.isEmpty { state.reportMissing("a privilege") } else { privileges.append(state.word); state.advance() }
+  } while state.currentKind == .comma
+  return (privileges, state.skipWord("ON") ? state.readName() : nil)
+}
+
+// MARK: - Transactions
+
+func parseBeginStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  skipTransactionWords(&state)
+  return .beginTransaction(BeginTransactionNode(range: state.range(from: first)))
+}
+
+func parseCommitStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  skipTransactionWords(&state)
+  return .commit(CommitNode(range: state.range(from: first)))
+}
+
+func parseRollbackStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  skipTransactionWords(&state)
+  guard state.skipWord("TO") else { return .rollback(RollbackNode(toSavepoint: nil, range: state.range(from: first))) }
+  _ = state.skipWord("SAVEPOINT")
+  let name = state.readName()
+  return .rollback(RollbackNode(toSavepoint: name, range: state.range(from: first)))
+}
+
+/// Reads `COMMIT TRANSACTION`, `BEGIN WORK` and so on. The last word means nothing.
+private func skipTransactionWords(_ state: inout SqlParserState) {
+  state.advance()
+  _ = state.skipWord("TRANSACTION") || state.skipWord("WORK")
+}
+
+func parseSavepointStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  state.advance()
+  guard let name = state.readName() else { return nil }
+  return .savepoint(SavepointNode(name: name, range: state.range(from: first)))
+}
+
+func parseReleaseSavepointStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  state.advance()
+  _ = state.skipWord("SAVEPOINT")
+  guard let name = state.readName() else { return nil }
+  return .releaseSavepoint(ReleaseSavepointNode(name: name, range: state.range(from: first)))
+}
+
+// MARK: - Utility
+
+func parseExplainStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  state.advance()
+  let isAnalyze = state.skipWord("ANALYZE")
+  guard let statement = parseStatement(&state).map(Box.init) else {
+    state.reportMissing("a statement")
+    return nil
   }
-  state.expect(keyword: "TO")
-  let grantee = readIdentifier(&state)
-  let end = state.tokens[state.position - 1].range.end
-  return .grant(GrantNode(privileges: privileges, onObject: onObject, toGrantee: grantee, range: SourceRange(start: start, end: end)))
+  return .explain(ExplainNode(isAnalyze: isAnalyze, statement: statement, range: state.range(from: first)))
 }
 
-// MARK: - REVOKE Statement
-
-func parseRevokeStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // REVOKE
-  var privileges: [String] = []
-  repeat {
-    privileges.append(readIdentifier(&state))
-  } while consumeComma(&state)
-  var onObject: String?
-  if state.isKeyword("ON") {
-    state.advance()
-    onObject = readIdentifier(&state)
-  }
-  state.expect(keyword: "FROM")
-  let grantee = readIdentifier(&state)
-  let end = state.tokens[state.position - 1].range.end
-  return .revoke(RevokeNode(privileges: privileges, onObject: onObject, fromGrantee: grantee, range: SourceRange(start: start, end: end)))
+func parseUseStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  state.advance()
+  guard let name = state.readName() else { return nil }
+  return .use(UseNode(databaseName: name, range: state.range(from: first)))
 }
 
-// MARK: - DENY Statement
-
-func parseDenyStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // DENY
-  var privileges: [String] = []
-  repeat {
-    privileges.append(readIdentifier(&state))
-  } while consumeComma(&state)
-  var onObject: String?
-  if state.isKeyword("ON") {
-    state.advance()
-    onObject = readIdentifier(&state)
-  }
-  state.expect(keyword: "TO")
-  let grantee = readIdentifier(&state)
-  let end = state.tokens[state.position - 1].range.end
-  return .deny(DenyNode(privileges: privileges, onObject: onObject, toGrantee: grantee, range: SourceRange(start: start, end: end)))
+func parseSetStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  state.advance()
+  guard let name = state.readName() else { return nil }
+  _ = state.skip(.equals) || state.skipWord("TO")
+  let value = parseSetting(&state)
+  return .set(SetNode(variable: name, value: value, range: state.range(from: first)))
 }
 
-// MARK: - BEGIN / START TRANSACTION
-
-func parseBeginStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // BEGIN or START
-  if state.isKeyword("TRANSACTION") { state.advance() }
-  if state.isKeyword("WORK") { state.advance() }
-  let end = state.tokens[state.position - 1].range.end
-  return .beginTransaction(BeginTransactionNode(range: SourceRange(start: start, end: end)))
+/// Reads the value of a setting. Elsewhere, `ON` is no name.
+private func parseSetting(_ state: inout SqlParserState) -> SqlExpression {
+  guard state.isWord("ON") else { return parseExpression(&state) }
+  let token = state.advance()
+  return .identifier(token.text, token.range)
 }
 
-// MARK: - COMMIT
-
-func parseCommitStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // COMMIT
-  if state.isKeyword("TRANSACTION") { state.advance() }
-  if state.isKeyword("WORK") { state.advance() }
-  let end = state.tokens[state.position - 1].range.end
-  return .commit(CommitNode(range: SourceRange(start: start, end: end)))
-}
-
-// MARK: - ROLLBACK
-
-func parseRollbackStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // ROLLBACK
-  if state.isKeyword("TRANSACTION") { state.advance() }
-  if state.isKeyword("WORK") { state.advance() }
-  var toSavepoint: String?
-  if state.isKeyword("TO") {
-    state.advance()
-    if state.isKeyword("SAVEPOINT") { state.advance() }
-    toSavepoint = readIdentifier(&state)
-  }
-  let end = state.tokens[state.position - 1].range.end
-  return .rollback(RollbackNode(toSavepoint: toSavepoint, range: SourceRange(start: start, end: end)))
-}
-
-// MARK: - SAVEPOINT
-
-func parseSavepointStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // SAVEPOINT
-  let name = readIdentifier(&state)
-  let end = state.tokens[state.position - 1].range.end
-  return .savepoint(SavepointNode(name: name, range: SourceRange(start: start, end: end)))
-}
-
-// MARK: - RELEASE SAVEPOINT
-
-func parseReleaseSavepointStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // RELEASE
-  if state.isKeyword("SAVEPOINT") { state.advance() }
-  let name = readIdentifier(&state)
-  let end = state.tokens[state.position - 1].range.end
-  return .releaseSavepoint(ReleaseSavepointNode(name: name, range: SourceRange(start: start, end: end)))
-}
-
-// MARK: - EXPLAIN
-
-func parseExplainStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // EXPLAIN
-  var isAnalyze = false
-  if state.isKeyword("ANALYZE") {
-    isAnalyze = true
+/// Keeps the words as they are, for example `CREATE TABLE users`.
+func parseShowStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  state.advance()
+  var words: [String] = []
+  while !state.word.isEmpty {
+    words.append(state.word)
     state.advance()
   }
-  let stmt = parseStatement(&state)
-  let end = state.tokens[state.position - 1].range.end
-  return .explain(ExplainNode(isAnalyze: isAnalyze, statement: Box(stmt), range: SourceRange(start: start, end: end)))
+  return .show(ShowNode(objectType: words.joined(separator: " "), range: state.range(from: first)))
 }
 
-// MARK: - USE
-
-func parseUseStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // USE
-  let dbName = readIdentifier(&state)
-  let end = state.tokens[state.position - 1].range.end
-  return .use(UseNode(databaseName: dbName, range: SourceRange(start: start, end: end)))
+func parseDescribeStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  state.advance()
+  guard let table = state.readName("a table name") else { return nil }
+  return .describe(DescribeNode(tableName: table, range: state.range(from: first)))
 }
 
-// MARK: - SET
-
-func parseSetStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // SET
-  let variable = readIdentifier(&state)
-  // Optional = or TO
-  if case .equals = state.currentKind { state.advance() }
-  else if state.isKeyword("TO") { state.advance() }
-  let value = parseExpression(&state)
-  let end = state.tokens[state.position - 1].range.end
-  return .set(SetNode(variable: variable, value: value, range: SourceRange(start: start, end: end)))
+func parseVacuumStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  state.advance()
+  let table = state.isName ? state.readName() : nil
+  return .vacuum(VacuumNode(tableName: table, range: state.range(from: first)))
 }
 
-// MARK: - SHOW
-
-func parseShowStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // SHOW
-  // Collect the object type (e.g. "TABLES", "DATABASES", "CREATE TABLE t")
-  var parts: [String] = []
-  while !state.isAtEnd && state.currentKind != .semicolon {
-    if let text = state.identifierText() {
-      parts.append(text)
-      state.advance()
-    } else {
-      break
-    }
-  }
-  let objectType = parts.joined(separator: " ")
-  let end = state.tokens[state.position - 1].range.end
-  return .show(ShowNode(objectType: objectType, range: SourceRange(start: start, end: end)))
-}
-
-// MARK: - DESCRIBE
-
-func parseDescribeStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // DESCRIBE or DESC
-  let tableName = readIdentifier(&state)
-  let end = state.tokens[state.position - 1].range.end
-  return .describe(DescribeNode(tableName: tableName, range: SourceRange(start: start, end: end)))
-}
-
-// MARK: - VACUUM
-
-func parseVacuumStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // VACUUM
-  var tableName: String?
-  if state.isIdentifierOrKeyword() && state.currentKind != .semicolon {
-    tableName = readIdentifier(&state)
-  }
-  let end = state.tokens[state.position - 1].range.end
-  return .vacuum(VacuumNode(tableName: tableName, range: SourceRange(start: start, end: end)))
-}
-
-// MARK: - PRAGMA
-
-func parsePragmaStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let start = state.currentToken.range.start
-  state.advance() // PRAGMA
-  let name = readIdentifier(&state)
+func parsePragmaStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position
+  state.advance()
+  guard let name = state.readName() else { return nil }
   var value: SqlExpression?
-  if case .equals = state.currentKind {
-    state.advance()
-    value = parseExpression(&state)
-  } else if case .leftParen = state.currentKind {
-    state.advance()
-    value = parseExpression(&state)
-    if case .rightParen = state.currentKind { state.advance() }
+  if state.skip(.equals) {
+    value = parseSetting(&state)
+  } else if state.currentKind == .leftParen {
+    let group = state.openGroup()
+    value = parseSetting(&state)
+    state.closeGroup(group)
   }
-  let end = state.tokens[state.position - 1].range.end
-  return .pragma(PragmaNode(name: name, value: value, range: SourceRange(start: start, end: end)))
+  return .pragma(PragmaNode(name: name, value: value, range: state.range(from: first)))
 }

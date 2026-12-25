@@ -1,0 +1,204 @@
+import ParserCore
+import SqlParser
+
+/// What the parser reads, as one line of SQL. Operators stand with their operands in `{}`, so `()` is only where
+/// the text has it. An alias always has its `AS`. Errors and warnings are at the end, behind `!!`.
+func read(_ source: String, _ dialect: SqlDialect = .ansi) -> String {
+  let result = SqlParser(dialect: dialect).parse(source)
+  let mistakes = mistakes(in: result)
+  return result.statements.map(SqlText.statement).joined(separator: "; ") + (mistakes.isEmpty ? "" : " !! " + mistakes.joined(separator: "; "))
+}
+
+/// The place, counted from 1, and the text of each error and warning.
+func mistakes(_ source: String, _ dialect: SqlDialect = .ansi) -> [String] {
+  mistakes(in: SqlParser(dialect: dialect).parse(source))
+}
+
+private func mistakes(in result: SqlParseResult) -> [String] {
+  result.diagnostics.filter { $0.severity != .info }.map {
+    "\($0.range.start.line + 1):\($0.range.start.column + 1) \($0.message)"
+  }
+}
+
+enum SqlText {
+  private static func list<T>(_ items: [T], _ text: (T) -> String) -> String { items.map(text).joined(separator: ", ") }
+  private static func list(_ items: [SqlExpression]) -> String { list(items, expression) }
+  /// `text` behind `word`, or nothing if there is no value.
+  private static func part<T>(_ word: String, _ value: T?, _ text: (T) -> String) -> String { value.map { " \(word) \(text($0))" } ?? "" }
+  private static func columns(_ names: [String]?) -> String { names.map { " (\($0.joined(separator: ", ")))" } ?? "" }
+
+  static func expression(_ expression: SqlExpression) -> String {
+    let text = Self.expression
+    switch expression {
+    case .identifier(let name, _): return name
+    case .qualifiedIdentifier(let table, let column, _): return "\(table).\(column)"
+    case .stringLiteral(let value, _): return "'\(value)'"
+    case .integerLiteral(let value, _), .decimalLiteral(let value, _): return value
+    case .boolLiteral(let value, _): return value ? "TRUE" : "FALSE"
+    case .nullLiteral: return "NULL"
+    case .binary(let left, let op, let right, _): return "{\(text(left)) \(op) \(text(right))}"
+    case .unary(let op, let operand, _): return "{\(op) \(text(operand))}"
+    case .parenthesized(let inner, _): return "(\(text(inner)))"
+    case .functionCall(let name, let arguments, let isDistinct, _): return "\(name)(\(isDistinct ? "DISTINCT " : "")\(list(arguments)))"
+    case .aggregate(let name, let argument, let isDistinct, _): return "\(name)(\(isDistinct ? "DISTINCT " : "")\(argument.map(text) ?? "*"))"
+    case .star: return "*"
+    case .qualifiedStar(let table, _): return "\(table).*"
+    case .caseExpr(let operand, let clauses, let otherwise, _):
+      let clauses = clauses.map { " WHEN \(text($0.condition)) THEN \(text($0.result))" }.joined()
+      return "CASE\(operand.map { " " + text($0) } ?? "")\(clauses)\(part("ELSE", otherwise, text)) END"
+    case .cast(let value, let type, _): return "CAST(\(text(value)) AS \(type))"
+    case .inList(let value, let items, let isNegated, _): return "{\(text(value))\(isNegated ? " NOT" : "") IN (\(list(items)))}"
+    case .inSubquery(let value, let query, let isNegated, _): return "{\(text(value))\(isNegated ? " NOT" : "") IN (\(statement(query.value)))}"
+    case .between(let value, let low, let high, let isNegated, _):
+      return "{\(text(value))\(isNegated ? " NOT" : "") BETWEEN \(text(low)) AND \(text(high))}"
+    case .like(let value, let pattern, let escape, let isNegated, _):
+      return "{\(text(value))\(isNegated ? " NOT" : "") LIKE \(text(pattern))\(part("ESCAPE", escape, text))}"
+    case .isNull(let value, let isNegated, _): return "{\(text(value)) IS\(isNegated ? " NOT" : "") NULL}"
+    case .exists(let query, _): return "EXISTS (\(statement(query.value)))"
+    case .subquery(let query, _): return "(\(statement(query.value)))"
+    case .placeholder(let name, _): return name.hasPrefix("$") || name == "?" ? name : ":\(name)"
+    }
+  }
+
+  static func table(_ table: TableRef) -> String {
+    switch table {
+    case .named(let name, let alias, _): return name + (alias.map { " AS \($0)" } ?? "")
+    case .subquery(let query, let alias, _): return "(\(statement(query.value))) AS \(alias)"
+    }
+  }
+
+  static func joins(_ joins: [JoinClause]) -> String {
+    joins.map { join in
+      let condition = switch join.condition {
+      case .on(let expression): " ON \(Self.expression(expression))"
+      case .using(let columns): " USING (\(columns.joined(separator: ", ")))"
+      case nil: ""
+      }
+      return " \(join.joinType.rawValue) JOIN \(table(join.table))\(condition)"
+    }.joined()
+  }
+
+  static func with(_ clause: WithClause?) -> String {
+    guard let clause else { return "" }
+    return "WITH\(clause.isRecursive ? " RECURSIVE" : "") " + list(clause.ctes) { "\($0.name)\(columns($0.columns)) AS (\(select($0.query.value)))" } + " "
+  }
+
+  static func order(_ items: [OrderByItem]) -> String {
+    list(items) { expression($0.expression) + ($0.direction.map { " \($0.rawValue)" } ?? "") }
+  }
+
+  static func select(_ node: SelectNode) -> String {
+    let selected = list(node.columns) { column in
+      switch column {
+      case .expr(let value, let alias): expression(value) + (alias.map { " AS \($0)" } ?? "")
+      case .allColumns: "*"
+      case .qualifiedAllColumns(let table, _): "\(table).*"
+      }
+    }
+    var text = with(node.withClause) + "SELECT \(node.isDistinct ? "DISTINCT " : "")\(selected)"
+    text += part("FROM", node.from) { table($0.table) } + joins(node.joins)
+    text += part("WHERE", node.whereClause, expression) + part("GROUP BY", node.groupBy) { list($0) }
+    text += part("HAVING", node.having, expression) + part("ORDER BY", node.orderBy, order)
+    text += part("LIMIT", node.limit, expression) + part("OFFSET", node.offset, expression)
+    return text + (node.setOperation?.value).map { " \($0.kind.rawValue)\($0.all ? " ALL" : "") \(select($0.right.value))" }.orEmpty
+  }
+
+  private static func changes(_ clauses: [SetClause]) -> String { list(clauses) { "\($0.column) = \(expression($0.value))" } }
+  private static func returning(_ clause: ReturningClauseNode?) -> String { part("RETURNING", clause) { list($0.columns) } }
+
+  private static func column(_ column: SqlColumnDefinition) -> String {
+    "\(column.name) \(column.dataType)" + column.constraints.map { constraint in
+      switch constraint {
+      case .primaryKey: " PRIMARY KEY"
+      case .notNull: " NOT NULL"
+      case .unique: " UNIQUE"
+      case .defaultValue(let value): " DEFAULT \(expression(value))"
+      case .references(let table, let column): " REFERENCES \(table)\(columns(column.map { [$0] }))"
+      case .check(let condition): " CHECK (\(expression(condition)))"
+      }
+    }.joined()
+  }
+
+  private static func constraint(_ constraint: TableConstraint) -> String {
+    switch constraint {
+    case .primaryKey(let names): "PRIMARY KEY\(columns(names))"
+    case .unique(let names): "UNIQUE\(columns(names))"
+    case .foreignKey(let names, let table, let others): "FOREIGN KEY\(columns(names)) REFERENCES \(table)\(others.isEmpty ? "" : columns(others))"
+    case .check(let condition): "CHECK (\(expression(condition)))"
+    }
+  }
+
+  private static func action(_ action: AlterTableAction) -> String {
+    switch action {
+    case .addColumn(let definition): "ADD COLUMN \(column(definition))"
+    case .dropColumn(let name): "DROP COLUMN \(name)"
+    case .renameColumn(let old, let new): "RENAME COLUMN \(old) TO \(new)"
+    case .renameTable(let name): "RENAME TO \(name)"
+    case .modifyColumn(let definition): "MODIFY COLUMN \(column(definition))"
+    }
+  }
+
+  static func statement(_ statement: SqlStatement) -> String {
+    switch statement {
+    case .select(let node): return select(node)
+    case .insert(let node):
+      let source = switch node.source {
+      case .values(let rows): "VALUES " + list(rows) { "(\(list($0)))" }
+      case .select(let query): select(query.value)
+      }
+      return "INSERT INTO \(node.table)\(columns(node.columns)) \(source)\(returning(node.returning))"
+    case .update(let node):
+      let target = node.table + (node.alias.map { " AS \($0)" } ?? "")
+      return "UPDATE \(target) SET \(changes(node.setClauses))\(part("WHERE", node.whereClause, expression))\(returning(node.returning))"
+    case .delete(let node):
+      let target = node.table + (node.alias.map { " AS \($0)" } ?? "")
+      return "DELETE FROM \(target)\(part("WHERE", node.whereClause, expression))\(returning(node.returning))"
+    case .createTable(let node):
+      let parts = node.columns.map(column) + node.constraints.map(constraint)
+      return "CREATE TABLE \(node.ifNotExists ? "IF NOT EXISTS " : "")\(node.name) (\(parts.joined(separator: ", ")))"
+    case .dropTable(let node): return "DROP TABLE \(node.ifExists ? "IF EXISTS " : "")\(node.name)"
+    case .empty: return "EMPTY"
+    case .error(let node): return "ERROR(\(node.rawTokens.map(\.text).joined(separator: " ")))"
+    case .raw(let tokens): return "RAW(\(tokens.map(\.text).joined(separator: " ")))"
+    case .truncateTable(let node): return "TRUNCATE TABLE \(node.tableName)"
+    case .call(let node): return "CALL \(node.procedureName)(\(list(node.arguments)))"
+    case .merge(let node):
+      let clauses = node.clauses.map { clause in
+        switch clause {
+        case .whenMatched(let clauses): " WHEN MATCHED THEN UPDATE SET \(changes(clauses))"
+        case .whenNotMatched(let names, let values): " WHEN NOT MATCHED THEN INSERT\(columns(names)) VALUES (\(list(values)))"
+        }
+      }
+      return "MERGE INTO \(node.targetTable) USING \(expression(node.sourceTable)) ON \(expression(node.onCondition))\(clauses.joined())"
+    case .executeImmediate(let node):
+      return "EXECUTE IMMEDIATE \(expression(node.dynamicSql))\(part("INTO", node.intoVariables) { list($0) })\(part("USING", node.usingArguments) { list($0) })"
+    case .alterTable(let node): return "ALTER TABLE \(node.tableName) \(list(node.actions, action))"
+    case .createView(let node): return "CREATE VIEW \(node.name)\(columns(node.columns)) AS \(Self.statement(node.query.value))"
+    case .dropView(let node): return "DROP VIEW \(node.ifExists ? "IF EXISTS " : "")\(node.name)"
+    case .createIndex(let node): return "CREATE \(node.isUnique ? "UNIQUE " : "")INDEX \(node.name) ON \(node.tableName)\(columns(node.columns))"
+    case .dropIndex(let node): return "DROP INDEX \(node.ifExists ? "IF EXISTS " : "")\(node.name)"
+    case .createSchema(let node): return "CREATE SCHEMA \(node.name)"
+    case .dropSchema(let node): return "DROP SCHEMA \(node.ifExists ? "IF EXISTS " : "")\(node.name)"
+    case .createProgram(let node): return "CREATE \(node.kind.rawValue.uppercased()) \(node.name) RAW(\(node.body.tokens.map(\.text).joined(separator: " ")))"
+    case .grant(let node): return "GRANT \(node.privileges.joined(separator: ", "))\(part("ON", node.onObject) { $0 }) TO \(node.toGrantee)"
+    case .revoke(let node): return "REVOKE \(node.privileges.joined(separator: ", "))\(part("ON", node.onObject) { $0 }) FROM \(node.fromGrantee)"
+    case .deny(let node): return "DENY \(node.privileges.joined(separator: ", "))\(part("ON", node.onObject) { $0 }) TO \(node.toGrantee)"
+    case .beginTransaction: return "BEGIN"
+    case .commit: return "COMMIT"
+    case .rollback(let node): return "ROLLBACK\(part("TO", node.toSavepoint) { $0 })"
+    case .savepoint(let node): return "SAVEPOINT \(node.name)"
+    case .releaseSavepoint(let node): return "RELEASE SAVEPOINT \(node.name)"
+    case .explain(let node): return "EXPLAIN \(node.isAnalyze ? "ANALYZE " : "")\(Self.statement(node.statement.value))"
+    case .use(let node): return "USE \(node.databaseName)"
+    case .set(let node): return "SET \(node.variable) = \(expression(node.value))"
+    case .show(let node): return "SHOW \(node.objectType)"
+    case .describe(let node): return "DESCRIBE \(node.tableName)"
+    case .vacuum(let node): return "VACUUM\(node.tableName.map { " \($0)" } ?? "")"
+    case .pragma(let node): return "PRAGMA \(node.name)\(part("=", node.value, expression))"
+    }
+  }
+}
+
+private extension Optional where Wrapped == String {
+  var orEmpty: String { self ?? "" }
+}

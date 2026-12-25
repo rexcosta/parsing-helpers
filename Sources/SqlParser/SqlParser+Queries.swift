@@ -1,523 +1,179 @@
 import ParserCore
 
-// MARK: - WITH (CTE) Parsing
+// MARK: - WITH
 
-func parseWithStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let withClause = parseWithClause(&state)
-
-  // After WITH clause, we expect SELECT
-  if state.isKeyword("SELECT") {
-    var selectNode = parseSelectNode(&state)
-    selectNode = SelectNode(
-      withClause: withClause,
-      isDistinct: selectNode.isDistinct,
-      columns: selectNode.columns,
-      from: selectNode.from,
-      joins: selectNode.joins,
-      whereClause: selectNode.whereClause,
-      groupBy: selectNode.groupBy,
-      having: selectNode.having,
-      orderBy: selectNode.orderBy,
-      limit: selectNode.limit,
-      offset: selectNode.offset,
-      setOperation: selectNode.setOperation?.value,
-      range: SourceRange(start: withClause.range.start, end: selectNode.range.end)
-    )
-    return .select(selectNode)
-  }
-
-  return recoverToNextStatement(&state, message: "Expected SELECT after WITH clause")
-}
-
-private func parseWithClause(_ state: inout SqlParserState) -> WithClause {
-  let startToken = state.advance() // consume WITH
-  var isRecursive = false
-
-  if state.isKeyword("RECURSIVE") {
-    isRecursive = true
-    state.advance()
-  }
-
-  var ctes: [CommonTableExpression] = []
-
-  repeat {
-    if let cte = parseCTE(&state) {
-      ctes.append(cte)
-    }
-  } while consumeComma(&state)
-
-  let endRange = ctes.last.map { $0.range } ?? startToken.range
-  return WithClause(
-    isRecursive: isRecursive,
-    ctes: ctes,
-    range: SourceRange(start: startToken.range.start, end: endRange.end)
-  )
-}
-
-private func parseCTE(_ state: inout SqlParserState) -> CommonTableExpression? {
-  guard let name = state.identifierText() else {
-    state.diagnostics.append(Diagnostic.error(
-      "Expected CTE name",
-      at: state.currentToken.range,
-      code: SqlDiagnosticCode.missingToken.rawValue
-    ))
+func parseWithStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  let first = state.position, clause = parseWithClause(&state)
+  guard state.isWord("SELECT") else {
+    state.reportMissing("'SELECT'")
     return nil
   }
-  let startRange = state.currentToken.range
-  state.advance()
-
-  // Optional column list
-  var columns: [String]?
-  if case .leftParen = state.currentKind {
-    state.advance()
-    var cols: [String] = []
-    repeat {
-      if let colName = state.identifierText() {
-        cols.append(colName)
-        state.advance()
-      }
-    } while consumeComma(&state)
-    state.expectKind(.rightParen)
-    columns = cols
-  }
-
-  // AS
-  state.expect(keyword: "AS")
-
-  // (SELECT ...)
-  state.expectKind(.leftParen)
-  let selectNode = parseSelectNode(&state)
-  let endToken = state.currentToken
-  state.expectKind(.rightParen)
-
-  let range = SourceRange(start: startRange.start, end: endToken.range.end)
-  return CommonTableExpression(name: name, columns: columns, query: selectNode, range: range)
-}
-
-// MARK: - SELECT Statement
-
-func parseSelectStatement(_ state: inout SqlParserState) -> SqlStatement {
-  let node = parseSelectNode(&state)
+  var node = parseSelect(&state)
+  node.withClause = clause
+  node.range = state.range(from: first)
   return .select(node)
 }
 
-func parseSelectNode(_ state: inout SqlParserState) -> SelectNode {
-  guard !state.isTooDeep() else { return overlyDeepSelect(&state) }
-  let first = parseSingleSelect(&state)
-  return isSetOperator(state) ? parseSetOperations(after: first, &state) : first
+private func parseWithClause(_ state: inout SqlParserState) -> WithClause {
+  let first = state.position
+  state.advance()
+  let isRecursive = state.skipWord("RECURSIVE")
+  var tables: [CommonTableExpression] = []
+  repeat { tables.append(parseCommonTable(&state)) } while state.skip(.comma)
+  return WithClause(isRecursive: isRecursive, ctes: tables, range: state.range(from: first))
 }
 
-/// Reads a chain of set operations in a loop and links it up afterwards, so its length costs no stack.
-private func parseSetOperations(after first: SelectNode, _ state: inout SqlParserState) -> SelectNode {
-  let outerDepth = state.loopedDepth
-  defer { state.loopedDepth = outerDepth }
-  var selects = [first]
-  var operators: [SetOperator] = []
-  while isSetOperator(state) {
-    guard state.loopedDepth < maxLoopedDepth else {
-      _ = state.skipOverlyDeepNesting()
-      break
-    }
-    state.loopedDepth += 1
-    operators.append(parseSetOperator(&state))
-    selects.append(parseSingleSelect(&state))
-  }
+/// Reads `name (columns) AS (SELECT …)`.
+private func parseCommonTable(_ state: inout SqlParserState) -> CommonTableExpression {
+  let first = state.position
+  let name = state.isName ? state.readColumnName() : nil
+  if name == nil { state.reportMissing("a name") }
+  let columns = state.currentKind == .leftParen && !state.isWord("SELECT", at: 1) ? state.readColumnNames() : nil
+  state.expectWord("AS")
+  let group = state.openGroup(), query = parseSelect(&state)
+  state.closeGroup(group)
+  return CommonTableExpression(name: name ?? "", columns: columns, query: query, range: state.range(from: first))
+}
 
-  // Each SELECT holds the operation that follows it, so the chain is linked from its end.
-  var node = selects.removeLast()
-  while let op = operators.popLast() {
-    let range = SourceRange(start: op.start, end: node.range.end)
-    node = selects.removeLast().followed(by: SetOperation(kind: op.kind, all: op.all, right: node, range: range))
+// MARK: - SELECT
+
+func parseSelectStatement(_ state: inout SqlParserState) -> SqlStatement? { .select(parseSelect(&state)) }
+
+/// Reads a SELECT with the set operations behind it. The functions below fill the node in place, because it is large, and
+/// each copy would be on the stack once per nesting level.
+func parseSelect(_ state: inout SqlParserState) -> SelectNode {
+  var node = SelectNode(columns: [], range: state.range(from: state.position))
+  if state.isTooDeep() {
+    node.range = state.skipOverlyDeepNesting()
+  } else {
+    parseSingleSelect(&state, into: &node)
+    if setOperation(state) != nil { parseSetOperations(&state, behind: &node) }
   }
   return node
 }
 
-private struct SetOperator {
-  let kind: SetOperationKind
-  let all: Bool
-  let start: SourcePosition
-}
+/// The same as a query that is a part of an expression or a table.
+func parseQuery(_ state: inout SqlParserState) -> Box<SqlStatement> { Box(.select(parseSelect(&state))) }
 
-private func isSetOperator(_ state: SqlParserState) -> Bool {
-  state.isKeyword("UNION") || state.isKeyword("INTERSECT") || state.isKeyword("EXCEPT") || state.isKeyword("MINUS")
-}
+private func setOperation(_ state: SqlParserState) -> SetOperationKind? { SetOperationKind(rawValue: state.word) }
 
-extension SelectNode {
-  /// The same SELECT with `operation` after it, reaching to the end of that operation.
-  func followed(by operation: SetOperation) -> SelectNode {
-    SelectNode(
-      withClause: withClause, isDistinct: isDistinct, columns: columns, from: from, joins: joins,
-      whereClause: whereClause, groupBy: groupBy, having: having, orderBy: orderBy, limit: limit,
-      offset: offset, setOperation: operation,
-      range: SourceRange(start: range.start, end: operation.range.end)
-    )
+/// How many levels there may be around a set operation. Freeing one takes about 400 bytes, more than `isTooDeep` reserves.
+private let maxSetOperations = 1_000
+
+/// Reads a chain of set operations in a loop and links it up afterwards, so its length costs no stack.
+private func parseSetOperations(_ state: inout SqlParserState, behind node: inout SelectNode) {
+  let outerDepth = state.depth
+  defer { state.depth = outerDepth }
+  var selects: [SelectNode] = [], operators: [(kind: SetOperationKind, isAll: Bool, start: SourcePosition)] = []
+  while let kind = setOperation(state) {
+    guard state.depth < maxSetOperations else {
+      _ = state.skipOverlyDeepNesting()
+      break
+    }
+    state.depth += 1
+    let start = state.advance().range.start, isAll = state.skipWord("ALL")
+    if !isAll { _ = state.skipWord("DISTINCT") }
+    operators.append((kind, isAll, start))
+    selects.append(node)
+    node = SelectNode(columns: [], range: state.range(from: state.position))
+    parseSingleSelect(&state, into: &node)
+  }
+
+  // Each SELECT holds the operation that follows it, so the chain is linked from its end.
+  while let (kind, isAll, start) = operators.popLast() {
+    let end = node.range.end, operation = SetOperation(kind: kind, all: isAll, right: node, range: SourceRange(start: start, end: end))
+    node = selects.removeLast()
+    node.setOperation = Box(operation)
+    node.range = SourceRange(start: node.range.start, end: end)
   }
 }
 
-/// Parses one SELECT up to, but not including, any set operation after it.
-private func parseSingleSelect(_ state: inout SqlParserState) -> SelectNode {
-  let startToken = state.advance() // consume SELECT
-  var isDistinct = false
-
-  // DISTINCT / ALL
-  if state.isKeyword("DISTINCT") {
-    isDistinct = true
-    state.advance()
-  } else if state.isKeyword("ALL") {
-    state.advance()
+/// Reads one SELECT up to, but not including, any set operation behind it.
+private func parseSingleSelect(_ state: inout SqlParserState, into node: inout SelectNode) {
+  let first = state.position
+  state.expectWord("SELECT")
+  node.isDistinct = state.skipWord("DISTINCT")
+  if !node.isDistinct { _ = state.skipWord("ALL") }
+  repeat { node.columns.append(parseSelectColumn(&state)) } while state.skip(.comma)
+  if state.isWord("FROM") { parseFromClause(&state, into: &node) }
+  if state.skipWord("WHERE") { node.whereClause = parseExpression(&state) }
+  if state.skipWord("GROUP") {
+    state.expectWord("BY")
+    node.groupBy = parseExpressionList(&state)
   }
-
-  // Columns
-  let columns = parseSelectColumns(&state)
-
-  // FROM
-  var from: FromClause?
-  var joins: [JoinClause] = []
-  if state.isKeyword("FROM") {
-    (from, joins) = parseFromClause(&state)
+  if state.skipWord("HAVING") { node.having = parseExpression(&state) }
+  if state.skipWord("ORDER") {
+    state.expectWord("BY")
+    node.orderBy = parseOrderByList(&state)
   }
-
-  // WHERE
-  var whereClause: SqlExpression?
-  if state.isKeyword("WHERE") {
-    state.advance()
-    whereClause = parseExpression(&state)
-  }
-
-  // GROUP BY
-  var groupBy: [SqlExpression]?
-  if state.isKeyword("GROUP") {
-    state.advance()
-    state.expect(keyword: "BY")
-    groupBy = parseExpressionList(&state)
-  }
-
-  // HAVING
-  var having: SqlExpression?
-  if state.isKeyword("HAVING") {
-    state.advance()
-    having = parseExpression(&state)
-  }
-
-  // ORDER BY
-  var orderBy: [OrderByItem]?
-  if state.isKeyword("ORDER") {
-    state.advance()
-    state.expect(keyword: "BY")
-    orderBy = parseOrderByList(&state)
-  }
-
-  // LIMIT (not a keyword in ANSI, may come as identifier)
-  var limit: SqlExpression?
-  if state.isKeywordOrIdentifier("LIMIT") {
-    state.advance()
-    limit = parseExpression(&state)
-  }
-
-  // OFFSET (not a keyword in ANSI, may come as identifier)
-  var offset: SqlExpression?
-  if state.isKeywordOrIdentifier("OFFSET") {
-    state.advance()
-    offset = parseExpression(&state)
-  }
-
-  let endRange = determineEndRange(state: state, startRange: startToken.range,
-                                   offset: offset, limit: limit,
-                                   orderBy: orderBy, having: having, groupBy: groupBy,
-                                   whereClause: whereClause, joins: joins, from: from, columns: columns)
-
-  return SelectNode(
-    isDistinct: isDistinct,
-    columns: columns,
-    from: from,
-    joins: joins,
-    whereClause: whereClause,
-    groupBy: groupBy,
-    having: having,
-    orderBy: orderBy,
-    limit: limit,
-    offset: offset,
-    range: SourceRange(start: startToken.range.start, end: endRange)
-  )
-}
-
-private func determineEndRange(state: SqlParserState, startRange: SourceRange,
-                               offset: SqlExpression?, limit: SqlExpression?,
-                               orderBy: [OrderByItem]?, having: SqlExpression?, groupBy: [SqlExpression]?,
-                               whereClause: SqlExpression?, joins: [JoinClause], from: FromClause?,
-                               columns: [SelectColumn]) -> SourcePosition {
-  // Use the previous token's end position
-  if state.position > 0 {
-    let prevToken = state.tokens[state.position - 1]
-    return prevToken.range.end
-  }
-  return startRange.end
-}
-
-// MARK: - Select Columns
-
-private func parseSelectColumns(_ state: inout SqlParserState) -> [SelectColumn] {
-  var columns: [SelectColumn] = []
-
-  repeat {
-    let col = parseSelectColumn(&state)
-    columns.append(col)
-  } while consumeComma(&state)
-
-  return columns
+  if state.skipWord("LIMIT") { node.limit = parseExpression(&state) }
+  if state.skipWord("OFFSET") { node.offset = parseExpression(&state) }
+  node.range = state.range(from: first)
 }
 
 private func parseSelectColumn(_ state: inout SqlParserState) -> SelectColumn {
-  // Check for *
-  if case .asterisk = state.currentKind {
-    let tok = state.advance()
-    return .allColumns(tok.range)
-  }
-
-  // Check for table.* or table.column or identifier
-  if let name = state.identifierText() {
-    let nextToken = state.peek()
-    if case .dot = nextToken.kind {
-      // Could be table.* or table.column
-      let tableToken = state.advance() // consume identifier
-      state.advance() // consume dot
-
-      if case .asterisk = state.currentKind {
-        let starTok = state.advance()
-        let range = SourceRange(start: tableToken.range.start, end: starTok.range.end)
-        return .qualifiedAllColumns(name, range)
-      }
-      // table.column — parse rest as expression starting from qualified identifier
-      let expr = parseQualifiedExpressionContinuation(&state, tableName: name, tableRange: tableToken.range)
-      let alias = parseOptionalAlias(&state)
-      return .expr(expr, alias: alias)
-    }
-  }
-
-  // General expression
-  let expr = parseExpression(&state)
-  let alias = parseOptionalAlias(&state)
-  return .expr(expr, alias: alias)
-}
-
-private func parseQualifiedExpressionContinuation(_ state: inout SqlParserState, tableName: String, tableRange: SourceRange) -> SqlExpression {
-  guard let colName = state.identifierText() else {
-    // Error: expected column name after table.
-    state.diagnostics.append(Diagnostic.error(
-      "Expected column name after '\(tableName).'",
-      at: state.currentToken.range,
-      code: SqlDiagnosticCode.missingToken.rawValue
-    ))
-    return .identifier(tableName, tableRange)
-  }
-  let colToken = state.advance()
-  let range = SourceRange(start: tableRange.start, end: colToken.range.end)
-  let baseExpr = SqlExpression.qualifiedIdentifier(tableName, colName, range)
-
-  // Continue with any binary/postfix operators
-  return parseExpressionContinuation(&state, left: baseExpr, minPrecedence: 0)
-}
-
-// MARK: - FROM Clause
-
-private func parseFromClause(_ state: inout SqlParserState) -> (FromClause, [JoinClause]) {
-  let fromToken = state.advance() // consume FROM
-  let table = parseTableRef(&state)
-  let fromEnd = tableRefEndRange(table)
-  let fromClause = FromClause(table: table, range: SourceRange(start: fromToken.range.start, end: fromEnd))
-
-  var joins: [JoinClause] = []
-  while isJoinKeyword(state) {
-    joins.append(parseJoinClause(&state))
-  }
-
-  return (fromClause, joins)
-}
-
-private func tableRefEndRange(_ ref: TableRef) -> SourcePosition {
-  switch ref {
-  case .named(_, _, let range): return range.end
-  case .subquery(_, _, let range): return range.end
+  let expression = parseExpression(&state)
+  switch expression {
+  case .star(let range): return .allColumns(range)
+  case .qualifiedStar(let table, let range): return .qualifiedAllColumns(table, range)
+  default: return .expr(expression, alias: state.readAlias())
   }
 }
-
-private func parseTableRef(_ state: inout SqlParserState) -> TableRef {
-  // Subquery: ( SELECT ... ) alias
-  if case .leftParen = state.currentKind {
-    // Check if this is a subquery
-    let next = state.peek()
-    if case .keyword(let kw) = next.kind, kw == "SELECT" {
-      let startRange = state.currentToken.range
-      state.advance() // consume (
-      let selectNode = parseSelectNode(&state)
-      state.expectKind(.rightParen)
-
-      let alias: String
-      if state.isKeyword("AS") {
-        state.advance()
-        alias = state.identifierText() ?? "subquery"
-        state.advance()
-      } else if state.isIdentifierOrKeyword(), !isClauseKeyword(state) {
-        alias = state.identifierText() ?? "subquery"
-        state.advance()
-      } else {
-        alias = "subquery"
-      }
-
-      let endPos = state.tokens[state.position - 1].range.end
-      return .subquery(Box(.select(selectNode)), alias: alias, SourceRange(start: startRange.start, end: endPos))
-    }
-  }
-
-  guard let name = state.identifierText() else {
-    state.diagnostics.append(Diagnostic.error(
-      "Expected table name",
-      at: state.currentToken.range,
-      code: SqlDiagnosticCode.missingToken.rawValue
-    ))
-    let range = state.currentToken.range
-    return .named("", alias: nil, range)
-  }
-
-  let tok = state.advance()
-  let alias = parseOptionalAlias(&state)
-  let endPos = (alias != nil && state.position > 0) ? state.tokens[state.position - 1].range.end : tok.range.end
-  return .named(name, alias: alias, SourceRange(start: tok.range.start, end: endPos))
-}
-
-// MARK: - JOIN
-
-private func isJoinKeyword(_ state: SqlParserState) -> Bool {
-  switch state.currentKind {
-  case .keyword(let kw):
-    return ["JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL"].contains(kw)
-  default:
-    return false
-  }
-}
-
-private func parseJoinClause(_ state: inout SqlParserState) -> JoinClause {
-  let startRange = state.currentToken.range
-  var joinType: JoinType = .inner
-
-  // Parse join type keywords
-  switch state.currentKind {
-  case .keyword(let kw):
-    switch kw {
-    case "INNER":
-      joinType = .inner
-      state.advance()
-      state.expect(keyword: "JOIN")
-    case "LEFT":
-      joinType = .left
-      state.advance()
-      if state.isKeyword("OUTER") { state.advance() }
-      state.expect(keyword: "JOIN")
-    case "RIGHT":
-      joinType = .right
-      state.advance()
-      if state.isKeyword("OUTER") { state.advance() }
-      state.expect(keyword: "JOIN")
-    case "FULL":
-      joinType = .full
-      state.advance()
-      if state.isKeyword("OUTER") { state.advance() }
-      state.expect(keyword: "JOIN")
-    case "CROSS":
-      joinType = .cross
-      state.advance()
-      state.expect(keyword: "JOIN")
-    case "NATURAL":
-      joinType = .natural
-      state.advance()
-      state.expect(keyword: "JOIN")
-    case "JOIN":
-      joinType = .inner
-      state.advance()
-    default:
-      state.advance()
-    }
-  default:
-    state.advance()
-  }
-
-  let table = parseTableRef(&state)
-
-  var condition: JoinCondition?
-  if state.isKeyword("ON") {
-    state.advance()
-    let expr = parseExpression(&state)
-    condition = .on(expr)
-  } else if state.isKeyword("USING") {
-    state.advance()
-    state.expectKind(.leftParen)
-    var cols: [String] = []
-    repeat {
-      if let colName = state.identifierText() {
-        cols.append(colName)
-        state.advance()
-      }
-    } while consumeComma(&state)
-    state.expectKind(.rightParen)
-    condition = .using(cols)
-  }
-
-  let endPos = state.position > 0 ? state.tokens[state.position - 1].range.end : startRange.end
-  return JoinClause(
-    joinType: joinType,
-    table: table,
-    condition: condition,
-    range: SourceRange(start: startRange.start, end: endPos)
-  )
-}
-
-// MARK: - ORDER BY
 
 private func parseOrderByList(_ state: inout SqlParserState) -> [OrderByItem] {
   var items: [OrderByItem] = []
   repeat {
-    let startRange = state.currentToken.range
-    let expr = parseExpression(&state)
-    var direction: SortDirection?
-    if state.isKeyword("ASC") {
-      direction = .asc
-      state.advance()
-    } else if state.isKeyword("DESC") {
-      direction = .desc
-      state.advance()
-    }
-    let endPos = state.position > 0 ? state.tokens[state.position - 1].range.end : startRange.end
-    items.append(OrderByItem(expression: expr, direction: direction, range: SourceRange(start: startRange.start, end: endPos)))
-  } while consumeComma(&state)
+    let first = state.position, expression = parseExpression(&state)
+    let direction: SortDirection? = state.skipWord("ASC") ? .asc : state.skipWord("DESC") ? .desc : nil
+    items.append(OrderByItem(expression: expression, direction: direction, range: state.range(from: first)))
+  } while state.skip(.comma)
   return items
 }
 
-// MARK: - Set Operations
+// MARK: - FROM
 
-private func parseSetOperator(_ state: inout SqlParserState) -> SetOperator {
-  let startRange = state.currentToken.range
-  let kind: SetOperationKind
-  switch state.currentKind {
-  case .keyword(let kw):
-    switch kw {
-    case "UNION": kind = .union
-    case "INTERSECT": kind = .intersect
-    case "EXCEPT": kind = .except
-    case "MINUS": kind = .minus
-    default: kind = .union
-    }
-  default:
-    kind = .union
-  }
+private func parseFromClause(_ state: inout SqlParserState, into node: inout SelectNode) {
+  let first = state.position
   state.advance()
+  node.from = FromClause(table: parseTable(&state), range: state.range(from: first))
+  while let join = parseJoin(&state) { node.joins.append(join) }
+}
 
-  var all = false
-  if state.isKeyword("ALL") {
-    all = true
-    state.advance()
-  } else if state.isKeyword("DISTINCT") {
-    state.advance()
+private func parseTable(_ state: inout SqlParserState) -> TableRef {
+  if state.currentKind == .leftParen && state.isWord("SELECT", at: 1) { return parseDerivedTable(&state) }
+  let first = state.position
+  guard let name = state.readName("a table name") else { return .named("", alias: nil, state.range(from: first)) }
+  let alias = state.readAlias()
+  return .named(name, alias: alias, state.range(from: first))
+}
+
+/// Reads `(SELECT …) AS name`.
+private func parseDerivedTable(_ state: inout SqlParserState) -> TableRef {
+  let first = state.position, group = state.openGroup(), query = parseQuery(&state)
+  state.closeGroup(group)
+  let alias = state.readAlias()
+  return .subquery(query, alias: alias ?? "subquery", state.range(from: first))
+}
+
+/// Reads `LEFT JOIN t ON …`. Nil if there is no join.
+private func parseJoin(_ state: inout SqlParserState) -> JoinClause? {
+  let first = state.position
+  guard let type = parseJoinType(&state) else { return nil }
+  let table = parseTable(&state)
+  var condition: JoinCondition?
+  if state.skipWord("ON") {
+    condition = .on(parseExpression(&state))
+  } else if state.skipWord("USING") {
+    condition = .using(state.readColumnNames())
   }
+  return JoinClause(joinType: type, table: table, condition: condition, range: state.range(from: first))
+}
 
-  return SetOperator(kind: kind, all: all, start: startRange.start)
+private func parseJoinType(_ state: inout SqlParserState) -> JoinType? {
+  if state.skipWord("JOIN") { return .inner }
+  guard let type = JoinType(rawValue: state.word) else { return nil }
+  state.advance()
+  if type == .left || type == .right || type == .full { _ = state.skipWord("OUTER") }
+  state.expectWord("JOIN")
+  return type
 }

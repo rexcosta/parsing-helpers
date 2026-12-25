@@ -197,6 +197,14 @@ public enum DataType: Sendable, Equatable {
 - Each statement produces its own CST node within a top-level `StatementListNode` CST root node (not a plain Swift array). `ParseResult.statements` returns the children of this node as `[Statement]` for convenience, but the CST root is `StatementListNode` with its own `SourceRange`.
 - Empty statements (bare `;`) MUST be handled gracefully (producing `EmptyStatementNode`)
 
+### AC 2.6 — Names
+- A name is a word, or any text in quotes. The tree has it as it is written, but without the quotes: `SELECT Date FROM "My Data"` has the names `Date` and `My Data`. This is so in every dialect, also for a word that is a keyword in some of them
+- Only the names of functions that do not stand in quotes, privileges, and the words of `SHOW` are in capital letters
+- A name can have any number of parts: `db.schema.table`. The tree has them as one text with dots between. A part that has a dot itself stays in quotes (`"a.b".c`), so there is one way to read each name. In an expression, `a.b.c` is `.qualifiedIdentifier("a.b", "c")`
+- These words are names only in quotes: `SELECT`, `FROM`, `WHERE`, `GROUP`, `HAVING`, `ORDER`, `UNION`, `INTERSECT`, `EXCEPT`, `ON`, `AS`, `AND`, `OR`, `IN`, `IS`, `LIKE`, `BETWEEN`, `WHEN`, `THEN`, `ELSE`, `INTO`, `JOIN`, `USING`, `CREATE`, `DROP`, `ALTER`, `INSERT`, `UPDATE`, `DELETE`. Behind a dot or `AS`, and in a list of columns, every word is a name
+- An alias without `AS` cannot be a word that goes on with the query (`LIMIT`, `LEFT`), or a word that begins a statement if it is the first one in its line
+- Where nothing but a name can stand, a text in quotes is one: `FROM 'users'`
+
 ---
 
 ## 4. Error Recovery
@@ -205,24 +213,25 @@ public enum DataType: Sendable, Equatable {
 - Given invalid SQL input, the parser MUST NOT crash or throw an unrecoverable error
 - The parser MUST produce a partial CST containing all successfully parsed nodes
 - Unparseable regions MUST be represented as `ErrorNode` CST nodes containing the raw tokens
+- A missing word or sign MUST NOT hide the rest of its statement. The parser goes on as if it were there. What does not fit in parentheses is left out, up to the `)`
 - The parser MUST continue parsing after encountering an error (statement-level recovery at minimum — skip to next `;` or keyword boundary)
 
 **Statement Boundary Keywords for Error Recovery (panic-mode recovery sync points):**
-The following tokens serve as statement boundaries: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `GRANT`, `REVOKE`, `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `WITH`, `MERGE`, `EXPLAIN`, `USE`, `SET`, `SHOW`, `DESCRIBE`, `CALL`, `EXECUTE`, `EXEC`, `;`, `GO` (SQL Server batch separator), and EOF.
+Each word that a statement of AC 2.1 can begin with, `;`, `GO` (SQL Server batch separator), and EOF. Such a word begins no statement behind a comma, or behind a word that goes with it: `ON DELETE`, `FOR UPDATE`, `UNION ALL SELECT`. `CALL`, `DESC`, `EXEC`, `EXECUTE`, `RELEASE`, `SET`, `SHOW`, `START`, `USE` and `WITH` often stand inside of other statements. They begin one only at the beginning of a line.
 
 **ErrorNode Granularity:**
 
 ```swift
-/// An ErrorNode spans the MINIMUM region needed to contain the error:
-/// - For a bad token: covers that single token
-/// - For a missing required element (e.g., missing semicolon): zero-width at the expected position
-/// - For an unparseable clause: covers from the unexpected token to the next sync point
-/// - For an unparseable statement: covers from the unexpected token to the next statement boundary
-/// ErrorNode NEVER spans multiple statements. Statement boundaries are always recovery points.
+/// An ErrorNode has what means nothing to the parser:
+/// - A statement that cannot be read: all of its tokens
+/// - Something behind a complete statement: the tokens from there on
+/// Both end at the next statement boundary. An ErrorNode NEVER spans multiple statements.
+/// A part that is missing inside of a statement needs none: the tree has an empty name in its place, with a
+/// zero-width range.
 public struct ErrorNode: Sendable, Equatable {
     public let rawTokens: [Token]       // The tokens consumed by this error
     public let range: SourceRange
-    public let expectedKinds: [String]  // What the parser expected (for IDE completion)
+    public let expectedKinds: [String]  // What can stand there (for IDE completion). Empty if the statement is known
     public let diagnostic: Diagnostic
 }
 ```
@@ -234,6 +243,7 @@ public struct ErrorNode: Sendable, Equatable {
   - Human-readable message (e.g., "Expected `)` to close function arguments")
   - Error code: a non-nil `code` field set to the `rawValue` of a `SqlDiagnosticCode` case. Note: `Diagnostic.code` is `String?` (from ParserCore); the SQL parser guarantees it is always non-nil and matches a `SqlDiagnosticCode` raw value for programmatic handling.
 - The parser MUST be able to return multiple diagnostics per input (not just the first error)
+- One mistake MUST give one error, at the token that does not fit: "Expected an expression before 'FROM'", "Expected ')' before 'b'", "Expected a name behind 'a.'", "Unexpected 'FORM'"
 - Every diagnostic produced by the SQL parser has a non-nil `code` field set to one of the `SqlDiagnosticCode` string raw values.
 
 #### SqlDiagnosticCode
@@ -241,13 +251,13 @@ public struct ErrorNode: Sendable, Equatable {
 | Code | Severity | Triggered By | Description |
 |------|----------|-------------|-------------|
 | `unexpectedToken` | error | AC 3.1 | Token not expected in current context |
-| `expectedToken` | error | AC 3.1 | Expected token not found (e.g., missing closing paren) |
-| `unterminatedStringLiteral` | error | AC 1.4 | String literal not closed |
-| `unterminatedBlockComment` | error | AC 1.6 | Block comment `/* */` not closed |
+| `missingToken` | error | AC 3.1 | Expected token not found (e.g., missing closing paren) |
+| `unterminatedString` | error | AC 1.4 | String literal not closed |
+| `unterminatedComment` | error | AC 1.6 | Block comment `/* */` not closed |
 | `unterminatedQuotedIdentifier` | error | AC 1.4 | Quoted identifier not closed |
 | `invalidEscapeSequence` | error | AC 1.4 | Escape in a string literal that is no character |
 | `invalidNumericLiteral` | error | AC 1.5 | Malformed number |
-| `dialectMismatch` | warning | AC 4.1 | Syntax valid in another dialect but not the active one |
+| `dialectNotSupported` | warning | AC 4.1 | Syntax valid in another dialect but not the active one |
 | `deprecatedSyntax` | warning | RQ-8 | Deprecated syntax (e.g., Oracle `(+)` outer join syntax, SQL Server `!<`/`!>` operators). Each warning includes the deprecated token's `SourceRange` and a suggested replacement in the message text. Consumers can suppress specific warning codes programmatically. |
 | `nullComparisonWarning` | warning | AC-EDG-010 | `= NULL` instead of `IS NULL` |
 | `implicitCrossJoin` | info | AC 3.2 | Comma-separated FROM tables |
@@ -341,7 +351,8 @@ public struct ExpressionResult: Sendable {
 ### AC 6.2 — No Recursion Limit Crashes
 - Deeply nested expressions (e.g., 1000 levels of parentheses) MUST NOT cause a stack overflow
 - The parser should use iterative approaches or explicit stack management for deep nesting
-- Parentheses and set operations nest up to 1,000 levels. Any other nesting may use 384 KB of stack, less 256 bytes for each parenthesis and set operation around it; past that, the parser reports `depthLimitExceeded` once and goes on after the over-deep group
+- Parentheses nest at least 1,000 levels, and up to 1,000 set operations can stand in a row. Any other nesting may use 384 KB of stack, less 256 bytes for each level around it; past that, the parser reports `depthLimitExceeded` once and goes on after the over-deep group
+- A chain of `AND`, `OR` or `||` can have any length. With more than 100 operands, its tree is balanced, and does not go from left to right. In a chain of any other operator, each one is a level: about 1,500 fit
 
 ---
 
@@ -388,7 +399,7 @@ public struct ExpressionResult: Sendable {
 | AC-EDG-002 | Whitespace-and-comments-only input produces zero statements with all trivia preserved |
 | AC-EDG-003 | Bare semicolons produce one `EmptyStatementNode` each |
 | AC-EDG-004 | `-7` tokenizes as two tokens: `.minus` + `.integerLiteral("7")` (NOT a single negative literal token) |
-| AC-EDG-005 | `SELECT , FROM t` — `ErrorNode` covers only the comma; `FROM` clause parses normally |
+| AC-EDG-005 | `SELECT , FROM t` — one error, at the comma. The columns around it are empty names; the `FROM` clause parses normally |
 | AC-EDG-006 | SQLite: `CREATE TABLE t (col BLOB SUB_TYPE TEXT)` — type parsed as `DataType.unknown(name: "BLOB SUB_TYPE TEXT")` |
 | AC-EDG-007 | 500 nested parentheses parse completely. 500 nested subqueries do not overflow the stack: the parser reports `depthLimitExceeded` once and parses the next statement |
 | AC-EDG-008 | Mixed line endings (`\r\n`, `\n`, `\r`) in one statement produce accurate per-token positions |
@@ -458,7 +469,7 @@ public struct ExpressionResult: Sendable {
 | `TokenKind` | Cases: keyword, identifier, stringLiteral, integerLiteral, decimalLiteral, hexLiteral, bitLiteral, operator (one case each, or `otherOperator` with its text), punctuation, comment, whitespace, placeholder, batchSeparator, unknown |
 | `SourceRange` | `startOffset`, `endOffset`, `startLine`, `startColumn`, `endLine`, `endColumn` (all 0-based, half-open `[start, end)`) |
 | `Diagnostic` | `severity: Severity`, `message: String`, `range: SourceRange`, `code: String?` (from ParserCore; SQL parser guarantees non-nil, always a `SqlDiagnosticCode` raw value) |
-| `SqlDiagnosticCode` | Enum: `unexpectedToken`, `expectedToken`, `unterminatedStringLiteral`, `unterminatedBlockComment`, `unterminatedQuotedIdentifier`, `invalidEscapeSequence`, `invalidNumericLiteral`, `dialectMismatch`, `deprecatedSyntax`, `nullComparisonWarning`, `implicitCrossJoin`, `incompleteInput`, `duplicateColumn`, `ambiguousColumnReference`, `unknownDialectFeature`, `depthLimitExceeded` |
+| `SqlDiagnosticCode` | Enum: `unexpectedToken`, `missingToken`, `unterminatedString`, `unterminatedComment`, `unterminatedQuotedIdentifier`, `invalidEscapeSequence`, `invalidNumericLiteral`, `dialectNotSupported`, `deprecatedSyntax`, `nullComparisonWarning`, `implicitCrossJoin`, `incompleteInput`, `duplicateColumn`, `ambiguousColumnReference`, `unknownDialectFeature`, `depthLimitExceeded` |
 | `Severity` | `.error`, `.warning`, `.info` (from ParserCore) |
 | `SqlDialect` | `.ansi`, `.mysql`, `.postgresql`, `.sqlite`, `.sqlServer`, `.oracle` + `MySQLDialectOptions.ansiQuotes: Bool` |
 | `Statement` | Enum: selectStatement, insertStatement, updateStatement, deleteStatement, mergeStatement, createTableStatement, truncateStatement, callStatement, executeImmediateStatement, grantStatement, ... |

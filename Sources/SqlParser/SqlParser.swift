@@ -49,7 +49,7 @@ public struct SqlParser: ParserProtocol, Sendable {
     let tokens = lexer.tokenize()
     var state = SqlParserState(tokens: tokens, diagnostics: lexer.diagnostics)
 
-    let expr = parseExpressionPublic(&state)
+    let expr = parseWholeExpression(&state)
 
     return ExpressionResult(
       expression: expr,
@@ -71,139 +71,66 @@ public struct SqlParser: ParserProtocol, Sendable {
   }
 }
 
-// MARK: - Statement Keywords (for error recovery)
+// MARK: - Statements
 
-let statementKeywords: Set<String> = [
-  "SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "DROP",
-  "TRUNCATE", "GRANT", "REVOKE", "DENY", "BEGIN", "START", "COMMIT", "ROLLBACK",
-  "SAVEPOINT", "RELEASE", "WITH", "MERGE", "EXPLAIN", "USE", "SET", "SHOW",
-  "DESCRIBE", "DESC", "CALL", "EXECUTE", "EXEC", "VACUUM", "PRAGMA"
+/// What reads a statement, by the word it begins with. A table and no `switch`, because `EXPLAIN` nests statements:
+/// in a debug build, each case of a `switch` takes stack for a statement of its own.
+private let statementParsers: [String: @Sendable (inout SqlParserState) -> SqlStatement?] = [
+  "SELECT": parseSelectStatement, "WITH": parseWithStatement,
+  "INSERT": parseInsertStatement, "UPDATE": parseUpdateStatement, "DELETE": parseDeleteStatement, "MERGE": parseMergeStatement,
+  "TRUNCATE": parseTruncateStatement, "CALL": parseCallStatement, "EXEC": parseExecuteStatement, "EXECUTE": parseExecuteStatement,
+  "CREATE": parseCreateStatement, "ALTER": parseAlterStatement, "DROP": parseDropStatement,
+  "GRANT": parseGrantStatement, "REVOKE": parseRevokeStatement, "DENY": parseDenyStatement,
+  "BEGIN": parseBeginStatement, "START": parseBeginStatement, "COMMIT": parseCommitStatement, "ROLLBACK": parseRollbackStatement,
+  "SAVEPOINT": parseSavepointStatement, "RELEASE": parseReleaseSavepointStatement,
+  "EXPLAIN": parseExplainStatement, "USE": parseUseStatement, "SET": parseSetStatement, "SHOW": parseShowStatement,
+  "DESCRIBE": parseDescribeStatement, "DESC": parseDescribeStatement, "VACUUM": parseVacuumStatement, "PRAGMA": parsePragmaStatement,
 ]
 
-// MARK: - Statement List Parsing
+/// The words that a statement can begin with.
+let statementWords = Set(statementParsers.keys)
+
+/// Nil if this is no statement, or if a part is missing without which it means nothing. The mistake can be reported already.
+func parseStatement(_ state: inout SqlParserState) -> SqlStatement? {
+  guard !state.isTooDeep() else {
+    _ = state.skipOverlyDeepNesting()
+    return nil
+  }
+  return statementParsers[state.word]?(&state)
+}
 
 func parseStatementList(_ state: inout SqlParserState) -> [SqlStatement] {
   var statements: [SqlStatement] = []
-
   while !state.isAtEnd {
-    // Skip leading semicolons (empty statements)
-    while case .semicolon = state.currentKind {
-      let tok = state.advance()
-      statements.append(.empty(tok.range))
+    if state.currentKind == .semicolon {
+      statements.append(.empty(state.advance().range))
+      continue
     }
-
-    if state.isAtEnd { break }
-
-    let stmt = parseStatement(&state)
-    statements.append(stmt)
-
-    // Consume optional trailing semicolon
-    if case .semicolon = state.currentKind {
-      state.advance()
+    state.forgetMistake()
+    let first = state.position, messages = state.diagnostics.count
+    if let statement = parseStatement(&state) {
+      statements.append(statement)
+      if !state.isAtEnd && state.currentKind != .semicolon && !statementWords.contains(state.word) {
+        statements.append(skipRest(&state, of: first, from: state.position, messages))
+      }
+    } else {
+      statements.append(skipRest(&state, of: first, from: first, messages))
     }
+    _ = state.skip(.semicolon)
   }
-
   return statements
 }
 
-// MARK: - Statement Dispatch
-
-func parseStatement(_ state: inout SqlParserState) -> SqlStatement {
-  guard !state.isTooDeep() else { return overlyDeepStatement(&state) }
-
-  // Check for WITH (CTE) prefix
-  if state.isKeyword("WITH") {
-    return parseWithStatement(&state)
-  }
-
-  switch state.currentKind {
-  case .keyword(let kw):
-    switch kw {
-    case "SELECT":
-      return parseSelectStatement(&state)
-    case "INSERT":
-      return parseInsertStatement(&state)
-    case "UPDATE":
-      return parseUpdateStatement(&state)
-    case "DELETE":
-      return parseDeleteStatement(&state)
-    case "CREATE":
-      return parseCreateStatement(&state)
-    case "DROP":
-      return parseDropStatement(&state)
-    case "TRUNCATE":
-      return parseTruncateStatement(&state)
-    case "CALL":
-      return parseCallStatement(&state)
-    case "EXEC", "EXECUTE":
-      return parseExecuteStatement(&state)
-    case "MERGE":
-      return parseMergeStatement(&state)
-    case "ALTER":
-      return parseAlterStatement(&state)
-    case "GRANT":
-      return parseGrantStatement(&state)
-    case "REVOKE":
-      return parseRevokeStatement(&state)
-    case "DENY":
-      return parseDenyStatement(&state)
-    case "BEGIN", "START":
-      return parseBeginStatement(&state)
-    case "COMMIT":
-      return parseCommitStatement(&state)
-    case "ROLLBACK":
-      return parseRollbackStatement(&state)
-    case "SAVEPOINT":
-      return parseSavepointStatement(&state)
-    case "RELEASE":
-      return parseReleaseSavepointStatement(&state)
-    case "EXPLAIN":
-      return parseExplainStatement(&state)
-    case "USE":
-      return parseUseStatement(&state)
-    case "SET":
-      return parseSetStatement(&state)
-    case "SHOW":
-      return parseShowStatement(&state)
-    case "DESCRIBE", "DESC":
-      return parseDescribeStatement(&state)
-    case "VACUUM":
-      return parseVacuumStatement(&state)
-    case "PRAGMA":
-      return parsePragmaStatement(&state)
-    default:
-      return recoverToNextStatement(&state, message: "Unexpected keyword '\(kw)'")
-    }
-  default:
-    return recoverToNextStatement(&state, message: "Expected a SQL statement")
-  }
-}
-
-// MARK: - Error Recovery
-
-func recoverToNextStatement(_ state: inout SqlParserState, message: String, expectedKinds: [String] = ["SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP"]) -> SqlStatement {
-  var errorTokens: [SqlToken] = []
-  let startRange = state.currentToken.range
-
-  let diag = Diagnostic.error(
-    message,
-    at: startRange,
-    code: SqlDiagnosticCode.unexpectedToken.rawValue
-  )
-  state.diagnostics.append(diag)
-
-  // Consume tokens until we reach a statement boundary
-  while !state.isAtEnd {
-    if case .semicolon = state.currentKind {
-      break
-    }
-    if case .keyword(let kw) = state.currentKind, statementKeywords.contains(kw), !errorTokens.isEmpty {
-      break
-    }
-    errorTokens.append(state.advance())
-  }
-
-  let endRange = errorTokens.last?.range ?? startRange
-  let range = SourceRange(start: startRange.start, end: endRange.end)
-  return .error(ErrorNode(rawTokens: errorTokens, range: range, expectedKinds: expectedKinds, diagnostic: diag))
+/// The tokens from `position` to the end of the statement at `first`, which cannot be read.
+///
+/// - Parameter messages: How many there were before this statement. If it has reported a mistake, that is why the rest does
+///   not fit, so there is no message for the rest.
+private func skipRest(_ state: inout SqlParserState, of first: Int, from position: Int, _ messages: Int) -> SqlStatement {
+  let isUnknown = state.position == first
+  if !state.diagnostics.all[messages...].contains(where: { $0.severity == .error }) { state.reportUnexpected() }
+  let diagnostic = state.diagnostics.all.last { $0.severity == .error }!
+  state.skipStatement(from: first)
+  return .error(ErrorNode(
+    rawTokens: state.tokens(from: position), range: state.range(from: position),
+    expectedKinds: isUnknown ? ["SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP"] : [], diagnostic: diagnostic))
 }

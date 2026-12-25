@@ -217,20 +217,21 @@ public enum DataType: Sendable, Equatable, Hashable, Codable, CustomStringConver
 
 // MARK: - SELECT
 
+/// The parser fills it clause by clause.
 public struct SelectNode: Sendable, Equatable, Codable {
-  public let withClause: WithClause?
-  public let isDistinct: Bool
-  public let columns: [SelectColumn]
-  public let from: FromClause?
-  public let joins: [JoinClause]
-  public let whereClause: SqlExpression?
-  public let groupBy: [SqlExpression]?
-  public let having: SqlExpression?
-  public let orderBy: [OrderByItem]?
-  public let limit: SqlExpression?
-  public let offset: SqlExpression?
-  public let setOperation: Box<SetOperation>?
-  public let range: SourceRange
+  public internal(set) var withClause: WithClause?
+  public internal(set) var isDistinct: Bool
+  public internal(set) var columns: [SelectColumn]
+  public internal(set) var from: FromClause?
+  public internal(set) var joins: [JoinClause]
+  public internal(set) var whereClause: SqlExpression?
+  public internal(set) var groupBy: [SqlExpression]?
+  public internal(set) var having: SqlExpression?
+  public internal(set) var orderBy: [OrderByItem]?
+  public internal(set) var limit: SqlExpression?
+  public internal(set) var offset: SqlExpression?
+  public internal(set) var setOperation: Box<SetOperation>?
+  public internal(set) var range: SourceRange
 
   public init(
     withClause: WithClause? = nil,
@@ -517,15 +518,18 @@ public struct DropTableNode: Sendable, Equatable, Codable {
 
 // MARK: - Expression
 
+/// Names have no quotes. Where an expression is missing, there is an `identifier` with an empty name and an empty range.
 public indirect enum SqlExpression: Sendable, Equatable, Codable {
   case identifier(String, SourceRange)
-  case qualifiedIdentifier(String, String, SourceRange)       // table.column
+  case qualifiedIdentifier(String, String, SourceRange)       // table.column, schema.table.column
   case stringLiteral(String, SourceRange)
   case integerLiteral(String, SourceRange)
   case decimalLiteral(String, SourceRange)
   case boolLiteral(Bool, SourceRange)
   case nullLiteral(SourceRange)
-  case binary(SqlExpression, String, SqlExpression, SourceRange)    // left op right
+  /// left op right. More than 100 operands with `AND`, `OR` or `||` between them are a balanced tree. Any other chain goes
+  /// from left to right.
+  case binary(SqlExpression, String, SqlExpression, SourceRange)
   case unary(String, SqlExpression, SourceRange)                     // op expr
   case parenthesized(SqlExpression, SourceRange)
   case functionCall(String, [SqlExpression], Bool, SourceRange)  // name, args, isDistinct, range
@@ -542,6 +546,20 @@ public indirect enum SqlExpression: Sendable, Equatable, Codable {
   case exists(Box<SqlStatement>, SourceRange)                     // EXISTS (select)
   case subquery(Box<SqlStatement>, SourceRange)                   // (select)
   case placeholder(String, SourceRange)                           // ?, $1, :name
+}
+
+extension SqlExpression {
+  public var range: SourceRange {
+    switch self {
+    case .identifier(_, let range), .qualifiedIdentifier(_, _, let range), .stringLiteral(_, let range), .integerLiteral(_, let range),
+      .decimalLiteral(_, let range), .boolLiteral(_, let range), .nullLiteral(let range), .binary(_, _, _, let range), .unary(_, _, let range),
+      .parenthesized(_, let range), .functionCall(_, _, _, let range), .aggregate(_, _, _, let range), .star(let range),
+      .qualifiedStar(_, let range), .caseExpr(_, _, _, let range), .cast(_, _, let range), .inList(_, _, _, let range),
+      .inSubquery(_, _, _, let range), .between(_, _, _, _, let range), .like(_, _, _, _, let range), .isNull(_, _, let range),
+      .exists(_, let range), .subquery(_, let range), .placeholder(_, let range):
+      range
+    }
+  }
 }
 
 // MARK: - StatementListNode
