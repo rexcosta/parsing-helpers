@@ -110,6 +110,25 @@ final class ForceAlgorithmTests: XCTestCase {
         let result = ForceAlgorithm.layout(graph)
         XCTAssertTrue(result.nodes.isEmpty)
     }
+
+    /// With a theta of 0 no square stands for the boxes in it, so the sum is the one of all single forces.
+    func test_quadTreeAddsUpAllForces() {
+        var dice = Dice(state: 1)
+        let places = (0..<50).map { _ in Point(x: .random(in: 0...1000, using: &dice), y: .random(in: 0...1000, using: &dice)) }
+        var tree = QuadTree(bounds: (0, 0, 1000, 1000))
+        for (number, place) in places.enumerated() { tree.insert(index: number, x: place.x, y: place.y) }
+        for place in places {
+            var sum = Point(x: 0, y: 0)
+            for other in places where other != place {
+                let distance = place.distance(to: other)
+                sum.x -= 300 * (other.x - place.x) / (distance * distance * distance)
+                sum.y -= 300 * (other.y - place.y) / (distance * distance * distance)
+            }
+            let found = tree.calculateForce(px: place.x, py: place.y, repulsion: 300, theta: 0)
+            XCTAssertEqual(found.fx, sum.x, accuracy: 1e-9)
+            XCTAssertEqual(found.fy, sum.y, accuracy: 1e-9)
+        }
+    }
 }
 
 // MARK: - MRTree Algorithm Tests

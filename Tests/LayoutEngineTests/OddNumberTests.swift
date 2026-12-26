@@ -124,12 +124,18 @@ final class OddNumberTests: XCTestCase {
             func intersect(center: Point, size: Size, outsidePoint: Point) -> Point { place }
         }
         for algorithm in algorithms {
-            for place in [Point(x: .nan, y: .nan), Point(x: 0, y: -.infinity)] {
+            for place in [Point(x: .nan, y: .nan), Point(x: 0, y: -.infinity), Point(x: .infinity, y: 0)] {
                 let picture = Picture(LayoutEngine().layout(graph(algorithm), customGeometries: ["a": NoPlace(place: place), "G": NoPlace(place: place)]))
                 XCTAssertNoThrow(try JSONEncoder().encode(picture.result), "\(algorithm)")
                 let (start, box) = (picture.line("a>d")[0], picture.frame("a"))
                 XCTAssertEqual([start.x, start.y], [box.midX, box.midY], "\(algorithm)")
             }
+            // The shape can also be much larger than its box. Then two lines side by side pass a narrow box, and the texts are in the middle.
+            let shape = NoPlace(place: Point(x: 1e6, y: 1e6)), text = LabelSize(width: 60, height: 16)
+            let arrows = ["1", "2"].map { arrow("a>b", id: $0, label: text) }, nodes = [box("a", 2, 2), box("b", 2, 2)]
+            let result = LayoutEngine().layout(LayoutGraph(nodes: nodes, edges: arrows, options: LayoutOptions(algorithm: algorithm)), customGeometries: ["a": shape, "b": shape])
+            XCTAssertNoThrow(try JSONEncoder().encode(result), "\(algorithm)")
+            if algorithm == .mrtree { XCTAssertEqual(result.edges.map(\.label?.y), [27, 27]) }
         }
     }
 

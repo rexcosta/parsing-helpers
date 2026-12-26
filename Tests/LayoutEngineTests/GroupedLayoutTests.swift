@@ -12,15 +12,17 @@ final class GroupedLayoutTests: XCTestCase {
 
     func test_boxesOfAGroupAreThere() {
         for algorithm in algorithms {
-            let inner = group("H", [box("c")])
+            func end(_ width: Double) -> LabelSize { LabelSize(width: width, height: 15) }
+            let inner = group("H", [box("c"), box("d")], [arrow("c>d", start: end(4))])
             let picture = draw(
-                [group("G", title: LabelSize(width: 200, height: 18), [box("a"), box("b"), inner], [arrow("a>b")]), box("X")],
-                [arrow("X>G"), arrow("b>c")], LayoutOptions(algorithm: algorithm)
+                [group("G", title: LabelSize(width: 200, height: 18), [box("a"), box("b"), inner], [arrow("a>b", start: end(3))]), box("X")],
+                [arrow("X>G", start: end(1)), arrow("b>c", start: end(2))], LayoutOptions(algorithm: algorithm)
             )
-            XCTAssertEqual(picture.ids, ["G", "a", "b", "H", "c", "X"], "\(algorithm)")
+            XCTAssertEqual(picture.ids, ["G", "a", "b", "H", "c", "d", "X"], "\(algorithm)")
             XCTAssertEqual(picture.groups["c"], ["G", "H"], "\(algorithm)")
             // The arrows of the graph come first, as in the layered layout.
-            XCTAssertEqual(picture.result.edges.map(\.id), ["X>G", "b>c", "a>b"], "\(algorithm)")
+            XCTAssertEqual(picture.result.edges.map(\.id), ["X>G", "b>c", "a>b", "c>d"], "\(algorithm)")
+            XCTAssertEqual(picture.result.edges.map(\.sourceLabel?.width), [1, 2, 3, 4], "\(algorithm)")
             XCTAssertEqual(picture.roughProblems, [], "\(algorithm)")
         }
     }
@@ -112,6 +114,15 @@ final class GroupedLayoutTests: XCTestCase {
                     for id in ["G>a", "a>G", "b>G"] { XCTAssertFalse(picture.line(id).contains { abs($0.y - frame.minY) < 1 }, "\(algorithm) \(id)") }
                 }
             }
+        }
+    }
+
+    /// The box at the top is nearer to the upper border than to the sides, but there can be the title.
+    func test_arrowToTheUpperBorder() {
+        let content = [box("a"), box("b"), box("c")], arrows = [arrow("a>b"), arrow("a>c")]
+        for (title, line) in [(nil, [Point(x: 125, y: 0), Point(x: 125, y: 20)]), (text, [Point(x: 0, y: 56), Point(x: 85, y: 56)])] {
+            let picture = draw([group("G", title: title, content, arrows)], [arrow("G>a")], LayoutOptions(algorithm: .mrtree))
+            XCTAssertEqual(picture.line("G>a"), line)
         }
     }
 
@@ -229,6 +240,17 @@ final class GroupedLayoutTests: XCTestCase {
         }
     }
 
+    /// Beside an upright line, the texts at its ends stand on the right, and beside a level one below.
+    func test_sideOfTheTextsAtTheEnds() {
+        for direction in directions {
+            let picture = draw([box("A"), box("B")], [arrow("A>B", start: text, end: text)], LayoutOptions(algorithm: .mrtree, direction: direction))
+            let line = picture.line("A>B")
+            for text in [picture.startText("A>B"), picture.endText("A>B")] {
+                XCTAssertEqual(line[0].x == line[1].x ? text.minX - line[0].x : text.minY - line[0].y, 8, "\(direction)")
+            }
+        }
+    }
+
     /// Boxes that lie on each other move apart, and the text stays on the line between their middles.
     func test_textStaysOnTheLineOfBoxesThatMoveApart() {
         for algorithm in [LayoutAlgorithm.stress, .force] {
@@ -246,17 +268,6 @@ final class GroupedLayoutTests: XCTestCase {
         let picture = draw([box("A"), box("B")], [arrow("A>B", label: text)], options)
         XCTAssertEqual(picture.text("A>B").midX, (picture.frame("A").midX + picture.frame("B").midX) / 2, accuracy: 1e-6)
         XCTAssertEqual(picture.text("A>B").midY, (picture.frame("A").midY + picture.frame("B").midY) / 2, accuracy: 1e-6)
-    }
-
-    /// In a narrow gap, lines side by side turn inside of the boxes. The texts are still at the part that a person sees.
-    func test_textsInANarrowGap() {
-        let options = LayoutOptions(algorithm: .mrtree, spacing: SpacingOptions(nodeSpacing: 50, rankSpacing: 4, edgeSpacing: 10, groupPadding: 20))
-        let picture = draw([box("A", 300, 40), box("B"), box("C")], [arrow("A>B", label: text), arrow("A>B", id: "again", label: text), arrow("A>C")], options)
-        XCTAssertEqual([picture.frame("A"), picture.frame("B")], [CGRect(x: 0, y: 0, width: 300, height: 40), CGRect(x: 45, y: 44, width: 80, height: 40)])
-        // The first one turns beside B, so it can be seen from (155, 40) over (155, 47) to (125, 47). The other one turns in A, and
-        // can be seen from (80, 40) to (80, 44).
-        XCTAssertEqual(picture.text("A>B"), CGRect(x: 113.5, y: 51, width: 60, height: 16))
-        XCTAssertEqual(picture.text("again"), CGRect(x: 16, y: 34, width: 60, height: 16))
     }
 
     // MARK: - Arrows between the same two boxes
@@ -278,6 +289,59 @@ final class GroupedLayoutTests: XCTestCase {
             let places = [picture.line("A>B")[0].x, picture.line("B>A")[0].x]
             XCTAssertEqual(abs(places[0] - places[1]), distance, accuracy: 1e-9)
             XCTAssertEqual(places[0] + places[1], 80, accuracy: 1e-9)
+        }
+        // Both of them reach a narrow box, too.
+        for (a, b) in [(6.0, 80.0), (80, 6)] {
+            let picture = draw([box("A", a), box("B", b)], [arrow("A>B"), arrow("A>B", id: "again")], LayoutOptions(algorithm: .mrtree))
+            XCTAssertEqual(picture.line("A>B").map(\.x), [41, 41])
+            XCTAssertEqual(picture.line("again").map(\.x), [39, 39])
+        }
+    }
+
+    /// The texts stand one below the other. Those on the left and on the right are beside their lines, and the one between them is on its own.
+    func test_threeArrowsBetweenTheSameBoxes() {
+        let end = LabelSize(width: 10, height: 15)
+        for algorithm in algorithms {
+            let options = LayoutOptions(
+                algorithm: algorithm, spacing: SpacingOptions(nodeSpacing: 50, rankSpacing: 120, edgeSpacing: 10, groupPadding: 20),
+                stressOptions: StressOptions(desiredEdgeLength: 250), forceOptions: ForceOptions(repulsion: 300_000)
+            )
+            let picture = draw([box("A"), box("B")], [arrow("B>A"), arrow("A>B", label: text, start: end), arrow("B>A", id: "again")], options)
+            XCTAssertEqual(picture.roughProblems, [], "\(algorithm)")
+            // The one in the middle has its texts where an arrow that is alone has them.
+            let alone = draw([box("A"), box("B")], [arrow("A>B", label: text, start: end)], options)
+            let places = [picture, alone].map { picture -> [Double] in
+                let line = picture.line("A>B"), (middle, start) = (picture.text("A>B"), picture.startText("A>B"))
+                return [middle.midX - (line[0].x + line[1].x) / 2, middle.midY - (line[0].y + line[1].y) / 2, start.midX - line[0].x, start.midY - line[0].y]
+            }
+            for (a, b) in zip(places[0], places[1]) { XCTAssertEqual(a, b, accuracy: 1e-9, "\(algorithm)") }
+        }
+        let picture = draw([box("A"), box("B")], ["1", "2", "3"].map { arrow("A>B", id: $0, label: text) }, LayoutOptions(algorithm: .mrtree))
+        let middle = picture.frame("A").midX
+        XCTAssertEqual(["1", "2", "3"].map { picture.line($0)[0].x - middle }, [10, 0, -10])
+        XCTAssertEqual(["1", "2", "3"].map { picture.text($0).midY }, [52.5, 65, 77.5]) // The lines go from 40 to 90.
+        XCTAssertEqual([picture.text("1").minX, picture.text("2").midX, picture.text("3").maxX].map { $0 - middle }, [14, 0, -14])
+    }
+
+    /// In a narrow gap, lines side by side turn inside of the boxes. The texts are still at the part that a person sees.
+    func test_textsInANarrowGap() {
+        let options = LayoutOptions(algorithm: .mrtree, spacing: SpacingOptions(nodeSpacing: 50, rankSpacing: 4, edgeSpacing: 10, groupPadding: 20))
+        let picture = draw([box("A", 300, 40), box("B"), box("C")], [arrow("A>B", label: text), arrow("A>B", id: "again", label: text), arrow("A>C")], options)
+        XCTAssertEqual([picture.frame("A"), picture.frame("B")], [CGRect(x: 0, y: 0, width: 300, height: 40), CGRect(x: 45, y: 44, width: 80, height: 40)])
+        // The first one turns beside B, so it can be seen from (155, 40) over (155, 47) to (125, 47). The other one turns in A, and
+        // can be seen from (80, 40) to (80, 44).
+        XCTAssertEqual(picture.text("A>B"), CGRect(x: 113.5, y: 51, width: 60, height: 16))
+        XCTAssertEqual(picture.text("again"), CGRect(x: 16, y: 34, width: 60, height: 16))
+    }
+
+    /// An arrow from a box to itself has no line here, so nothing can run beside it. Its texts stand outside of the box.
+    func test_arrowsFromABoxToItself() {
+        for algorithm in algorithms {
+            let end = LabelSize(width: 10, height: 15)
+            let picture = draw([box("A")], ["1", "2"].map { arrow("A>A", id: $0, start: end) }, LayoutOptions(algorithm: algorithm))
+            XCTAssertEqual(picture.startText("1"), picture.startText("2"), "\(algorithm)")
+            XCTAssertFalse(picture.startText("1").intersects(picture.frame("A")), "\(algorithm)")
+            XCTAssertEqual(picture.result.size, Size(width: 80, height: 40), "\(algorithm)")
         }
     }
 
@@ -315,15 +379,27 @@ final class GroupedLayoutTests: XCTestCase {
         for algorithm in algorithms {
             for title in [nil, LabelSize(width: 60, height: 18)] {
                 for direction in directions {
-                    let picture = draw(
-                        [group("G", title: title, [box("a")]), box("X")], [arrow("a>X"), arrow("X>G")], LayoutOptions(algorithm: algorithm, direction: direction)
-                    )
-                    XCTAssertEqual(picture.ids, ["G", "a", "X"], "\(algorithm) \(direction)")
-                    XCTAssertEqual(picture.roughProblems, [], "\(algorithm) \(direction)")
-                    let (a, b) = (picture.result.edges[0].segments, picture.result.edges[1].segments)
-                    XCTAssertFalse(a.contains { a in b.contains { a.shares($0) || a.crosses($0) } }, "\(algorithm) \(direction)")
+                    for (content, id, other) in [(["a"], "a>X", "X>G"), (["a"], "a>X", "G>X"), (["a", "b"], "G>X", "a>X"), (["a", "b"], "G>X", "b>X")] {
+                        let picture = draw(
+                            [group("G", title: title, content.map { box($0) }), box("X")], [arrow(id), arrow(other)], LayoutOptions(algorithm: algorithm, direction: direction)
+                        )
+                        let name = "\(algorithm) \(direction) \(id) \(other)"
+                        XCTAssertEqual(picture.ids, ["G"] + content + ["X"], name)
+                        XCTAssertEqual(picture.roughProblems, [], name)
+                        let (a, b) = (picture.result.edges[0].segments, picture.result.edges[1].segments)
+                        XCTAssertFalse(a.contains { a in b.contains { a.shares($0) || a.crosses($0) } }, name)
+                    }
                 }
             }
+        }
+    }
+
+    /// Without an arrow to the group itself, the arrows from its boxes have different ways, and each one points to the middle.
+    func test_arrowsFromTwoBoxesOfAGroup() {
+        let picture = draw([group("G", [box("a"), box("b")]), box("X")], [arrow("a>X"), arrow("b>X")], LayoutOptions(algorithm: .mrtree))
+        for id in ["a>X", "b>X"] {
+            XCTAssertEqual(picture.line(id)[0].x, picture.frame(String(id.prefix(1))).midX)
+            XCTAssertEqual(picture.line(id).last!.x, picture.frame("X").midX)
         }
     }
 
@@ -332,8 +408,8 @@ final class GroupedLayoutTests: XCTestCase {
         for algorithm in algorithms {
             let wide = LabelSize(width: 1_000, height: 1_000), options = LayoutOptions(algorithm: algorithm)
             let one = arrow("A>B", label: wide), boxes = draw([box("A"), box("B")], [arrow("A>B")], options).result.size
-            // Two arrows to a box that is not there are no lines side by side.
-            for arrows in [[one], [one, arrow("A>x"), arrow("x>A")]] {
+            // Two arrows to a box that is not there are no lines side by side, and neither are two from a box to itself.
+            for arrows in [[one], [one, arrow("A>x"), arrow("x>A")], [one, arrow("A>A"), arrow("A>A", id: "again")]] {
                 XCTAssertEqual(draw([box("A"), box("B")], arrows, options).result.size, boxes, "\(algorithm)")
             }
             for picture in [
