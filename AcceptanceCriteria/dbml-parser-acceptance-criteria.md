@@ -1,6 +1,6 @@
 # Acceptance Criteria — DbmlParser (Swift)
 
-**Platform:** macOS 23+ / iOS 26+, Swift 6.2+, Swift Package Manager
+**Platform:** macOS 26+ / iOS 26+, Swift 6.2+, Swift Package Manager
 **Date:** 2026-04-02
 **Spec baseline:** [DBML Language Definition](https://dbml.dbdiagram.io/docs/)
 
@@ -453,6 +453,7 @@ Every diagnostic produced by the parser has a non-nil `code` field set to one of
 | `unexpectedCharacter` | error | AC-TOK-035 | Character cannot be classified into any token |
 | `invalidHexColor` | error | AC-TOK-037 | Malformed hex color literal |
 | `unexpectedToken` | error | AC-ERR-006 | Token not expected in current context |
+| `expectedToken` | error | — | A definition starts without its name, `:` or `{` |
 | `unclosedBlock` | error | AC-ERR-003/004/005 | Block construct `{ }` not closed |
 | `malformedColumn` | error | AC-ERR-007 | Column definition missing required elements |
 | `malformedRelationship` | error | AC-ERR-008 | Relationship definition missing required elements |
@@ -464,6 +465,7 @@ Every diagnostic produced by the parser has a non-nil `code` field set to one of
 | `raggedRecords` | warning | AC-REC-008 | Record rows have inconsistent column counts |
 | `emptyInput` | info | AC-EDG-001 | Input string is empty |
 | `depthLimitExceeded` | error | — | Never produced, because no DBML text can nest deeply (AC-PERF-004) |
+| `duplicateTableName`, `duplicateEnumName`, `duplicateColumnName`, `invalidRelationshipOperator`, `invalidColumnSetting` | — | — | Never produced |
 
 ---
 
@@ -613,7 +615,8 @@ public struct DbmlSchema: Sendable, Equatable {
 /// The parse result returned by DbmlParser.parse(_:).
 /// Conforms to ParseResultProtocol from ParserCore.
 public struct DbmlParseResult: Sendable {
-    public let schema: DbmlSchema?
+    public let value: DbmlSchema?         // ParseResultProtocol
+    public var schema: DbmlSchema?        // Another name of `value`
     public let ast: DbmlASTNode?
     public let tokens: [DbmlToken]
     public let diagnostics: DiagnosticCollection
@@ -635,9 +638,15 @@ public struct DbmlToken: Sendable, Equatable {
     public var stringValue: String?       // Decoded content for strings/identifiers/expressions
 }
 
-public enum DbmlTokenKind: Sendable, Equatable, Hashable {
-    // Keywords
-    case keyword(String)            // Project, Table, Enum, Ref, TableGroup, TablePartial, Note, etc.
+public enum DbmlTokenKind: String, Sendable, Equatable, Hashable, Codable {
+    // Keywords, with their text as the raw value
+    case kwProject, kwTable, kwEnum, kwRef, kwTableGroup, kwTablePartial, kwNote
+    case kwIndexes, kwChecks, kwRecords, kwAs
+    case kwNull, kwNot, kwUnique, kwPk, kwPrimary, kwKey, kwIncrement, kwDefault
+    case kwRefLower, kwNoteLower    // ref, note
+    case kwType, kwName, kwHeadercolor, kwColor, kwBtree, kwHash, kwCheck
+    case kwCascade, kwRestrict, kwSet, kwNo, kwAction, kwDelete, kwUpdate
+    case kwTrue, kwFalse
 
     // Literals
     case stringLiteral              // 'hello'
@@ -973,11 +982,17 @@ public enum DbmlDiagnosticCode: String, Sendable, Equatable {
     case unterminatedMultiLineString
     case unexpectedCharacter
     case invalidHexColor
+    case expectedToken
     case unexpectedToken
     case unclosedBlock
     case malformedColumn
     case malformedRelationship
     case duplicateDefinition
+    case duplicateTableName
+    case duplicateEnumName
+    case duplicateColumnName
+    case invalidRelationshipOperator
+    case invalidColumnSetting
     case unknownSetting
     case missingSeparator
     case invalidReferentialAction

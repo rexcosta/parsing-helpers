@@ -2,7 +2,7 @@
 
 **Architecture:** Lexer → Parser pipeline, dual representation (XmlValue + XmlASTNode), full SourcePosition/SourceRange tracking, diagnostics with severity
 **Primary consumer:** IDE/Tooling (precise positions, error recovery, diagnostics)
-**Platform:** macOS 23+ / iOS 26+, Swift 6.2+, Swift Package Manager
+**Platform:** macOS 26+ / iOS 26+, Swift 6.2+, Swift Package Manager
 **Spec:** XML 1.0 Fifth Edition + Namespaces in XML 1.0
 
 ---
@@ -413,14 +413,14 @@
 
 | ID | Expected Behavior |
 |----|-------------------|
-| API-01 | `XmlLexer.tokenize(_ source: String) -> [XmlToken]` converts raw XML into an ordered token array synchronously |
+| API-01 | `XmlParser.tokenize(_ source: String) -> [XmlToken]` converts raw XML into an ordered token array synchronously |
 | API-02 | `XmlParser.parse(_ source: String) -> XmlParseResult` executes the full pipeline synchronously without throwing |
 | API-03 | `XmlParser.parseFile(at url: URL) throws -> XmlParseResult` reads file, detects encoding, delegates to `parse(_:)` |
-| API-04 | `XmlLexer` and `XmlParser` are stateless; each call is independent and concurrency-safe |
-| API-05 | Both types and all produced types conform to `Sendable` |
+| API-04 | `XmlParser` is stateless; each call is independent and concurrency-safe |
+| API-05 | `XmlParser` and all produced types conform to `Sendable` |
 | API-06 | `XmlParseResult` has `value: XmlValue?`, `ast: XmlASTNode?`, `tokens: [XmlToken]`, `diagnostics: DiagnosticCollection`, `hasErrors: Bool` |
 | API-07 | `XmlParser` instantiated via `init()` with no required arguments |
-| API-08 | `tokenize(_:)` is callable independently of `XmlParser` |
+| API-08 | `tokenize(_:)` is callable independently of `parse(_:)` |
 | API-09 | All public types importable via single `import XmlParser` statement |
 | API-10 | All public types conform to `Equatable`; two `XmlParseResult` values from same input are equal |
 
@@ -653,7 +653,7 @@ Per Namespaces in XML 1.0 §5.2, unprefixed attributes are NEVER in the default 
 
 **ER-21:** External entity warning — `&external;` where `external` is declared with a SYSTEM identifier produces `.warning`: "External entity not supported: 'external'." The entity reference is preserved unexpanded.
 
-**PE-17:** Depth limit — 512 levels of element nesting parses successfully. 513 levels produces `.error`: "Maximum element nesting depth exceeded (512)."
+**PE-21:** Depth limit — 512 levels of element nesting parses successfully. 513 levels produces `.error`: "Maximum element nesting depth exceeded (512)."
 
 ### 5. Resolved Questions
 

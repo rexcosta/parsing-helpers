@@ -1,6 +1,6 @@
 # Acceptance Criteria — JsonParser (Swift)
 
-**Platform:** macOS 23+ / iOS 26+, Swift 6.2+, Swift Package Manager
+**Platform:** macOS 26+ / iOS 26+, Swift 6.2+, Swift Package Manager
 
 ## 1. Lexer
 

@@ -10,7 +10,7 @@
 
 | AST Type | Fields | Purpose |
 |---|---|---|
-| `ERDiagram` | `direction: Direction?`, `entities: [EREntity]`, `relationships: [ERRelationship]`, `accessibilityTitle: String?`, `accessibilityDescription: String?`, `frontmatter: FrontmatterConfig?`, `directives: [Directive]`, `range: SourceRange` | Root AST node |
+| `ERDiagram` | `direction: MermaidDirection?`, `entities: [EREntity]`, `relationships: [ERRelationship]`, `accessibilityTitle: String?`, `accessibilityDescription: String?`, `frontmatter: FrontmatterConfig?`, `directives: [Directive]`, `range: SourceRange` | Root AST node |
 | `EREntity` | `id: String`, `alias: String?`, `attributes: [ERAttribute]`, `range: SourceRange` | Entity declaration |
 | `ERAttribute` | `type: String`, `name: String`, `keys: [ERKey]`, `comment: String?`, `range: SourceRange` | Entity attribute |
 | `ERKey` | enum: `.primaryKey` (PK), `.foreignKey` (FK), `.uniqueKey` (UK) | Attribute key designation |
@@ -33,7 +33,7 @@
 | EP-06 | An entity name reaches up to a blank, a bracket, a `:` or a cardinality marker, and may have digits, dots and hyphens: `ORDER`, `LINE-ITEM`, `1.5`. Keywords such as `end` are entity names too |
 | EP-07 | Entity names containing spaces must be enclosed in double quotes: `"Order Item"` |
 | EP-08 | Entity display alias uses square brackets: `EntityName["Display Name"]` or `EntityName[Name]`; the alias is stored in the `alias` field. The first one counts |
-| EP-09 | An entity declared multiple times: attributes from all declarations are merged; duplicate attributes produce a `deprecated` diagnostic. `entities` lists each entity once, in the order of their first use in the text. The `range` is that of the first statement that declares the entity, or else of its first use |
+| EP-09 | An entity declared multiple times: attributes from all declarations are merged; duplicate attributes produce a `deprecatedSyntax` diagnostic. `entities` lists each entity once, in the order of their first use in the text. The `range` is that of the first statement that declares the entity, or else of its first use |
 
 ### 10.3 Attribute Parsing
 

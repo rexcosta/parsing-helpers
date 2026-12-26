@@ -10,13 +10,13 @@
 
 | AST Type | Fields | Purpose |
 |---|---|---|
-| `StateDiagram` | `version: StateVersion`, `direction: Direction?`, `states: [StateDefinition]`, `transitions: [StateTransition]`, `notes: [StateNote]`, `styleDefinitions: [StyleDefinition]`, `classApplications: [ClassApplication]`, `accessibilityTitle: String?`, `accessibilityDescription: String?`, `frontmatter: FrontmatterConfig?`, `directives: [Directive]`, `range: SourceRange` | Root AST node |
+| `StateDiagram` | `version: StateVersion`, `direction: MermaidDirection?`, `states: [StateDefinition]`, `transitions: [StateTransition]`, `notes: [StateNote]`, `styleDefinitions: [StyleDefinition]`, `classApplications: [ClassApplication]`, `accessibilityTitle: String?`, `accessibilityDescription: String?`, `frontmatter: FrontmatterConfig?`, `directives: [Directive]`, `range: SourceRange` | Root AST node |
 | `StateVersion` | enum: `.v1`, `.v2` | Diagram version |
-| `StateDefinition` | `id: String`, `description: String?`, `type: StateType`, `children: [StateDefinition]?`, `transitions: [StateTransition]?`, `concurrentRegions: [ConcurrentRegion]?`, `direction: Direction?`, `styleClasses: [String]`, `range: SourceRange` | State declaration |
+| `StateDefinition` | `id: String`, `description: String?`, `type: StateType`, `children: [StateDefinition]?`, `transitions: [StateTransition]?`, `concurrentRegions: [ConcurrentRegion]?`, `direction: MermaidDirection?`, `styleClasses: [String]`, `range: SourceRange` | State declaration |
 | `StateType` | enum: `.simple`, `.composite`, `.choice`, `.fork`, `.join`, `.start`, `.end` | State kind |
 | `StateTransition` | `from: String`, `to: String`, `label: String?`, `range: SourceRange` | Transition arrow |
-| `ConcurrentRegion` | `states: [StateDefinition]`, `transitions: [StateTransition]`, `direction: Direction?`, `range: SourceRange` | Concurrent region |
-| `StateNote` | `position: StateNotePosition`, `stateId: String`, `text: MermaidLabel`, `range: SourceRange` | State note |
+| `ConcurrentRegion` | `states: [StateDefinition]`, `transitions: [StateTransition]`, `direction: MermaidDirection?`, `range: SourceRange` | Concurrent region |
+| `StateNote` | `position: StateNotePosition`, `stateId: String`, `text: String`, `range: SourceRange` | State note |
 | `StateNotePosition` | enum: `.rightOf`, `.leftOf` | Note placement |
 
 | ID | Criteria |

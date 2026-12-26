@@ -10,15 +10,16 @@
 
 | AST Type | Fields | Purpose |
 |---|---|---|
-| `FlowchartDiagram` | `direction: Direction`, `nodes: [FlowchartNode]`, `edges: [FlowchartEdge]`, `subgraphs: [FlowchartSubgraph]`, `styleDefinitions: [StyleDefinition]`, `classApplications: [ClassApplication]`, `linkStyles: [LinkStyle]`, `clickActions: [ClickAction]`, `accessibilityTitle: String?`, `accessibilityDescription: String?`, `frontmatter: FrontmatterConfig?`, `directives: [Directive]`, `range: SourceRange` | Root AST node |
-| `FlowchartNode` | `id: String`, `label: MermaidLabel?`, `shape: NodeShape`, `styleClasses: [String]`, `range: SourceRange` | Node declaration |
-| `FlowchartEdge` | `source: String`, `target: String`, `label: MermaidLabel?`, `lineStyle: EdgeLineStyle`, `startMarker: EdgeMarker`, `endMarker: EdgeMarker`, `minLength: Int`, `edgeId: String?`, `animation: EdgeAnimation?`, `range: SourceRange` | Edge declaration |
-| `FlowchartSubgraph` | `id: String?`, `title: MermaidLabel?`, `direction: Direction?`, `nodeIds: [String]`, `edges: [FlowchartEdge]`, `subgraphs: [FlowchartSubgraph]`, `range: SourceRange` | Subgraph block |
+| `FlowchartDiagram` | `direction: FlowchartDirection`, `nodes: [FlowchartNode]`, `edges: [FlowchartEdge]`, `subgraphs: [FlowchartSubgraph]`, `styleDefinitions: [StyleDefinition]`, `classApplications: [ClassApplication]`, `linkStyles: [LinkStyle]`, `clickActions: [ClickAction]`, `accessibilityTitle: String?`, `accessibilityDescription: String?`, `frontmatter: FrontmatterConfig?`, `directives: [Directive]`, `range: SourceRange` | Root AST node |
+| `FlowchartNode` | `id: String`, `label: MermaidLabel?`, `shape: FlowchartNodeShape`, `styleClasses: [String]`, `range: SourceRange` | Node declaration |
+| `FlowchartEdge` | `from: String`, `to: String`, `label: MermaidLabel?`, `style: FlowchartEdgeStyle`, `startMarker: FlowchartEdgeMarker`, `endMarker: FlowchartEdgeMarker`, `minLength: Int`, `edgeId: String?`, `animation: EdgeAnimation?`, `range: SourceRange` | Edge declaration |
+| `FlowchartSubgraph` | `id: String`, `label: MermaidLabel?`, `direction: FlowchartDirection?`, `nodeIds: [String]`, `edges: [FlowchartEdge]`, `subgraphs: [FlowchartSubgraph]`, `range: SourceRange` | Subgraph block |
 | `MermaidLabel` | `segments: [LabelSegment]`, `isMarkdown: Bool` | Structured label content |
 | `LabelSegment` | enum: `.text(String)`, `.lineBreak` | Label content element |
-| `NodeShape` | enum: see shape table below | Node shape |
-| `EdgeLineStyle` | enum: `.solid`, `.dotted`, `.thick`, `.invisible` | Edge line rendering |
-| `EdgeMarker` | enum: `.none`, `.arrow`, `.circle`, `.cross` | Edge endpoint marker |
+| `FlowchartNodeShape` | enum: see shape table below | Node shape |
+| `FlowchartEdgeStyle` | enum: `.solid`, `.dotted`, `.thick`, `.invisible` | Edge line rendering |
+| `FlowchartEdgeMarker` | enum: `.none`, `.arrow`, `.circle`, `.cross` | Edge endpoint marker |
+| `FlowchartDirection` | enum: `.TB`, `.TD`, `.BT`, `.RL`, `.LR` | Layout direction. `.TB` and `.TD` mean the same |
 | `EdgeAnimation` | `enabled: Bool`, `speed: AnimationSpeed?` | Edge animation config |
 | `AnimationSpeed` | enum: `.fast`, `.slow` | Animation speed |
 
@@ -28,12 +29,12 @@
 | FP-02 | All AST types conform to `Sendable`, `Equatable`, and `Codable` |
 | FP-03 | Every AST node carries a `range` indicating its exact position in the source text |
 
-#### NodeShape Enum
+#### FlowchartNodeShape Enum
 
 | Case | Corresponding Syntax |
 |---|---|
 | `.rectangle` | `[text]` |
-| `.roundedRectangle` | `(text)` |
+| `.roundedRect` | `(text)` |
 | `.stadium` | `([text])` |
 | `.subroutine` | `[[text]]` |
 | `.cylinder` | `[(text)]` |
@@ -52,9 +53,9 @@
 
 | ID | Criteria |
 |----|----------|
-| FP-04 | The `NodeShape` enum has a case for each of the 15 classic shape syntaxes |
+| FP-04 | The `FlowchartNodeShape` enum has a case for each of the 15 classic shape syntaxes |
 | FP-05 | The shape names and aliases of Mermaid 11.4 in `@{ shape: name }` give one of the 15 shapes, if one of them looks the same |
-| FP-06 | These are: `rect`, `rectangle`, `proc`, `process` → `.rectangle`; `rounded`, `event` → `.roundedRectangle`; `stadium`, `pill`, `terminal` → `.stadium`; `fr-rect`, `framed-rectangle`, `subproc`, `subprocess`, `subroutine` → `.subroutine`; `cyl`, `cylinder`, `database`, `db` → `.cylinder`; `circle`, `circ` → `.circle`; `dbl-circ`, `double-circle` → `.doubleCircle`; `odd` → `.asymmetric`; `diam`, `diamond`, `decision`, `question` → `.rhombus`; `hex`, `hexagon`, `prepare` → `.hexagon`; `lean-r`, `lean-right`, `in-out` → `.parallelogram`; `lean-l`, `lean-left`, `out-in` → `.parallelogramAlt`; `trap-b`, `trapezoid`, `trapezoid-bottom`, `priority` → `.trapezoid`; `trap-t`, `trapezoid-top`, `inv-trapezoid`, `manual` → `.trapezoidAlt` |
+| FP-06 | These are: `rect`, `rectangle`, `proc`, `process` → `.rectangle`; `rounded`, `event` → `.roundedRect`; `stadium`, `pill`, `terminal` → `.stadium`; `fr-rect`, `framed-rectangle`, `subproc`, `subprocess`, `subroutine` → `.subroutine`; `cyl`, `cylinder`, `database`, `db` → `.cylinder`; `circle`, `circ` → `.circle`; `dbl-circ`, `double-circle` → `.doubleCircle`; `odd` → `.asymmetric`; `diam`, `diamond`, `decision`, `question` → `.rhombus`; `hex`, `hexagon`, `prepare` → `.hexagon`; `lean-r`, `lean-right`, `in-out` → `.parallelogram`; `lean-l`, `lean-left`, `out-in` → `.parallelogramAlt`; `trap-b`, `trapezoid`, `trapezoid-bottom`, `priority` → `.trapezoid`; `trap-t`, `trapezoid-top`, `inv-trapezoid`, `manual` → `.trapezoidAlt` |
 | FP-07 | All other names, such as `docs`, produce a `warning` diagnostic and fall back to `.rectangle` |
 
 ### 6.2 Node Parsing
@@ -65,7 +66,7 @@
 | FP-09 | An identifier followed by a shape delimiter sequence declares a node with the specified shape and label |
 | FP-10 | If a node is declared multiple times with different labels, the **last** label definition wins; earlier declarations are overwritten |
 | FP-11 | If a node is declared multiple times with different shapes, the **last** shape definition wins |
-| FP-12 | Duplicate node ID redeclarations produce a `deprecated` diagnostic ("Node '<id>' redefined; using last definition") |
+| FP-12 | Duplicate node ID redeclarations produce a `deprecatedSyntax` diagnostic ("Node '<id>' redefined; using last definition") |
 | FP-13 | Node IDs appearing in edges but not explicitly declared are implicitly declared with default shape (`.rectangle`) and the ID as label |
 | FP-71 | A node ID starts with a letter, a digit or `_`, and reaches up to a blank, a bracket, an arrow or `:::`. So `1`, `2.5`, `a.b`, `src/main`, `C++`, `R&D` and `std::string` are IDs. The same goes for the IDs in `class` and `click`, and for the names of classes |
 | FP-14 | `ID@{ shape: name, label: "Text" }` declares a node, also behind a shape in brackets or a `:::className`. An entry ends with a comma or a line break, so the block can go over several lines. If the node is known already, only what the entries name changes. A block without its `}` produces a `syntaxError` and ends with its line |
@@ -91,10 +92,10 @@
 | ID | Criteria |
 |----|----------|
 | FP-25 | An edge is recognized when two node references are connected by an arrow token |
-| FP-26 | The edge's `lineStyle`, `startMarker`, `endMarker`, and `minLength` are derived from the arrow token kind and lexeme |
+| FP-26 | The edge's `style`, `startMarker`, `endMarker`, and `minLength` are derived from the arrow token kind and lexeme |
 | FP-27 | Edge labels using pipe syntax `A -->\|label text\| B` are parsed: the label is the content between the two `\|` delimiters |
 | FP-28 | Edge labels using inline syntax `A -- label text --> B` are parsed: the label is the text between `--` and `-->`, without the blanks around it. The same goes for `== label text ==>` and `-. label text .->`, and with a marker at both ends (`<-- label text -->`). A second label in pipes behind it is reported as EH-11 says |
-| FP-29 | Both pipe and inline label syntax produce the same AST structure; the `MermaidLabel` field of the edge is populated identically |
+| FP-29 | Both pipe and inline label syntax produce the same AST structure; the `label` field of the edge is populated identically |
 | FP-30 | Chaining: `A --> B --> C` is parsed as two edges: `A→B` and `B→C`; intermediate nodes are implicitly declared if not already known |
 | FP-31 | Ampersand operator: `A & B --> C & D` is parsed as four edges: `A→C`, `A→D`, `B→C`, `B→D`. An `&` without a node behind it produces a `syntaxError`, and the rest is read |
 | FP-32 | Chaining and ampersand can be combined: `A & B --> C --> D & E` produces edges: `A→C`, `B→C`, `C→D`, `C→E` |
@@ -174,7 +175,7 @@ flowchart TD
     A --> B
 ```
 
-**Expected AST:** `FlowchartDiagram(direction: .topToBottom, nodes: [A(rect), B(rect)], edges: [A→B(solid, arrow)])`
+**Expected AST:** `FlowchartDiagram(direction: .TD, nodes: [A(rect), B(rect)], edges: [A→B(solid, arrow)])`
 **Expected Diagnostics:** None
 
 ---
@@ -200,7 +201,7 @@ flowchart LR
     O(-Ellipse-)
 ```
 
-**Expected AST:** 15 nodes, each with the corresponding `NodeShape` case and label text.
+**Expected AST:** 15 nodes, each with the corresponding `FlowchartNodeShape` case and label text.
 **Expected Diagnostics:** None
 
 ---
@@ -237,7 +238,7 @@ flowchart TD
     A <--> M
 ```
 
-**Expected AST:** 12 edges from A, each with the correct `lineStyle`, `startMarker`, and `endMarker`.
+**Expected AST:** 12 edges from A, each with the correct `style`, `startMarker`, and `endMarker`.
 **Expected Diagnostics:** None
 
 ---
@@ -266,7 +267,7 @@ flowchart TD
     A --> sub1
 ```
 
-**Expected AST:** Subgraph `sub1` with title "My Subgraph", direction `.leftToRight`, nodeIds `["X", "Y"]`, edge `X→Y`. Top-level edge `A→sub1`.
+**Expected AST:** Subgraph `sub1` with label "My Subgraph", direction `.LR`, nodeIds `["X", "Y"]`, edge `X→Y`. Top-level edge `A→sub1`.
 **Expected Diagnostics:** None
 
 ---
@@ -421,7 +422,7 @@ flowchart TD
 flowchart TD
 ```
 
-**Expected AST:** `FlowchartDiagram(direction: .topToBottom, nodes: [], edges: [], subgraphs: [])`.
+**Expected AST:** `FlowchartDiagram(direction: .TD, nodes: [], edges: [], subgraphs: [])`.
 **Expected Diagnostics:** None
 
 ---

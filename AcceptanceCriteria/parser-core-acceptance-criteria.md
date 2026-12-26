@@ -1,7 +1,7 @@
 # Acceptance Criteria — ParserCore
 
-**Purpose:** Shared foundation types and protocols for all parser packages (JsonParser, CsvParser, XmlParser, YamlParser, SqlParser, MarkdownParser, DbmlParser, MermaidCore)
-**Platform:** macOS 23+ / iOS 26+, Swift 6.2+, Swift Package Manager
+**Purpose:** Shared foundation types and protocols for all parser packages (JsonParser, CsvParser, XmlParser, YamlParser, SqlParser, MarkdownParser, DbmlParser, RtfParser, MermaidCore)
+**Platform:** macOS 26+ / iOS 26+, Swift 6.2+, Swift Package Manager
 **Date:** 2026-04-01
 
 ---
@@ -169,12 +169,12 @@ ParserCore provides the common infrastructure that every parser in this workspac
 |----|-------------------|
 | AC-STR-001 | `StreamableParserProtocol` is a standalone protocol with an associated `StreamElement` type; it does not refine `ParserProtocol`, so parsers without tokens or an AST can adopt it |
 | AC-STR-002 | `StreamableParserProtocol` requires `func parseStream(_ source: String) -> AsyncStream<StreamElement>` |
-| AC-STR-003 | `parse(_:)` and `parseStream(_:)` produce the same logical sequence of elements for identical input |
+| AC-STR-003 | `StreamableParserProtocol` does not require a `parse(_:)`. A parser that has both functions gives the same elements in the same order with each of them |
 | AC-STR-004 | `parseStream(_:)` yields each element individually as it is fully parsed, then finishes the stream |
 | AC-STR-005 | Stream implementations make each element only when it is asked for, or call `Task.yield()` at least once per 1,000 yielded elements to cooperate with structured concurrency |
 | AC-STR-006 | Stream cancellation is respected — if the consuming task is cancelled, the stream terminates without completing all work |
-| AC-STR-007 | `StreamableParserProtocol` requires an associated `StreamElement` type that can carry diagnostics alongside parsed data — each yielded element may include diagnostics relevant to that element |
-| AC-STR-008 | Diagnostics encountered before the first element is yielded (e.g., BOM detection, encoding issues) are attached to the first yielded element |
+| AC-STR-007 | `StreamableParserProtocol` requires of `StreamElement` only that it is `Sendable`. An element of a format that has errors carries the diagnostics that belong to it, such as `CsvRow`. A `MarkdownBlock` carries none, because the Markdown parser reports none |
+| AC-STR-008 | If the elements carry diagnostics, those encountered before the first element is yielded (e.g., about the header of a CSV text) are attached to the first yielded element |
 
 ---
 
@@ -389,25 +389,21 @@ public struct SourceLineIndex: Sendable, Equatable, Codable {
 
 ## 15. Migration Notes for Existing Parsers
 
-Each parser currently defines its own `SourceRange`, `Diagnostic`, `Severity`, `Token`, and result types. Migrating to ParserCore involves:
+The migration is done. No parser defines its own `SourceRange`, `SourcePosition`, `Diagnostic` or `Severity` any more. This is what they use from ParserCore:
 
-| Parser | Types to Replace with ParserCore |
-|--------|----------------------------------|
-| JsonParser | `SourceRange`, `Diagnostic`, `Severity`, `Token` (base fields), `ParseResult` (conform to protocol) |
-| XmlParser | `SourceRange`, `SourcePosition`, `Diagnostic`, `Severity`, token base fields |
-| YamlParser | `SourceRange`, `Diagnostic`, `Severity`, token base fields |
-| SqlParser | `SourceRange`, `SourcePosition`, `Diagnostic`, `Severity`, token base fields |
-| MarkdownParser | Adopt `SourceFileReader`, `SourceFileError` for file reading; adopt streaming protocol |
-| CsvParser | Adopt `SourceFileReader`, `SourceFileError`, `DiagnosticCollection`, streaming protocol |
-| DbmlParser | `SourceRange`, `SourcePosition`, `Diagnostic`, `Severity`, token base fields, `ParseResult` protocol |
-| MermaidCore | `SourceRange`, `Diagnostic`, `Severity`, `Token` base fields, `ParseResult` protocol |
+| Parser | Types from ParserCore |
+|--------|-----------------------|
+| JsonParser, XmlParser, YamlParser, SqlParser, DbmlParser, RtfParser | `ParserProtocol`, `TokenProtocol`, `ASTNodeProtocol`, `ParseResultProtocol`, source locations, diagnostics, `SourceFileReader` |
+| CsvParser | `StreamableParserProtocol`, source locations, diagnostics, `SourceFileReader` |
+| MarkdownParser | `StreamableParserProtocol`, `SourceFileReader`. It has no tokens, no source locations and no diagnostics |
+| MermaidCore, MermaidParser | `TokenProtocol`, source locations, diagnostics, `SourceFileReader`. `MermaidParseResult` does not conform to `ParseResultProtocol`, because it has one `diagram` instead of a value and an AST |
 
 ### What ParserCore Does NOT Replace
 
 - **Token kinds** — Each parser keeps its own `TokenKind` enum (`.leftBrace` for JSON, `.leftAngleBracket` for XML, etc.)
 - **AST node types** — Each parser keeps its own AST node types and structure
 - **Value types** — `JsonValue`, `XmlValue`, `YamlValue`, etc. remain parser-specific
-- **Configuration** — `CsvConfiguration`, SQL `Dialect`, etc. remain parser-specific
+- **Configuration** — `CsvConfiguration`, `SqlDialect`, etc. remain parser-specific
 - **Parse logic** — All lexing/parsing algorithms remain in their respective packages
 
 ---
