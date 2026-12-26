@@ -2,8 +2,15 @@ import Foundation
 import ParserCore
 
 public struct CsvRow: Sendable, Equatable, Codable {
-  /// Ordered field values for this row.
-  public let fields: [CsvField]
+  private enum CodingKeys: String, CodingKey { case content = "fields", range, index, sourceLineNumber, diagnostics, columnNames }
+
+  private let content: CsvRowFields
+
+  /// Ordered field values for this row. A row that is too short has a `null` field for each column that it lacks.
+  ///
+  /// If these are more than half of all fields, they are not kept, but made each time. So a loop over the columns of such a
+  /// row should read `fields` only once.
+  public var fields: [CsvField] { content.all }
 
   /// The source range of this row in the original input.
   public let range: SourceRange
@@ -15,7 +22,7 @@ public struct CsvRow: Sendable, Equatable, Codable {
   public let sourceLineNumber: Int
 
   /// Per-row diagnostics for streaming inspection.
-  public let diagnostics: [Diagnostic]
+  public internal(set) var diagnostics: [Diagnostic]
 
   /// Header names, populated from document header (for streaming ergonomics).
   public let columnNames: [String]?
@@ -25,7 +32,13 @@ public struct CsvRow: Sendable, Equatable, Codable {
     sourceLineNumber: Int, diagnostics: [Diagnostic] = [],
     columnNames: [String]? = nil
   ) {
-    self.fields = fields
+    self.init(
+      content: .whole(ContiguousArray(fields)), range: range, index: index, sourceLineNumber: sourceLineNumber, diagnostics: diagnostics,
+      columnNames: columnNames)
+  }
+
+  init(content: CsvRowFields, range: SourceRange, index: Int, sourceLineNumber: Int, diagnostics: [Diagnostic], columnNames: [String]?) {
+    self.content = content
     self.range = range
     self.index = index
     self.sourceLineNumber = sourceLineNumber
@@ -38,7 +51,7 @@ public struct CsvRow: Sendable, Equatable, Codable {
     let names = columnNames ?? self.columnNames
     guard let names else { return nil }
     guard let idx = names.firstIndex(of: name) else { return nil }
-    guard idx < fields.count else { return nil }
-    return fields[idx]
+    guard idx < content.count else { return nil }
+    return content[idx]
   }
 }

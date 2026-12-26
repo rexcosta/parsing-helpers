@@ -206,6 +206,8 @@
 | AC-ROW-007 | Row numbering in diagnostics is 0-based and accounts for skipped comment lines |
 | AC-ROW-008 | Each `CsvRow` tracks both the logical row index (data rows only, 0-based) and the original source line number (0-based, including comments and blanks) |
 | AC-ROW-009 | When headers are absent and the first data row is ragged relative to subsequent rows, the first data row's field count establishes the canonical `columnCount`. Later rows are padded/truncated per AC-ROW-001/AC-ROW-003. |
+| AC-ROW-010 | A row that lacks more than half of its fields keeps only those that the text has. So a short row needs at most about twice the memory of its own fields, and the memory of a document grows with its text, and not with columns times rows: 3,000 rows of one field below a header with 3,000 commas take about 3 MB. `fields` makes the missing fields of such a row each time it is read, so a loop over its columns should read it once. For every other row, reading `fields` copies nothing |
+| AC-ROW-011 | A short row is equal to a row that is made from all of its fields, and both encode to the same JSON. The range of a missing field is empty and stands at the end of the row. `field(named:)` finds these fields too |
 
 ---
 
@@ -221,7 +223,7 @@
 | AC-SCH-006 | A type mismatch produces a diagnostic with the row number, column name, expected type, and actual value |
 | AC-SCH-007 | Schema validation is optional and disabled by default |
 | AC-SCH-008 | The schema supports marking columns as required (non-nullable) or optional (nullable) |
-| AC-SCH-009 | A required column containing a `null` value produces an error diagnostic |
+| AC-SCH-009 | A required column containing a `null` value produces an error diagnostic, also if a short row lacks the column |
 | AC-SCH-010 | Schema validation runs after type inference, comparing inferred types against declared types |
 | AC-SCH-011 | Schema column matching uses COLUMN NAME when headers are present, and POSITIONAL INDEX when headers are absent. `ColumnDef.name` is used for display in diagnostics when matching by index. |
 
@@ -329,7 +331,7 @@
 |-------|------|-------------|
 | `index` | `Int` | Logical row index (0-based, data rows only) |
 | `sourceLineNumber` | `Int` | 0-based line number in the original source file |
-| `fields` | `[CsvField]` | Ordered field values for this row |
+| `fields` | `[CsvField]` | Ordered field values for this row, with a `null` field for each column that a short row lacks (AC-ROW-010) |
 | `range` | `SourceRange` | Byte-offset span of the entire row in the source |
 | `columnNames` | `[String]?` | Header names, populated from document header (for streaming ergonomics) |
 | `diagnostics` | `[Diagnostic]` | Per-row diagnostics for streaming inspection |
