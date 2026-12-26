@@ -253,6 +253,12 @@
 | AC-HDF-007 | Header/footer content is parsed into `paragraphs` array with text runs |
 | AC-HDF-008 | `{\\footnote Footnote text}` appends an `RtfBlock.footnote` to the document body |
 | AC-HDF-009 | Header/footer content does NOT appear in the document body |
+| AC-HDF-010 | Text in groups inside of a header, footer or footnote belongs to it, with its format: `{\\header {\\b Page }{\\i 1}}` has a bold run "Page " and an italic run "1" |
+| AC-HDF-011 | A header, footer or footnote is read like the body, with fonts, colors and paragraph formats. It begins with the default format, and the text behind it goes on with the format it had before |
+| AC-HDF-012 | `\\par` ends a paragraph of a header or footer. A footnote has only one, so there it is a line break: `{\\footnote one\\par two\\par }` is "one", a line break and "two" |
+| AC-HDF-013 | Headers, footers and footnotes have no tables. Each cell with text is a paragraph there |
+| AC-HDF-014 | A picture in a header, footer or footnote is in the `embeddedContent` of a paragraph |
+| AC-HDF-015 | A header, footer or footnote without its `}` keeps the text up to the end of the document |
 
 ---
 
