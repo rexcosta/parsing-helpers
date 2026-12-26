@@ -144,6 +144,10 @@ struct YamlParserState {
     diagnostics.append(.error(message, at: range ?? token.range, code: code.rawValue))
   }
 
+  mutating func warn(_ code: YamlDiagnosticCode, _ message: String) {
+    diagnostics.append(.warning(message, at: token.range, code: code.rawValue))
+  }
+
   mutating func reportUnexpected(_ place: String) {
     let name = kind == .eof ? "end of input" : "'\(token.literal.prefix(30).prefix { !$0.isNewline })'"
     report(.unexpectedToken, "Unexpected \(name) \(place)")
@@ -180,6 +184,11 @@ extension YamlParser {
         endLine(&state, behind: "the end of the document")
         continue
       }
+      if state.kind == .directive {
+        skipDirectives(&state)
+        if state.kind != .documentStart { state.reportUnexpected("after a directive, expected '---'") }
+        if state.kind == .documentEnd || state.kind == .eof { continue }
+      }
       if state.kind == .documentStart { state.advance() }
 
       state.anchors = [:] // Reset anchors per document
@@ -195,6 +204,50 @@ extension YamlParser {
       }
     }
     return documents
+  }
+
+  // MARK: - Directives
+
+  /// Goes over the directives before a document. None of them changes how it is read.
+  private func skipDirectives(_ state: inout YamlParserState) {
+    var names: Set<String> = []
+    while state.kind == .directive {
+      if let name = checkDirective(&state), !names.insert(name).inserted {
+        state.report(.invalidDirective, "'\(name.prefix(30))' can stand only once before a document")
+      }
+      state.advance()
+    }
+  }
+
+  /// Reports what is wrong with a directive. Returns what can stand only once: `%YAML`, or `%TAG` with its handle.
+  private func checkDirective(_ state: inout YamlParserState) -> String? {
+    let text = state.token.stringValue ?? ""
+    let words = text.split { $0 == " " || $0 == "\t" }
+    guard let name = words.first, text.hasPrefix(name) else {
+      state.report(.invalidDirective, "Expected the name of a directive behind '%'")
+      return nil
+    }
+    switch name {
+    case "YAML":
+      let numbers = words.count == 2 ? words[1].split(separator: ".", omittingEmptySubsequences: false) : []
+      if numbers.count != 2 || numbers.contains(where: { $0.isEmpty || !$0.utf8.allSatisfy((UInt8(ascii: "0")...UInt8(ascii: "9")).contains) }) {
+        state.report(.invalidDirective, "Expected a version behind '%YAML', such as 1.2")
+      } else if Int(numbers[0]) ?? .max > 1 {
+        state.report(.unsupportedDirective, "YAML \(words[1].prefix(30)) is not supported, so it is read like YAML 1.2")
+      } else if Int(numbers[0]) == 1 && Int(numbers[1]) ?? .max > 2 {
+        state.warn(.unsupportedDirective, "YAML \(words[1].prefix(30)) is read like YAML 1.2")
+      }
+      return "%YAML"
+    case "TAG":
+      guard words.count == 3, words[1].hasPrefix("!"), words[1].hasSuffix("!") else {
+        state.report(.invalidDirective, "Expected a handle and a prefix behind '%TAG', such as !e! tag:example.com,2000:")
+        return nil
+      }
+      return "%TAG \(words[1])"
+    default:
+      state.warn(.unsupportedDirective, "Unknown directive '%\(name.prefix(30))' is left out")
+      return nil
+    }
   }
 
   // MARK: - Values
@@ -271,7 +324,7 @@ extension YamlParser {
   private func isReserved(_ token: YamlToken) -> Bool {
     switch token.literal.utf8.first {
     case UInt8(ascii: "|"), UInt8(ascii: ">"), UInt8(ascii: "&"), UInt8(ascii: "*"), UInt8(ascii: "@"), UInt8(ascii: "`"), UInt8(ascii: ","): true
-    // At the beginning of a line it is a directive. Those are read as a text.
+    // At the beginning of a line it is allowed. The lexer looks whether it begins a directive.
     case UInt8(ascii: "%"): token.range.start.column > 0
     // A list with "-" cannot stand in brackets.
     case UInt8(ascii: "-"): token.literal.utf8.dropFirst().first.map { " \t\r\n".utf8.contains($0) } == true

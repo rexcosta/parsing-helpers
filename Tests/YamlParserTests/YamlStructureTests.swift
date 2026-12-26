@@ -106,6 +106,100 @@ struct YamlStructureTests {
     #expect(documents.map(\.range.end) == [SourcePosition(offset: 16, line: 3, column: 5), SourcePosition(offset: 22, line: 5, column: 3), SourcePosition(offset: 30, line: 6, column: 7)])
   }
 
+  // MARK: - Directives
+
+  @Test("P-36: directives before a document are no part of it", arguments: [
+    ("%YAML 1.2\n---\na: 1\n", "{a: 1}"),
+    ("%YAML 1.1\n--- a", "a"),
+    ("# note\n\n%YAML 1.2 # note\n%TAG !e! tag:example.com,2000:app/ \n%TAG !! !x\n\n  # note\n--- # note\n- a\n", "[a]"),
+    ("%YAML 1.2\r\n---\r\na: 1\r\n", "{a: 1}"),
+    ("a\n...\n%YAML 1.2\n---\nb\n... # note\n%TAG ! !x\n--- c", "a --- b --- c"),
+    ("a\n...\n...\n%YAML 1.2\n---\n...\n", "a --- null"),
+    ("%YAML 1.2\n---\n%YAML 1.2\nb\n", "%YAML 1.2 b"),
+    // The examples 9.5 and 9.6 of the specification
+    ("%YAML 1.2\n--- |\n%!PS-Adobe-2.0\n...\n---\n# Empty\n...\n", "%!PS-Adobe-2.0\n --- null"),
+    ("Document\n---\n# Empty\n...\n%YAML 1.2\n---\nmatches %: 20\n", "Document --- null --- {matches %: 20}"),
+  ])
+  func directives(source: String, value: String) {
+    #expect(read(source) == value)
+    #expect(mistakes(source) == [])
+  }
+
+  @Test("PR-09, P-36: inside of a document, a line that begins with % is text", arguments: [
+    ("a\n%b\n...", "a %b"),
+    ("--- a\n%YAML 1.2\n---\nb", "a %YAML 1.2 --- b"),
+    ("a: 1\n%b: 2\n...\n--- c", "{a: 1, %b: 2} --- c"),
+    ("'a\n%b\n'\n---\n\"\n%c\"\n---\n%d", "a %b  ---  %c --- %d"),
+    ("a: [b,\n%c, {\n% : d}]", "{a: [b, %c, {%: d}]}"),
+    ("--- >\n%a\n%b\n", "%a %b\n"),
+    ("---\n# note\n%a: 1\n", "{%a: 1}"),
+  ])
+  func percentInADocument(source: String, value: String) {
+    #expect(read(source) == value)
+    #expect(mistakes(source) == [])
+  }
+
+  @Test("PR-10: directives that are wrong or unknown. The document behind them is read in any case", arguments: [
+    ("%FOO  bar baz # note\n--- a", ["0:0 warning unsupportedDirective"]), // example 6.13 of the specification
+    ("%YAML 1.3 # note\n--- a", ["0:0 warning unsupportedDirective"]), // example 6.14
+    ("%YAML 2.0\n--- a", ["0:0 error unsupportedDirective"]),
+    ("%YAML 99999999999999999999.99999999999999999999\n--- a", ["0:0 error unsupportedDirective"]),
+    ("%YAML 1.99999999999999999999\n--- a", ["0:0 warning unsupportedDirective"]),
+    ("%YAML 1.2\n%YAML 1.1\n--- a", ["1:0 error invalidDirective"]), // example 6.15
+    ("%TAG ! !foo\n%TAG !e! !foo\n%TAG ! !foo\n--- a", ["2:0 error invalidDirective"]), // example 6.17
+    ("%YAML\n--- a", ["0:0 error invalidDirective"]),
+    ("%YAML 1\n--- a", ["0:0 error invalidDirective"]),
+    ("%YAML 1.\n--- a", ["0:0 error invalidDirective"]),
+    ("%YAML 1.2.3\n--- a", ["0:0 error invalidDirective"]),
+    ("%YAML 1.²\n--- a", ["0:0 error invalidDirective"]),
+    ("%YAML 1.2 foo\n--- a", ["0:0 error invalidDirective"]),
+    ("%YAML 1.2#foo\n--- a", ["0:0 error invalidDirective"]), // A comment has a blank before it.
+    ("%TAG !e!\n--- a", ["0:0 error invalidDirective"]),
+    ("%TAG e! !foo\n--- a", ["0:0 error invalidDirective"]),
+    ("%TAG !e !foo\n--- a", ["0:0 error invalidDirective"]),
+    ("%TAG !e! !foo bar\n--- a", ["0:0 error invalidDirective"]),
+    ("%\n--- a", ["0:0 error invalidDirective"]),
+    ("% YAML 1.2\n--- a", ["0:0 error invalidDirective"]),
+    ("%yaml 1.2\n%YAML1.2\n%a: b\n--- a", ["0:0 warning unsupportedDirective", "1:0 warning unsupportedDirective", "2:0 warning unsupportedDirective"]),
+  ])
+  func wrongDirectives(source: String, expected: [String]) {
+    #expect(read(source) == "a")
+    #expect(YamlParser().parse(source).diagnostics.all.map { "\($0.range.start.line):\($0.range.start.column) \($0.severity) \($0.code ?? "")" } == expected)
+  }
+
+  @Test("PR-10: directives without a --- behind them", arguments: [
+    ("%YAML 1.2\na: 1\n", "{a: 1}", ["1:0 unexpectedToken"]),
+    ("%YAML 1.2\n  a\n---\nb", "a --- b", ["1:2 unexpectedToken"]),
+    ("%TAG ! !foo # note\n\n", "", ["2:0 unexpectedToken"]),
+    ("%YAML 1.2\n...\n---\na\n", "a", ["1:0 unexpectedToken"]),
+    ("a\n...\n%YAML 1.2", "a", ["2:9 unexpectedToken"]),
+    // Another one is the beginning of a text.
+    ("%a\n", "%a", ["0:0 unexpectedCharacter"]),
+    ("# note\n\n%a: 1\nb: 2\n---\nc", "{%a: 1, b: 2} --- c", ["2:0 unexpectedCharacter"]),
+    ("a\n...\n%b c\n%d\n...\n--- e", "a --- %b c %d --- e", ["2:0 unexpectedCharacter"]),
+    ("%YAML 1.2\n%a\nb: 1", "%a --- {b: 1}", ["1:0 unexpectedToken", "2:0 unexpectedToken"]),
+  ])
+  func directivesWithoutADocument(source: String, value: String, errors: [String]) {
+    #expect(read(source) == value)
+    #expect(mistakes(source) == errors)
+    #expect(YamlParser().parse(source).diagnostics.errors.count == errors.count)
+  }
+
+  @Test("P-35, P-36: the range of a document begins behind its directives")
+  func rangeBehindDirectives() {
+    let documents = YamlParser().parse("%YAML 1.2\n---\na\n...\n%YAML 1.2\n--- b").value ?? []
+    #expect(documents.map(\.range.start) == [SourcePosition(offset: 14, line: 2, column: 0), SourcePosition(offset: 34, line: 5, column: 4)])
+  }
+
+  @Test("The time for many directives grows with their number", arguments: ["%YAML 1.2\n%a b\n", "%a\n\n# note\n", "...\n%a\n"])
+  func manyDirectives(part: String) {
+    func time(_ count: Int) -> Duration {
+      let source = String(repeating: part, count: count) + "---\nb"
+      return (0..<3).map { _ in computingTime { _ = YamlParser().parse(source) } }.min()!
+    }
+    #expect(time(4_000) < time(400) * 40)
+  }
+
   // MARK: - What does not fit
 
   @Test("PR-06, PR-07: lines that do not fit give one error, and the others are still read", arguments: [
@@ -238,6 +332,17 @@ struct YamlStructureTests {
     ("a: 1\n- b", ["Unexpected '-' in block mapping"]),
     ("a: 'b' 'c\nd'", ["Unexpected ''c' after a value"]),
     ("'a'\nb: 1", ["Unexpected 'b' after the document, expected '---'"]),
+    ("%YAML 1.2\na", ["Unexpected 'a' after a directive, expected '---'"]),
+    ("%YAML 1.2", ["Unexpected end of input after a directive, expected '---'"]),
+    ("%a", ["A document cannot begin with '%' without a '---' before it"]),
+    ("%FOO bar\n--- a", ["Unknown directive '%FOO' is left out"]),
+    ("%YAML 1.3\n--- a", ["YAML 1.3 is read like YAML 1.2"]),
+    ("%YAML 2.0\n--- a", ["YAML 2.0 is not supported, so it is read like YAML 1.2"]),
+    ("%YAML x\n--- a", ["Expected a version behind '%YAML', such as 1.2"]),
+    ("%TAG x\n--- a", ["Expected a handle and a prefix behind '%TAG', such as !e! tag:example.com,2000:"]),
+    ("%\n--- a", ["Expected the name of a directive behind '%'"]),
+    ("%YAML 1.2\n%YAML 1.2\n--- a", ["'%YAML' can stand only once before a document"]),
+    ("%TAG !e! x\n%TAG !e! y\n--- a", ["'%TAG !e!' can stand only once before a document"]),
     ("a: \(String(repeating: "x", count: 40)): 1", ["Unexpected '\(String(repeating: "x", count: 30))' here, expected it on a line of its own"]),
   ])
   func texts(source: String, expected: [String]) {

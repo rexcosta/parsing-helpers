@@ -43,6 +43,19 @@ struct YamlLexerTests {
     #expect(tokens.first?.literal == "-")
   }
 
+  @Test("L-14: a directive goes up to the blanks and the comment behind it")
+  func directive() {
+    let source = "# note\n%TAG !e!  tag:e,2000:#x \t# note\n%FOO: [a]\r\n---\n%b\n...\n%YAML 1.2"
+    let tokens = tokenize(source)
+    #expect(tokens.map(\.literal).joined() == source)
+    let directives = tokens.filter { $0.kind == .directive }
+    #expect(directives.map(\.literal) == ["%TAG !e!  tag:e,2000:#x", "%FOO: [a]", "%YAML 1.2"])
+    #expect(directives.map(\.stringValue) == ["TAG !e!  tag:e,2000:#x", "FOO: [a]", "YAML 1.2"])
+    #expect(directives.map(\.range.start.line) == [1, 2, 6])
+    #expect(tokens.filter { $0.kind == .plainScalar }.map(\.literal) == ["%b"])
+    #expect(tokens.filter { $0.kind == .comment }.map(\.literal) == ["# note", "# note"])
+  }
+
   // MARK: - Flow Indicators
 
   @Test("Tokenizes flow mapping braces { }")

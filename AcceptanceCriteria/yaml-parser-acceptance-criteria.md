@@ -22,6 +22,7 @@
 | L-11 | An EOF token is always appended as the last token |
 | L-12 | Whitespace (spaces, tabs) between tokens produces `.whitespace` tokens |
 | L-13 | Newlines (`\n`, `\r\n`, `\r`) produce `.newline` tokens |
+| L-14 | A line that begins with `%` produces a `.directive` token if it stands before a document: at the beginning of the text or behind a `...`, with a `---` below it and nothing but comments, empty lines and other directives between. `%YAML` and `%TAG` need no `---` for that. The token ends before the blanks and the comment behind it, and its `stringValue` has no `%`. Everywhere else, `%` at the beginning of a line is part of a plain scalar |
 
 ## 2. Lexer — Scalars
 
@@ -117,6 +118,7 @@
 | P-33 | Anchors are scoped per document — an anchor defined in document 1 is not available in document 2 |
 | P-34 | Each `---` begins a document. If nothing follows, its value is `.null`. `...` alone is no document, nor is a comment: a text with nothing else gives an empty list |
 | P-35 | The `range` of a document goes from its first to its last token, without the blanks and comments around it |
+| P-36 | Directives such as `%YAML 1.2` are no document and no part of one. They do not change how the document behind them is read |
 
 ## 10. Parser — Anchors and Aliases
 
@@ -140,7 +142,8 @@
 | PR-06 | A line that belongs to no entry of the block collection around it is left out: one that is indented farther than the entries produces an error diagnostic with code `invalidIndentation`, one of another kind (`- x` between keys, or a key between `-` entries) `unexpectedToken`. Several of them in a row produce one error, and the entries behind them are read |
 | PR-07 | A key without a `:` in its line produces an error diagnostic with code `expectedMappingValue`. Its value is what stands below it and farther to the right or behind a `:`, or `.null` |
 | PR-08 | A value below a document without a `---` between them is a document of its own, and produces an error diagnostic with code `unexpectedToken`. Several of them in a row produce one error. Text behind `...` produces this error too, and is left out |
-| PR-09 | A plain scalar cannot begin with `@`, `` ` ``, `,`, `%` (except at the beginning of a line), with `&` or `*` without a name, with `|` or `>` that begins no block scalar, and inside a flow collection not with a `-` and a blank (`[- a]`). It is read as it stands, and produces an error diagnostic with code `unexpectedCharacter` |
+| PR-09 | A plain scalar cannot begin with `@`, `` ` ``, `,`, `%` (except at the beginning of a line inside of a document), with `&` or `*` without a name, with `|` or `>` that begins no block scalar, and inside a flow collection not with a `-` and a blank (`[- a]`). It is read as it stands, and produces an error diagnostic with code `unexpectedCharacter` |
+| PR-10 | Directives follow chapter 6.8 of YAML 1.2.2. An unknown one and a version above 1.2 (`%YAML 1.3`) produce a warning with code `unsupportedDirective`, a version above 1 (`%YAML 2.0`) an error with this code. A second `%YAML` for the same document, a second `%TAG` with the same handle, `%YAML` without a version, `%TAG` without a handle and a prefix, and `%` without a name produce an error with code `invalidDirective`. If the `---` behind the directives is missing, what stands there instead produces an error with code `unexpectedToken`. The document is read in any case |
 
 ## 12. API and Protocol Conformance
 
@@ -159,10 +162,9 @@
 
 The following YAML 1.2 features are not supported in v1:
 
-- Tags (`!type`, `!!str`, custom tags)
+- Tags (`!type`, `!!str`, custom tags). So `%TAG` has no effect
 - Merge keys (`<<`)
 - Complex mapping keys (keys that are mappings or sequences)
-- Directives (`%YAML`, `%TAG`)
 - Ordered mappings (`!!omap`)
 - Sets (`!!set`)
 
