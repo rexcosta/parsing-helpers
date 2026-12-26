@@ -278,4 +278,13 @@ final class RtfIntegrationTests: XCTestCase {
         }
         wait(for: [expectation], timeout: 5.0)
     }
+
+    // MARK: - Files
+
+    func test_parseFileThrowsReadFailedForFolder() {
+        let folder = FileManager.default.temporaryDirectory
+        XCTAssertThrowsError(try parser.parseFile(at: folder)) { error in
+            XCTAssertEqual(error as? SourceFileError, .readFailed(folder))
+        }
+    }
 }

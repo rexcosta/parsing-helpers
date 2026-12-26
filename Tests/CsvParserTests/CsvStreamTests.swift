@@ -274,9 +274,9 @@ struct CsvStreamTests {
   @Test("AC-FR-002, AC-API-004: what is no file cannot be read")
   func noFile() async throws {
     let folder = FileManager.default.temporaryDirectory, missing = folder.appending(path: "\(UUID().uuidString).csv")
-    for url in [folder, missing] {
-      #expect(throws: SourceFileError.fileNotFound(url)) { try CsvParser().parseFile(at: url) }
-      #expect(throws: SourceFileError.fileNotFound(url)) { try CsvParser().parseFileStream(at: url) }
+    for (url, error) in [(folder, SourceFileError.readFailed(folder)), (missing, .fileNotFound(missing))] {
+      #expect(throws: error) { try CsvParser().parseFile(at: url) }
+      #expect(throws: error) { try CsvParser().parseFileStream(at: url) }
     }
     try await withFile([]) { url in
       #expect(try CsvParser().parseFile(at: url).rows.isEmpty)

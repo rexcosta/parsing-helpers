@@ -48,19 +48,31 @@ struct SourceFileEncodingTests {
     }
   }
 
-  @Test("AC-FIL-003, AC-FIL-011: what is missing, a folder, and what may not be read have an error each")
-  func unreadable() throws {
-    let reader = SourceFileReader(), folder = FileManager.default.temporaryDirectory, missing = folder.appending(path: UUID().uuidString)
-    for url in [missing, folder] {
-      #expect(throws: SourceFileError.fileNotFound(url)) { try reader.read(at: url) }
-      #expect(throws: SourceFileError.fileNotFound(url)) { try reader.parts(of: url, size: 8) }
-    }
-    guard getuid() != 0 else { return } // The administrator may read all files.
-    try withFile([0x41]) { url in
-      try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path)
-      #expect(throws: SourceFileError.permissionDenied(url)) { try reader.read(at: url) }
-      #expect(throws: SourceFileError.permissionDenied(url)) { try reader.parts(of: url, size: 8) }
-    }
+  private func expect(_ error: SourceFileError, at url: URL, sourceLocation: SourceLocation = #_sourceLocation) {
+    #expect(throws: error, sourceLocation: sourceLocation) { try SourceFileReader().read(at: url) }
+    #expect(throws: error, sourceLocation: sourceLocation) { try SourceFileReader().parts(of: url, size: 8) }
+  }
+
+  @Test("AC-FIL-003, AC-FIL-014: what is missing, and what is there but is no file, have an error each")
+  func noFile() throws {
+    let folder = FileManager.default.temporaryDirectory, missing = folder.appending(path: UUID().uuidString)
+    expect(.fileNotFound(missing), at: missing)
+    expect(.readFailed(folder), at: folder)
+    try withFile([0x41]) { file in expect(.fileNotFound(file.appending(path: "a")), at: file.appending(path: "a")) }
+  }
+
+  @Test("AC-FIL-011: a file that may not be read, and one in a folder that may not be opened", .enabled(if: getuid() != 0, "The administrator may read all files"))
+  func noPermission() throws {
+    let files = FileManager.default, folder = files.temporaryDirectory.appending(path: UUID().uuidString), file = folder.appending(path: "a.txt")
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: folder) }
+    try Data([0x41]).write(to: file)
+    try files.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+    expect(.permissionDenied(file), at: file)
+    try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    try files.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+    defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+    expect(.permissionDenied(file), at: file)
   }
 
   @Test("The parts of a file add up to the file, and the first one tells its encoding", arguments: marks)

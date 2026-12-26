@@ -47,6 +47,13 @@ final class JsonAPIACTests: XCTestCase {
     }
   }
 
+  func test_AS03_parseFileThrowsForFolder() {
+    let folder = FileManager.default.temporaryDirectory
+    XCTAssertThrowsError(try JsonParser().parseFile(at: folder)) { error in
+      XCTAssertEqual(error as? SourceFileError, .readFailed(folder))
+    }
+  }
+
   // MARK: AS-04 — JsonParser instantiated via init() with no arguments
 
   func test_AS04_noArgInit() {

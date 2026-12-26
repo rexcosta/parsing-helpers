@@ -113,8 +113,45 @@ final class DbmlErrorRecoveryTests: XCTestCase {
   // AC-ERR-015
   func test_AC_ERR_015_missingComma() {
     let result = parser.parse("Table t {\n  id int [pk not null]\n}")
-    // Parser should still produce the column
-    XCTAssertEqual(result.schema!.tables.first!.columns.count, 1)
+    XCTAssertEqual(result.schema!.tables.first!.columns.first!.settings, [.primaryKey, .notNull])
+    XCTAssertEqual(result.diagnostics.map(\.code), [DbmlDiagnosticCode.missingSeparator.rawValue])
+    XCTAssertEqual(result.diagnostics.all.first?.severity, .error)
+  }
+
+  /// A `^` marks the place of the message.
+  func test_AC_ERR_015_missingCommaInEveryList() {
+    let texts = [
+      "Table t [note: 'a' ^headercolor: #FF0000] { id int }",
+      "TablePartial p [note: 'a' ^headercolor: #FF0000] { id int }",
+      "Table t { id int [default: 1 ^note: 'a', pk] }",
+      "Table t { id int [ref: > u.id\n ^pk] }",
+      "Table t { id int\n indexes { id [unique ^name: 'a'] } }",
+      "Table t { `id > 0` [name: 'a' ^name: 'b'] }",
+      "Enum e { a [note: 'a' ^note: 'b'] }",
+      "TableGroup g [color: #FF0000 ^note: 'a'] { t }",
+      "Ref: a.id > b.id [delete: set null ^update: cascade]",
+    ]
+    for text in texts {
+      let parts = text.split(separator: "^")
+      let result = parser.parse(parts.joined())
+      XCTAssertEqual(result.diagnostics.map(\.code), [DbmlDiagnosticCode.missingSeparator.rawValue], text)
+      XCTAssertEqual(result.diagnostics.all.first?.range.start.offset, parts[0].utf8.count, text)
+    }
+  }
+
+  func test_AC_ERR_015_validListsGiveNoMessage() {
+    let texts = [
+      "Table t { id int [] }",
+      "Table t { id int [pk,] }",
+      "Table t { id int [primary key, not null, null, unique, increment, default: null, check: `id > 0`] }",
+      "Table t { id int [not NULL, pk] }",
+      "Table t { id int [\n pk, // the key\n note: '''a'''\n ,\n ref: <> s.u.(id, at)\n] }",
+      "Table t [headercolor: #FF0000, note: 'a'] { id int\n indexes { (id, `at`) [unique, pk, type: btree, name: 'a'] } }",
+      "Ref: a.id > b.id [delete: no action, update: set default]",
+    ]
+    for text in texts {
+      XCTAssertEqual(parser.parse(text).diagnostics.map(\.message), [], text)
+    }
   }
 
   // AC-ERR-016

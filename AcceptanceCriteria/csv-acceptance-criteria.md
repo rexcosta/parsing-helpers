@@ -508,7 +508,7 @@ Add the following type definitions:
 
 ```swift
 /// File-based APIs (parseFile, parseFileStream) throw SourceFileError from ParserCore.
-/// SourceFileError cases: .fileNotFound(URL), .invalidEncoding(URL), .permissionDenied(URL)
+/// SourceFileError cases: .fileNotFound(URL), .invalidEncoding(URL), .permissionDenied(URL), .readFailed(URL)
 /// No CSV-specific error type is needed — parse(_:) and parseStream(_:) never throw.
 
 /// Machine-readable diagnostic codes

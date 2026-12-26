@@ -1,6 +1,7 @@
 import XCTest
 @testable import DbmlParser
 import ParserCore
+import ParserTestUtilities
 
 final class DbmlEdgeCaseTests: XCTestCase {
   private let parser = DbmlParser()
@@ -145,6 +146,24 @@ final class DbmlEdgeCaseTests: XCTestCase {
       XCTAssertEqual(v, .expression("CONCAT('a', 'b')"))
     } else {
       XCTFail("Expected .default setting")
+    }
+  }
+
+  // AC-PERF-004
+  func test_AC_PERF_004_deepBracketsFitTheStack() {
+    // Each % stands for 100,000 brackets, open ones and then the closed ones.
+    let texts = [
+      ("{}", "Project p {%}"), ("{}", "Table t {%}"), ("{}", "Table t { Note %\n indexes {%} Records {%} }"), ("{}", "Ref {%}"),
+      ("[]", "Table t [%] { id int [%]\n indexes { id [%] } }"), ("[]", "Enum e { a [%] }"), ("[]", "Ref: a.id > b.id [%]"),
+      ("()", "Table t { id int%\n indexes { (%) } }"), ("()", "Ref: a.% > b.id"), ("()", "%"),
+    ]
+    for (kind, text) in texts {
+      let brackets = kind.map { String(repeating: $0, count: 100_000) }.joined()
+      let depth = onSmallStack {
+        func depth(_ node: DbmlASTNode) -> Int { 1 + (node.children.map(depth).max() ?? 0) }
+        return DbmlParser().parse(text.replacing("%", with: brackets)).ast.map(depth)
+      }
+      XCTAssertLessThan(try XCTUnwrap(depth), 5, text)
     }
   }
 }

@@ -53,6 +53,12 @@ struct XmlAPIACTests {
     #expect(!result.hasErrors)
   }
 
+  @Test("API-03: XmlParser.parseFile(at:) throws readFailed for a folder")
+  func api03_folder() {
+    let folder = FileManager.default.temporaryDirectory
+    #expect(throws: SourceFileError.readFailed(folder)) { try XmlParser().parseFile(at: folder) }
+  }
+
   // MARK: - API-04: XmlParser is stateless; each call is independent and concurrency-safe
 
   @Test("API-04: XmlParser is stateless; each call is independent and concurrency-safe")

@@ -4,8 +4,6 @@ import ParserCore
 public struct DbmlParser: ParserProtocol, Sendable {
   public typealias Result = DbmlParseResult
 
-  private static let maxDepth = 512
-
   public init() {}
 
   // MARK: - ParserProtocol
@@ -375,6 +373,13 @@ public struct DbmlParser: ParserProtocol, Sendable {
         if let pName = readName(&state) {
           let injEnd = state.previousEndPosition
           let injRange = SourceRange(start: injStart, end: injEnd)
+          if !state.partialNames.contains(pName) {
+            state.diagnostics.append(Diagnostic.warning(
+              "Undefined TablePartial '\(pName)'",
+              at: injRange,
+              code: DbmlDiagnosticCode.undefinedPartial.rawValue
+            ))
+          }
           partialInjections.append(PartialInjection(partialName: pName, range: injRange))
           astChildren.append(DbmlASTNode(kind: .partialInjection, range: injRange))
         }
@@ -390,6 +395,7 @@ public struct DbmlParser: ParserProtocol, Sendable {
           state.advance()
           state.skipTrivia()
           while state.currentKind != .rightBracket && state.currentKind != .eof {
+            var isSetting = false
             if state.currentKind == .kwName {
               state.advance()
               state.skipTrivia()
@@ -397,12 +403,12 @@ public struct DbmlParser: ParserProtocol, Sendable {
                 state.advance()
                 state.skipTrivia()
                 chkName = readStringValue(&state)
+                isSetting = true
               }
             } else {
               state.advance()
             }
-            state.skipTrivia()
-            if state.currentKind == .comma { state.advance(); state.skipTrivia() }
+            skipSeparator(&state, isAfterSetting: isSetting)
           }
           if state.currentKind == .rightBracket { state.advance() }
         }
@@ -466,6 +472,7 @@ public struct DbmlParser: ParserProtocol, Sendable {
     var settings: [TableSetting] = []
 
     while state.currentKind != .rightBracket && state.currentKind != .eof {
+      let count = settings.count
       let settingStart = state.currentToken.range.start
       let key = state.currentToken.literal
       state.advance()
@@ -480,11 +487,7 @@ public struct DbmlParser: ParserProtocol, Sendable {
         settings.append(TableSetting(key: key, value: value, range: settingRange))
       }
 
-      state.skipTrivia()
-      if state.currentKind == .comma {
-        state.advance()
-        state.skipTrivia()
-      }
+      skipSeparator(&state, isAfterSetting: settings.count > count)
     }
 
     if state.currentKind == .rightBracket {
@@ -584,18 +587,9 @@ public struct DbmlParser: ParserProtocol, Sendable {
     state.skipTrivia()
 
     var settings: [ColumnSetting] = []
-    var first = true
 
     while state.currentKind != .rightBracket && state.currentKind != .eof {
-      if !first {
-        if state.currentKind == .comma {
-          state.advance()
-          state.skipTrivia()
-        }
-      }
-      first = false
-
-      if state.currentKind == .rightBracket { break }
+      let count = settings.count
 
       switch state.currentKind {
       case .kwPk:
@@ -611,7 +605,7 @@ public struct DbmlParser: ParserProtocol, Sendable {
       case .kwNot:
         state.advance()
         state.skipTrivia()
-        if state.currentKind == .kwNull || state.currentKind == .nullLiteral {
+        if state.currentToken.literal.lowercased() == "null" { // Old texts have `not NULL`.
           state.advance()
         }
         settings.append(.notNull)
@@ -672,7 +666,7 @@ public struct DbmlParser: ParserProtocol, Sendable {
         ))
         state.advance()
       }
-      state.skipTrivia()
+      skipSeparator(&state, isAfterSetting: settings.count > count)
     }
 
     if state.currentKind == .rightBracket {
@@ -845,18 +839,9 @@ public struct DbmlParser: ParserProtocol, Sendable {
     state.skipTrivia()
 
     var settings: [IndexSetting] = []
-    var first = true
 
     while state.currentKind != .rightBracket && state.currentKind != .eof {
-      if !first {
-        if state.currentKind == .comma {
-          state.advance()
-          state.skipTrivia()
-        }
-      }
-      first = false
-
-      if state.currentKind == .rightBracket { break }
+      let count = settings.count
 
       switch state.currentKind {
       case .kwUnique:
@@ -900,7 +885,7 @@ public struct DbmlParser: ParserProtocol, Sendable {
       default:
         state.advance()
       }
-      state.skipTrivia()
+      skipSeparator(&state, isAfterSetting: settings.count > count)
     }
 
     if state.currentKind == .rightBracket {
@@ -980,6 +965,7 @@ public struct DbmlParser: ParserProtocol, Sendable {
         state.skipTrivia()
 
         while state.currentKind != .rightBracket && state.currentKind != .eof {
+          let count = enumValueSettings.count
           if state.currentKind == .kwNoteLower {
             state.advance()
             state.skipTrivia()
@@ -992,11 +978,7 @@ public struct DbmlParser: ParserProtocol, Sendable {
           } else {
             state.advance()
           }
-          state.skipTrivia()
-          if state.currentKind == .comma {
-            state.advance()
-            state.skipTrivia()
-          }
+          skipSeparator(&state, isAfterSetting: enumValueSettings.count > count)
         }
 
         if state.currentKind == .rightBracket {
@@ -1239,18 +1221,9 @@ public struct DbmlParser: ParserProtocol, Sendable {
     state.skipTrivia()
 
     var settings: [RelSetting] = []
-    var first = true
 
     while state.currentKind != .rightBracket && state.currentKind != .eof {
-      if !first {
-        if state.currentKind == .comma {
-          state.advance()
-          state.skipTrivia()
-        }
-      }
-      first = false
-
-      if state.currentKind == .rightBracket { break }
+      let count = settings.count
 
       if state.currentKind == .kwDelete {
         state.advance()
@@ -1273,7 +1246,7 @@ public struct DbmlParser: ParserProtocol, Sendable {
       } else {
         state.advance()
       }
-      state.skipTrivia()
+      skipSeparator(&state, isAfterSetting: settings.count > count)
     }
 
     if state.currentKind == .rightBracket {
@@ -1344,6 +1317,7 @@ public struct DbmlParser: ParserProtocol, Sendable {
       state.advance()
       state.skipTrivia()
       while state.currentKind != .rightBracket && state.currentKind != .eof {
+        var isSetting = false
         let key = state.currentToken.literal
         state.advance()
         state.skipTrivia()
@@ -1355,9 +1329,9 @@ public struct DbmlParser: ParserProtocol, Sendable {
           if key == "color" {
             groupSettings.append(.color(val))
           }
+          isSetting = true
         }
-        state.skipTrivia()
-        if state.currentKind == .comma { state.advance(); state.skipTrivia() }
+        skipSeparator(&state, isAfterSetting: isSetting)
       }
       if state.currentKind == .rightBracket { state.advance() }
       state.skipTrivia()
@@ -1638,6 +1612,21 @@ public struct DbmlParser: ParserProtocol, Sendable {
 
   // MARK: - Helpers
 
+  /// Goes to the next setting of a list, and reports a missing comma between two of them.
+  private func skipSeparator(_ state: inout ParserState, isAfterSetting: Bool) {
+    state.skipTrivia()
+    if state.currentKind == .comma {
+      state.advance()
+      state.skipTrivia()
+    } else if isAfterSetting && (state.currentKind == .identifier || isAnyKeyword(state.currentKind)) {
+      state.diagnostics.append(Diagnostic.error(
+        "Expected ',' between settings",
+        at: state.currentToken.range,
+        code: DbmlDiagnosticCode.missingSeparator.rawValue
+      ))
+    }
+  }
+
   private func readName(_ state: inout ParserState) -> String? {
     switch state.currentKind {
     case .identifier:
@@ -1804,9 +1793,15 @@ private struct ParserState {
   let tokens: [DbmlToken]
   let source: String
   var position: Int = 0
-  var depth: Int = 0
   var diagnostics: DiagnosticCollection
   var previousEndPosition: SourcePosition
+
+  /// The names of all `TablePartial` definitions. A table can use one that comes later in the text.
+  lazy var partialNames: Set<String> = Set(
+    tokens.indices.filter { tokens[$0].kind == .kwTablePartial }
+      .compactMap { tokens[($0 + 1)...].first { ![.whitespace, .newline, .comment].contains($0.kind) } }
+      .map { $0.stringValue ?? $0.literal }
+  )
 
   init(tokens: [DbmlToken], source: String, diagnostics: DiagnosticCollection) {
     self.tokens = tokens

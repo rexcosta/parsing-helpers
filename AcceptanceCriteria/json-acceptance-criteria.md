@@ -169,7 +169,7 @@
 |----|-------------------|
 | AS-01 | `JsonParser.parse(_: String) -> JsonParseResult` is the primary entry point; accepts a Swift `String`, returns `JsonParseResult` synchronously without throwing |
 | AS-02 | `JsonParser.tokenize(_: String) -> [JsonToken]` is a lexer-only entry point; returns all tokens including EOF without parsing |
-| AS-03 | `JsonParser.parseFile(at: URL) throws -> JsonParseResult` throws `SourceFileError.fileNotFound` or `.invalidEncoding` on IO failure |
+| AS-03 | `JsonParser.parseFile(at: URL) throws -> JsonParseResult` throws `SourceFileError` on IO failure |
 | AS-04 | `JsonParser` is instantiated via `init()` with no arguments; all entry points are instance methods |
 | AS-05 | Each call to `parse(_:)` or `tokenize(_:)` is stateless and independent; identical input produces identical results |
 | AS-06 | `parse(_:)` never throws; all issues are communicated via `JsonParseResult.diagnostics` |

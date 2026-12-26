@@ -165,7 +165,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 |----|-------------------|
 | AC-COL-001 | `id integer` parses a column with `name == "id"` and `type.name == "integer"` |
 | AC-COL-002 | `id integer [pk]` parses with `.primaryKey` setting |
-| AC-COL-003 | `name varchar [not null]` parses with `.notNull` setting |
+| AC-COL-003 | `name varchar [not null]` parses with `.notNull` setting, and so does `[not NULL]` |
 | AC-COL-004 | `email varchar [unique]` parses with `.unique` setting |
 | AC-COL-005 | `id integer [increment]` parses with `.increment` setting |
 | AC-COL-006 | `status varchar [default: 'draft']` parses with `.default(.string("draft"))` |
@@ -344,6 +344,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-PRT-005 | A `TablePartialDefinition` MAY include an `indexes { }` block, parsed identically to table indexes |
 | AC-PRT-006 | The `range` for the partial definition spans from the `TablePartial` keyword through the closing `}` |
 | AC-PRT-007 | The `range` for an injection spans from the `~` through the partial name |
+| AC-PRT-008 | A `~name` without a `TablePartial` of this name, before or after the table, produces an `undefinedPartial` warning diagnostic at the injection; the injection stays in the AST |
 
 > **Note:** Partial injection expansion (replacing `~partial_name` with the partial's columns) is NOT performed by the parser. The AST stores injections as-is; consumers must resolve them. See AC-GAP-004.
 
@@ -435,7 +436,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-ERR-012 | Input containing multiple distinct errors collects all diagnostics in source order |
 | AC-ERR-013 | Malformed input with recoverable errors still produces a `DbmlSchema` containing all successfully parsed definitions |
 | AC-ERR-014 | An invalid column setting (e.g., `[unknown_setting]`) produces an `unknownSetting` warning diagnostic; the column itself is still parsed with other valid settings |
-| AC-ERR-015 | Missing comma between column settings `[pk not null]` produces a `missingSeparator` error diagnostic |
+| AC-ERR-015 | Missing comma between settings `[pk not null]` produces a `missingSeparator` error diagnostic at the second setting, in every settings list; both settings are still parsed |
 | AC-ERR-016 | An invalid referential action value (e.g., `[delete: invalid]`) produces an `invalidReferentialAction` error diagnostic |
 | AC-ERR-017 | Trailing content after a complete DBML file (e.g., random text after the last closing `}`) produces a diagnostic about unexpected trailing content |
 
@@ -459,10 +460,10 @@ Every diagnostic produced by the parser has a non-nil `code` field set to one of
 | `unknownSetting` | warning | AC-ERR-014 | Unrecognized setting key in a settings block |
 | `missingSeparator` | error | AC-ERR-015 | Missing comma between settings |
 | `invalidReferentialAction` | error | AC-ERR-016 | Invalid value for `delete:` or `update:` action |
-| `undefinedPartial` | warning | AC-PRT-002 | `~partial_name` references a partial not defined in this file |
+| `undefinedPartial` | warning | AC-PRT-008 | `~partial_name` references a partial not defined in this file |
 | `raggedRecords` | warning | AC-REC-008 | Record rows have inconsistent column counts |
 | `emptyInput` | info | AC-EDG-001 | Input string is empty |
-| `depthLimitExceeded` | error | AC-PERF-004 | Block nesting exceeds maximum depth |
+| `depthLimitExceeded` | error | — | Never produced, because no DBML text can nest deeply (AC-PERF-004) |
 
 ---
 
@@ -518,7 +519,7 @@ let fileResult: DbmlParseResult = try parser.parseFile(at: fileURL)
 | AC-PERF-001 | **Hardware baseline:** Apple Silicon (M1 or later), Swift compiler `-O` (optimized) release build, median of 3 runs |
 | AC-PERF-002 | Lexing a 1 MB DBML file MUST complete in under 500ms |
 | AC-PERF-003 | Full parsing (lex + parse + schema construction) of a 1 MB DBML file MUST complete in under 1000ms |
-| AC-PERF-004 | Block nesting depth is limited to 512 levels; exceeding the limit produces a `depthLimitExceeded` error diagnostic (no stack overflow) |
+| AC-PERF-004 | No text can overflow the stack: the parser has no function that calls itself, and the depth of the AST does not depend on the text. So 100,000 brackets of one kind can be parsed on a thread with 512 KB of stack |
 | AC-PERF-005 | Memory allocated during parsing MUST NOT exceed 10x input byte size |
 | AC-PERF-006 | Lexing time scales linearly O(n); doubling input size produces no more than 2.5x increase in time |
 | AC-PERF-007 | No global mutable state; multiple `DbmlParser` instances parse concurrently without contention |

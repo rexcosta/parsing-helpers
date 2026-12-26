@@ -151,14 +151,15 @@ ParserCore provides the common infrastructure that every parser in this workspac
 | AC-FIL-003 | Attempting to read a non-existent file throws `SourceFileError.fileNotFound(URL)` |
 | AC-FIL-004 | Attempting to read a file whose bytes do not fit to the encoding throws `SourceFileError.invalidEncoding(URL)` |
 | AC-FIL-005 | A UTF-8 BOM (`EF BB BF`) at the start of the file is silently stripped before returning the string |
-| AC-FIL-006 | `SourceFileError` is an enum with cases `.fileNotFound(URL)`, `.invalidEncoding(URL)`, and `.permissionDenied(URL)` |
+| AC-FIL-006 | `SourceFileError` is an enum with cases `.fileNotFound(URL)`, `.invalidEncoding(URL)`, `.permissionDenied(URL)`, and `.readFailed(URL)` |
 | AC-FIL-007 | `SourceFileError` conforms to `Error`, `Sendable`, `Equatable`, and `Codable` |
 | AC-FIL-008 | A zero-byte file returns an empty string `""` |
 | AC-FIL-009 | A file containing only a UTF-8 BOM returns an empty string `""` |
 | AC-FIL-010 | `SourceFileReader` conforms to `Sendable` |
-| AC-FIL-011 | Attempting to read a file without read permission throws `SourceFileError.permissionDenied(URL)` |
+| AC-FIL-011 | Attempting to read a file without read permission, or a file in a folder that may not be opened, throws `SourceFileError.permissionDenied(URL)` |
 | AC-FIL-012 | Without an `encoding`, a BOM of UTF-16 (`FF FE`, `FE FF`) or UTF-32 (`FF FE 00 00`, `00 00 FE FF`) names the encoding of the file. The BOM is no part of the returned string |
 | AC-FIL-013 | With an `encoding`, the file is read in this encoding, whatever its first bytes are. Only a BOM of this same encoding is left out. A parser whose format allows only UTF-8, such as `JsonParser`, passes `.utf8` |
+| AC-FIL-014 | Attempting to read what is there but cannot be read, such as a folder, throws `SourceFileError.readFailed(URL)`. Every `parseFile(at:)` and `parseFileStream(at:)` passes on this error and all the others |
 
 ---
 
@@ -364,6 +365,7 @@ public enum SourceFileError: Error, Sendable, Equatable, Codable {
     case fileNotFound(URL)
     case invalidEncoding(URL)
     case permissionDenied(URL)
+    case readFailed(URL)
 }
 
 public struct SourceFileReader: Sendable {

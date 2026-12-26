@@ -182,6 +182,14 @@ struct MermaidErrorACTests {
     }
   }
 
+  @Test("parseFile throws SourceFileError.readFailed for a folder")
+  func parseFileFolder() {
+    let folder = FileManager.default.temporaryDirectory
+    #expect(throws: SourceFileError.readFailed(folder)) {
+      try parser.parseFile(at: folder)
+    }
+  }
+
   // MARK: - DiagnosticCollection iteration
 
   @Test("DiagnosticCollection conforms to Sequence")

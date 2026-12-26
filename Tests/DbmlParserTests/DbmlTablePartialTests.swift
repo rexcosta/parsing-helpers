@@ -73,4 +73,14 @@ final class DbmlTablePartialTests: XCTestCase {
     XCTAssertTrue(inj.range.start.offset > 0)
     XCTAssertTrue(inj.range.end.offset > inj.range.start.offset)
   }
+
+  // AC-PRT-008
+  func test_AC_PRT_008_undefinedPartial() {
+    let source = "TablePartial a { id int }\nTable t {\n  ~a\n  ~\"b c\"\n  ~missing\n}\nTablePartial \"b c\" { at timestamp }"
+    let result = parser.parse(source)
+    XCTAssertEqual(result.schema!.tables.first!.partialInjections.map(\.partialName), ["a", "b c", "missing"])
+    XCTAssertEqual(result.diagnostics.map(\.code), [DbmlDiagnosticCode.undefinedPartial.rawValue])
+    XCTAssertEqual(result.diagnostics.all.first?.severity, .warning)
+    XCTAssertEqual(result.diagnostics.all.first?.range.substring(from: source), "~missing")
+  }
 }
