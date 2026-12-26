@@ -62,9 +62,9 @@
 
 | ID | Criteria |
 |----|----------|
-| TL-20 | Events are delimited by `: ` (colon followed by space) and are associated with the most recently declared period |
+| TL-20 | Events are delimited by `: ` (colon followed by space) and are associated with the most recently declared period. Quotes do not change that: `5.25" disk : 3.5" disk` are two events |
 | TL-21 | Multiple events on the same line as a period: `2004 : Facebook : Google : Twitter` produces period `"2004"` with events `["Facebook", "Google", "Twitter"]` |
-| TL-22 | Continuation events on subsequent lines start with `: `: a line beginning with `: event text` appends the event to the current period |
+| TL-22 | Continuation events on subsequent lines start with `: `: a line beginning with `: event text` appends the event to the current period. It can have several events, as in TL-21 |
 | TL-23 | Events are trimmed of leading and trailing whitespace |
 | TL-24 | Event text may contain `<br>` tags for line breaks; these are preserved as-is in the AST |
 | TL-25 | Event text may contain markdown links: `[text](url)` is preserved as-is |
@@ -77,7 +77,8 @@
 |----|----------|
 | TL-28 | An event line (`: text`) before any period has been declared produces a `syntaxError` diagnostic ("Event has no associated period") |
 | TL-29 | Very long event text (>500 characters) is accepted without truncation; text length limits are a rendering concern |
-| TL-30 | Empty event text (`: ` with nothing after) is **not valid** — the Mermaid jison grammar requires at least one character after `: ` (the event regex uses `+` quantifier). Such a line is treated as unrecognized and produces a `syntaxError` diagnostic |
+| TL-30 | Empty event text (`: ` with nothing after) is **not valid** — the Mermaid jison grammar requires at least one character after `: ` (the event regex uses `+` quantifier). It produces a `syntaxError` diagnostic, also at the end of a line; the period and the other events of the line are kept |
+| TL-41 | A `:` without a space behind it begins no event. Mermaid allows it only inside of an event (TL-26), so elsewhere it produces a `syntaxError` diagnostic: in the name of a period (`12:30 : lunch`, `2004:x`), which keeps it, and at the beginning of a line (`:x`), which is skipped |
 | TL-40 | The time for the events of one period grows with their number, not with its square (PP-02) |
 
 ### 12.7 Comment Handling

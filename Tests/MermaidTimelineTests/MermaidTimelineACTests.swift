@@ -761,4 +761,96 @@ final class MermaidTimelineACTests: XCTestCase {
             XCTAssertLessThan(time, .seconds(2))
         }
     }
+
+    // MARK: - Colons (TL-20 to TL-26, TL-30, TL-41)
+
+    /// TL-25, TL-26: Only a colon with a blank behind it divides events.
+    func test_TL26_colonsInEvents() {
+        for (line, expected) in [
+            ("2004 : see http://a.b", "2004: see http://a.b"),
+            ("2004 : [event](http://example.com/a:b) : c", "2004: [event](http://example.com/a:b), c"),
+            ("2002 : x::y : z: w", "2002: x::y, z, w"), // from the tests of Mermaid
+            ("2002 : a:b : c::d", "2002: a:b, c::d"),
+            ("2002 : 10:30:45\t:\tb", "2002: 10:30:45, b"),
+            ("2002 : a :b : c", "2002: a :b, c"),
+            ("2002 : :a", "2002: :a"),
+            ("2002: a", "2002: a"),
+            ("2002 :\u{A0}a", "2002: a"), // a no-break space
+        ] {
+            let (diagram, diag) = parse("timeline\n\(line)")
+            XCTAssertEqual(outline(diagram), ["[\(expected)]"], line)
+            XCTAssertEqual(diag.map(\.message), [], line)
+        }
+    }
+
+    /// TL-20: A `"` is a sign like any other. It does not keep a colon from beginning an event.
+    func test_TL20_quotes() {
+        for (line, expected) in [
+            ("1981 : 5.25\" é disk : 3.5\" disk", "1981: 5.25\" é disk, 3.5\" disk"),
+            ("12\" record : released", "12\" record: released"),
+            ("\"2004 : a\" : \"b : c:d\"", "\"2004: a\", \"b, c:d\""),
+            ("2004 : \"a b\" : \"http://x.y\"", "2004: \"a b\", \"http://x.y\""),
+            ("2004 : \"`a : b`\"", "2004: \"`a, b`\""),
+        ] {
+            let source = "timeline\n\(line)"
+            let (diagram, diag) = parse(source)
+            XCTAssertEqual(outline(diagram), ["[\(expected)]"], line)
+            XCTAssertTrue(diag.isEmpty, line)
+            for event in diagram?.sections[0].periods[0].events ?? [] {
+                let text = String(source.utf8.dropFirst(event.range.start.offset).prefix(event.range.end.offset - event.range.start.offset))!
+                XCTAssertEqual(text.trimmingCharacters(in: .whitespaces), event.text, line)
+                let before = String(source.utf8.dropFirst(9).prefix(event.range.start.offset - 9))!
+                XCTAssertEqual(event.range.start.column, before.unicodeScalars.count, line)
+            }
+        }
+        XCTAssertEqual(parse("timeline\ntitle a \"b : c\"\nsection \"d : e\"").0?.title, "a \"b : c\"")
+        XCTAssertEqual(outline(parse("timeline\ntitle a \"b : c\"\nsection \"d : e\"").0), ["\"d : e\"[]"])
+    }
+
+    /// TL-22: A line that begins with an event can have more of them.
+    func test_TL22_severalEventsInALine() {
+        let (diagram, diag) = parse("timeline\n2004 : a\n     : b : http://x.y : c\n     : d")
+        XCTAssertEqual(outline(diagram), ["[2004: a, b, http://x.y, c, d]"])
+        XCTAssertTrue(diag.isEmpty)
+        let period = diagram?.sections[0].periods[0]
+        // On such a line, the range of an event begins with its colon.
+        XCTAssertEqual(period?.events.map(\.range.start.column), [7, 5, 9, 22, 5])
+        XCTAssertEqual(period?.range.end, period?.events.last?.range.end)
+    }
+
+    /// TL-41: A colon without a blank behind it begins no event, and only an event can contain it.
+    func test_TL41_colonsWithoutABlank() {
+        for (line, expected, column) in [
+            ("12:30 : lunch", "12:30: lunch", 2),
+            ("12:30:15 : lunch : http://a.b", "12:30:15: lunch, http://a.b", 2),
+            ("2004:x", "2004:x", 4),
+            ("2004 :x", "2004 :x", 5),
+            ("a::b", "a::b", 1),
+        ] {
+            let (diagram, diag) = parse("timeline\n\(line)\n2005 : a")
+            XCTAssertEqual(outline(diagram), ["[\(expected); 2005: a]"], line)
+            XCTAssertEqual(diag.errors.map(\.message), ["A period name cannot contain ':'; an event begins with ': '"], line)
+            XCTAssertEqual(diag.errors.map(\.code), [MermaidDiagnosticCode.syntaxError.rawValue], line)
+            XCTAssertEqual(diag.errors.first?.range.start.column, column, line)
+        }
+        let (diagram, diag) = parse("timeline\n2004 : a\n  :b : c\n  : d")
+        XCTAssertEqual(outline(diagram), ["[2004: a, d]"])
+        XCTAssertEqual(diag.errors.map(\.message), ["An event begins with ': '"])
+        XCTAssertEqual(diag.errors.first?.range.start, SourcePosition(offset: 20, line: 2, column: 2))
+    }
+
+    /// TL-30: An event without a text is an error, also at the end of a line.
+    func test_TL30_eventsWithoutText() {
+        for (line, expected, column) in [
+            ("2002 :", "2002: b", 5), ("2002 : ", "2002: b", 5), ("2002 : a : ", "2002: a, b", 9), ("2002 : : a", "2002: a, b", 7), ("2002 : a:", "2002: a, b", 8),
+        ] {
+            let (diagram, diag) = parse("timeline\n\(line)\n: b")
+            XCTAssertEqual(outline(diagram), ["[\(expected)]"], line)
+            XCTAssertEqual(diag.errors.map(\.message), ["Empty event text is not valid"], line)
+            XCTAssertEqual(diag.errors.first?.range.start.column, column, line)
+        }
+        let (diagram, diag) = parse("timeline\n2002\n:\n: a : : b")
+        XCTAssertEqual(outline(diagram), ["[2002: a, b]"])
+        XCTAssertEqual(diag.errors.map(\.range.start), [SourcePosition(offset: 14, line: 2, column: 0), SourcePosition(offset: 22, line: 3, column: 6)])
+    }
 }
