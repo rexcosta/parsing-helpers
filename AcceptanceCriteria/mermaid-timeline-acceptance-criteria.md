@@ -30,13 +30,14 @@
 | TL-06 | `timeline TD` declares a timeline diagram with direction `.topDown` (vertical layout) |
 | TL-07 | Timeline keywords are case-insensitive: `Timeline`, `TIMELINE`, `timeline` are all valid |
 
-### 12.3 Title
+### 12.3 Title and Accessibility
 
 | ID | Criteria |
 |----|----------|
 | TL-08 | `title <text>` sets the diagram title; the text extends from after `title ` to end of line |
 | TL-09 | The title is stored in `TimelineDiagram.title` as a `String?`; if no `title` statement is present, the field is `nil` |
 | TL-10 | Title text may contain special characters including semicolons, hashes, and Unicode |
+| TL-39 | `accTitle: <text>`, `accDescr: <text>` and `accDescr { … }` are read as in the other diagrams (GP-42 to GP-44). The lines between the braces are text, not periods, events or sections. Without a `}` they reach to the end, and an `unclosedBlock` error says so |
 
 ### 12.4 Section Parsing
 
@@ -45,7 +46,7 @@
 | TL-11 | `section <name>` creates a `TimelineSection` with the given name; the name extends from after `section ` to end of line |
 | TL-12 | Section names may not contain colons (`:` is reserved for event delimiters); colons in section names are not parsed |
 | TL-13 | Multiple sections are supported; each `section` statement begins a new section scope |
-| TL-14 | All periods and events following a `section` statement belong to that section until the next `section` or end of input |
+| TL-14 | All periods and events following a `section` statement belong to that section until the next `section` or end of input. A `title`, `accTitle` or `accDescr` between them does not end the section |
 | TL-15 | Section names may contain `<br>` tags for line breaks in rendered output; these are preserved as-is in the AST |
 
 ### 12.5 Period Parsing
@@ -77,6 +78,7 @@
 | TL-28 | An event line (`: text`) before any period has been declared produces a `syntaxError` diagnostic ("Event has no associated period") |
 | TL-29 | Very long event text (>500 characters) is accepted without truncation; text length limits are a rendering concern |
 | TL-30 | Empty event text (`: ` with nothing after) is **not valid** — the Mermaid jison grammar requires at least one character after `: ` (the event regex uses `+` quantifier). Such a line is treated as unrecognized and produces a `syntaxError` diagnostic |
+| TL-40 | The time for the events of one period grows with their number, not with its square (PP-02) |
 
 ### 12.7 Comment Handling
 
@@ -275,3 +277,22 @@ timeline
 
 ---
 
+#### TC-TL-13: Statements inside of a Section
+
+```mermaid
+timeline
+    section Research
+        2020 : Ideation
+        accDescr {
+            From the first idea : to the prototype
+            section by section
+        }
+        2021 : Prototyping
+        title Product Lifecycle
+             : User testing
+```
+
+**Expected AST:** `title: "Product Lifecycle"`, `accessibilityDescription: "From the first idea : to the prototype\nsection by section"`. One section with the periods `"2020"` (1 event) and `"2021"` (2 events).
+**Expected Diagnostics:** None
+
+---
