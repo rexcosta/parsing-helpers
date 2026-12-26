@@ -27,13 +27,13 @@ package struct StackLimit: Sendable {
   /// The lowest address of the stack of this thread. Nil if local variables are not on it: the address sanitizer can keep
   /// them somewhere else ("Detect use of stack after return" in Xcode). Then nothing says how much stack is left, and there
   /// is no limit.
-  private static var endOfStack: UInt? {
+  static var endOfStack: UInt? {
     let thread = pthread_self(), start = UInt(bitPattern: pthread_get_stackaddr_np(thread))
     let end = start - UInt(pthread_get_stacksize_np(thread))
     return (end..<start).contains(currentAddress) ? end : nil
   }
 
-  private static var currentAddress: UInt {
+  static var currentAddress: UInt {
     var marker: UInt8 = 0
     return withUnsafeMutablePointer(to: &marker) { UInt(bitPattern: $0) }
   }

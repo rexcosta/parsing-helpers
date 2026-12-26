@@ -10,6 +10,12 @@ public struct XmlASTNode: ASTNodeProtocol, Sendable, Equatable, Codable {
     self.range = range
     self.children = children
   }
+
+  // Not from the compiler, because a deep tree needs more stack. So a new property needs a place here.
+  public static func == (lhs: XmlASTNode, rhs: XmlASTNode) -> Bool {
+    guard DeepComparison.hasRoom else { return DeepComparison.run { lhs == rhs } }
+    return lhs.kind == rhs.kind && lhs.range == rhs.range && lhs.children == rhs.children
+  }
 }
 
 public enum XmlASTNodeKind: Sendable, Equatable, Codable {
@@ -25,29 +31,6 @@ public enum XmlASTNodeKind: Sendable, Equatable, Codable {
   case error(String)
   case entityReference(name: String)
   case dtdDeclaration
-
-  // MARK: - Manual Equatable
-
-  public static func == (lhs: XmlASTNodeKind, rhs: XmlASTNodeKind) -> Bool {
-    switch (lhs, rhs) {
-    case (.document, .document), (.xmlDeclaration, .xmlDeclaration),
-      (.doctype, .doctype), (.text, .text), (.cdata, .cdata),
-      (.comment, .comment), (.dtdDeclaration, .dtdDeclaration):
-      return true
-    case let (.element(lhsPrefix, lhsName, lhsSC), .element(rhsPrefix, rhsName, rhsSC)):
-      return lhsPrefix == rhsPrefix && lhsName == rhsName && lhsSC == rhsSC
-    case let (.attribute(lhsPrefix, lhsName, lhsValue), .attribute(rhsPrefix, rhsName, rhsValue)):
-      return lhsPrefix == rhsPrefix && lhsName == rhsName && lhsValue == rhsValue
-    case let (.processingInstruction(lhsTarget), .processingInstruction(rhsTarget)):
-      return lhsTarget == rhsTarget
-    case let (.error(lhsMsg), .error(rhsMsg)):
-      return lhsMsg == rhsMsg
-    case let (.entityReference(lhsName), .entityReference(rhsName)):
-      return lhsName == rhsName
-    default:
-      return false
-    }
-  }
 
   // MARK: - Manual Codable
 

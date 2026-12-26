@@ -222,6 +222,7 @@ ParserCore provides the common infrastructure that every parser in this workspac
 | AC-EDG-007 | `DiagnosticCollection` with zero diagnostics has `hasErrors == false` and `hasWarnings == false` |
 | AC-EDG-008 | `SourceRange.union` of two non-overlapping ranges returns a range that covers the gap between them |
 | AC-EDG-009 | `SourceRange.substring(from:)` never stops the process. Offsets before the text count as its start, offsets behind it as its end, and a range that ends before it starts gives an empty string |
+| AC-EDG-010 | Any two results of a parser can be compared with `==` on a thread with 512 KB of stack, as a `Task` has it, also if they are equal down to the deepest level. Where `==` needs more stack than there is, it goes on on a new thread, and the caller waits for that one. The reason: `==` can need many times as much stack for a level as the parser did, so the depth limit of the parser does not help. Any number of tasks can do this at the same time, because the new thread is not one of those that run tasks |
 
 ---
 
