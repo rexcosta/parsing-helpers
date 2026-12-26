@@ -144,6 +144,18 @@ final class RtfResolutionACTests: XCTestCase {
         XCTAssertEqual(metadata, RtfDocumentMetadata(title: "My title", author: "Jane", keywords: ""))
     }
 
+    // AC-STY-004, AC-FNT-005: Many semicolons behind a name do not take long
+    func test_manySemicolonsBehindANameInATable() {
+        let semicolons = String(repeating: ";", count: 20_000)
+        var document: RtfDocument?
+        let time = computingTime {
+            document = parser.parse("{\\rtf1{\\fonttbl{\\f1 A\(semicolons)}}{\\stylesheet{\\s1 B\(semicolons)}}One}").value
+        }
+        XCTAssertEqual(document?.fontTable.entries.map(\.name), ["A"])
+        XCTAssertEqual(document?.stylesheet.styles.map(\.name), ["B"])
+        XCTAssertLessThan(time, .milliseconds(100))
+    }
+
     // AC-MTA-010: The text of nested groups belongs to the field
     func test_groupsInTheInfo() {
         for (field, title) in [

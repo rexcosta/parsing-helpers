@@ -273,13 +273,9 @@ extension RtfParser {
             case .groupClose:
                 state.advance()
                 guard let idx = styleIndex else { return nil }
-                var styleName = nameText
-                while styleName.hasSuffix(";") {
-                    styleName = String(styleName.dropLast())
-                }
-                styleName = styleName.trimmingCharacters(in: .whitespaces)
+                while nameText.hasSuffix(";") { nameText.removeLast() }
                 return RtfStyleDefinition(
-                    index: idx, name: styleName, basedOn: basedOn,
+                    index: idx, name: nameText.trimmingCharacters(in: .whitespaces), basedOn: basedOn,
                     characterFormat: charFormat, paragraphFormat: paraFormat
                 )
 
