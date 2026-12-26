@@ -580,9 +580,10 @@ final class MermaidGanttACTests: XCTestCase {
         """)
         XCTAssertNotNil(diagram)
         // The parser does not validate duration format, so the value is stored as-is
+        XCTAssertFalse(diag.hasErrors)
         let task = diagram?.sections[0].tasks[0]
         // 3dX starts with digit and ends with letter, so it should be classified as duration
-        XCTAssertNotNil(task?.endSpec, "GT-39: Invalid duration must still be stored")
+        XCTAssertEqual(task?.endSpec, .duration("3dX"), "GT-39: Invalid duration must still be stored")
     }
 
     // MARK: - 13.6 Click Statements (GT-40 through GT-43)

@@ -154,9 +154,10 @@ final class LineStraightenerTests: XCTestCase {
     func test_manyLines() {
         // Every line wants to go to the right, and has to move all others.
         let count = 20_000, places = (0..<count).map { Double($0) * 10 }
-        let start = Date()
+        // The time that this thread computes. The time on the clock grows when the Mac is busy.
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         let lines = straighten(places, places.map { $0 + 5 }, ranges: [count - 1: places[count - 1]...places[count - 1]])
-        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+        XCTAssertLessThan(Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9, 10)
         XCTAssertEqual(lines.upper.count, count)
         XCTAssertTrue(zip(lines.upper, lines.upper.dropFirst()).allSatisfy { $1 - $0 > 9.99 })
     }

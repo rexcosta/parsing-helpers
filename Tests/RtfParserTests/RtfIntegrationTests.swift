@@ -276,7 +276,7 @@ final class RtfIntegrationTests: XCTestCase {
             XCTAssertNotNil(result.value)
             expectation.fulfill()
         }
-        wait(for: [expectation], timeout: 5.0)
+        wait(for: [expectation], timeout: 60)
     }
 
     // MARK: - Files

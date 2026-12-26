@@ -48,9 +48,9 @@ final class DiagramStyleTests: XCTestCase {
     }
 
     func test_DS07_edgeStyleOverride() {
-        let o = EdgeStyleOverride(arrowStyle: .none, sourceArrowStyle: .diamond)
+        let o = EdgeStyleOverride(arrowStyle: ArrowStyle.none, sourceArrowStyle: .diamond)
         XCTAssertNil(o.strokeColor)
-        XCTAssertEqual(o.arrowStyle, .none)
+        XCTAssertEqual(o.arrowStyle, ArrowStyle.none)
         XCTAssertEqual(o.sourceArrowStyle, .diamond)
     }
 

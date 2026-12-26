@@ -2,6 +2,7 @@ import XCTest
 import Foundation
 @testable import MarkdownParser
 import ParserCore
+import ParserTestUtilities
 
 /// All AC-INT and AC-E2E tests: Integration and end-to-end acceptance criteria.
 final class MarkdownIntegrationACTests: XCTestCase {
@@ -212,12 +213,11 @@ final class MarkdownIntegrationACTests: XCTestCase {
     /// Real-world README.md parses without crash, completes quickly.
     func test_AC_E2E_003_realWorldReadme() throws {
         let content = try fixtureContent("real_readme.md")
-        let startTime = CFAbsoluteTimeGetCurrent()
-        let result = parser.parse(content)
-        let elapsed = (CFAbsoluteTimeGetCurrent() - startTime) * 1000
+        var result: [MarkdownBlock] = []
+        let time = computingTime { result = parser.parse(content) }
 
         XCTAssertFalse(result.isEmpty, "AC-E2E-003: Real README should produce output")
-        XCTAssertLessThan(elapsed, 100, "AC-E2E-003: Should complete in under 100ms")
+        XCTAssertLessThan(time, .milliseconds(100), "AC-E2E-003: Should complete in under 100ms")
     }
 
     // MARK: - AC-E2E-004
