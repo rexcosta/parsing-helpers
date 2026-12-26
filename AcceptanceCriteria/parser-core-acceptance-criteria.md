@@ -232,10 +232,11 @@ ParserCore provides the common infrastructure that every parser in this workspac
 |----|-------------------|
 | AC-PERF-001 | `SourceLineIndex` construction is O(n) in the size of the input — single pass, no backtracking |
 | AC-PERF-002 | `SourceLineIndex.position(at:)` is O(log n) — binary search over pre-computed line starts |
-| AC-PERF-003 | `SourceRange.substring(from:)` is O(k) where k is the length of the extracted substring |
+| AC-PERF-003 | `SourceRange.substring(from:)` is O(k) where k is the length of the extracted substring. For a text stored as UTF-16, as `NSString` can give it to Swift, the first call goes once through the whole text. The next ones for the same string are O(k) too |
 | AC-PERF-004 | `DiagnosticCollection.append` is amortized O(1) |
 | AC-PERF-005 | `SourceLineIndex` for a 1 MB source string constructs in under 10ms on Apple M-series (release build) |
 | AC-PERF-006 | All types use value semantics with copy-on-write behavior where appropriate (no unnecessary allocations on read-only access) |
+| AC-PERF-007 | A text that is stored as UTF-16, as `NSString` can give it to Swift, has the same result as the same text stored as UTF-8, and its time grows with the size in the same way, not with the square of it. This holds for each parser, with all functions that take a text, and for `SourceLineIndex`. The reason: in UTF-16, the way to a byte goes through all characters before it. So a parser must not look for each token, or for each byte of a long one, from the beginning |
 
 ---
 

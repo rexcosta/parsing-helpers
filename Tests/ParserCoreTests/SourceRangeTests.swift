@@ -1,5 +1,6 @@
 import XCTest
 import ParserCore
+import ParserTestUtilities
 
 final class SourceRangeTests: XCTestCase {
 
@@ -153,9 +154,9 @@ final class SourceRangeTests: XCTestCase {
 
     /// So ranges side by side give the whole text, wherever they meet: nothing is missing, and nothing is there twice.
     func test_RNG013_substringsSideBySideGiveTheWholeText() {
-        let text = "aé\r\n世😀e\u{301}z"
-        // The second one is not stored as UTF-8.
-        for source in [text, NSString(format: "%@", text) as String] {
+        let text = "aé\r\n世😀e\u{301}z", other = storedAsUTF16(text)
+        XCTAssertFalse(other.isContiguousUTF8)
+        for source in [text, other] {
             let length = source.utf8.count
             for first in 0...length {
                 for second in first...length {
@@ -176,9 +177,15 @@ final class SourceRangeTests: XCTestCase {
         XCTAssertEqual(range(0, 1).substring(from: ""), "")
         XCTAssertEqual(range(.min, .max).substring(from: "abc"), "abc")
         XCTAssertEqual(range(.max, .min).substring(from: "abc"), "")
-        let notStoredAsUTF8 = NSString(format: "%@", "é😀") as String
-        XCTAssertEqual(range(2, .max).substring(from: notStoredAsUTF8), "😀")
-        XCTAssertEqual(range(.min, 1).substring(from: notStoredAsUTF8), "")
+        XCTAssertEqual(range(2, .max).substring(from: storedAsUTF16("é😀")), "😀")
+        XCTAssertEqual(range(.min, 1).substring(from: storedAsUTF16("é😀")), "")
+        XCTAssertEqual(range(.max, .min).substring(from: storedAsUTF16("é😀")), "")
+    }
+
+    func test_PERF003_manyRangesOfATextStoredAsUTF16() {
+        XCTAssertEqual(faultsOfReadingUTF16(repeating: "é\n") { source in
+            stride(from: 0, to: 39_000, by: 3).map { range($0, $0 + 2).substring(from: source) }
+        }, [])
     }
 
     func test_RNG010_empty() {

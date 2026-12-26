@@ -1,5 +1,6 @@
 import XCTest
 import ParserCore
+import ParserTestUtilities
 
 final class SourceLineIndexTests: XCTestCase {
 
@@ -97,6 +98,10 @@ final class SourceLineIndexTests: XCTestCase {
         let source = "a\nb\r\nc\rd"
         let index = SourceLineIndex(source)
         XCTAssertEqual(index.lineCount, 4)
+    }
+
+    func test_PERF007_textStoredAsUTF16() {
+        XCTAssertEqual(faultsOfReadingUTF16(repeating: "é\na\r\n\r") { SourceLineIndex($0) }, [])
     }
 
     func test_codableRoundTrip() throws {

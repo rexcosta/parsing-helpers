@@ -6,6 +6,8 @@ public struct SourceLineIndex: Sendable, Equatable, Codable {
   private let sourceLength: Int
 
   public init(_ source: String) {
+    var source = source
+    source.makeContiguousUTF8() // `NSString` can give UTF-16, and there the way to a byte is long
     var starts: [Int] = [0]
     var terminators: [Int] = []
     let utf8 = source.utf8
