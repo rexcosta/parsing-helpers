@@ -44,8 +44,7 @@ public struct LayoutEngine: LayoutEngineProtocol, Sendable {
 
     // 4. Only the layered layout makes room for the texts at the ends of edges. In the others they just stand there.
     if graph.options.algorithm != .layered {
-      // Without a node they return no edges.
-      for (number, edge) in zip(result.edges.indices, graph.allEdges) {
+      for (number, edge) in graph.allEdges.enumerated() {
         let line = result.edges[number], points = line.points
         result.edges[number].sourceLabel = edge.sourceLabel.flatMap {
           EdgeRouter.positionLabel(atStartOf: points, labelSize: $0, near: line.sourceLabel)

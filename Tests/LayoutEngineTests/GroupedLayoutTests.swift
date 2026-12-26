@@ -168,6 +168,97 @@ final class GroupedLayoutTests: XCTestCase {
         }
     }
 
+    // MARK: - Boxes of different sizes
+
+    /// The line turns in the middle between the two boxes. So it runs through none of the others, and its head points along the flow.
+    func test_lineOfATreeTurnsBetweenTheBoxes() {
+        for direction in directions {
+            let isUpright = [.topToBottom, .bottomToTop].contains(direction)
+            func box(_ id: String, _ length: Double) -> LayoutNode { LayoutNode(id: id, width: isUpright ? 40 : length, height: isUpright ? length : 40, shape: .rectangle) }
+            let picture = draw(
+                [box("P", 40), box("A", 200), box("B", 40), box("C", 120)], ["P>A", "P>B", "P>C"].map { arrow($0, label: text) },
+                LayoutOptions(algorithm: .mrtree, direction: direction)
+            )
+            /// How far down the flow a place is, from the border of the box at the top
+            func depth(_ point: Point) -> Double {
+                let top = picture.frame("P")
+                return switch direction {
+                case .topToBottom: point.y - top.maxY
+                case .bottomToTop: top.minY - point.y
+                case .leftToRight: point.x - top.maxX
+                case .rightToLeft: top.minX - point.x
+                }
+            }
+            XCTAssertEqual(picture.line("P>A").map(depth), [0, 25, 25, 50], "\(direction)")
+            XCTAssertEqual(picture.line("P>B").map(depth), [0, 50], "\(direction)")
+            XCTAssertEqual(picture.line("P>C").map(depth), [0, 25, 25, 50], "\(direction)")
+            for id in ["P>A", "P>B", "P>C"] {
+                let line = picture.line(id), middle = Point(x: (line[0].x + line.last!.x) / 2, y: (line[0].y + line.last!.y) / 2)
+                XCTAssertEqual(Point(x: picture.text(id).midX, y: picture.text(id).midY), middle, "\(direction) \(id)")
+            }
+        }
+    }
+
+    /// The text is in the middle of the part that a person sees, also at a large box.
+    func test_textInTheMiddleOfTheLine() {
+        for algorithm in algorithms {
+            for direction in directions {
+                let options = LayoutOptions(algorithm: algorithm, direction: direction, stressOptions: StressOptions(desiredEdgeLength: 400), forceOptions: ForceOptions(repulsion: 500_000))
+                let picture = draw([box("A"), box("B", 300, 300)], [arrow("A>B", label: text)], options), line = picture.line("A>B")
+                XCTAssertEqual(picture.roughProblems, [], "\(algorithm) \(direction)")
+                XCTAssertEqual(picture.text("A>B").midX, (line[0].x + line[1].x) / 2, accuracy: 1e-6, "\(algorithm) \(direction)")
+                XCTAssertEqual(picture.text("A>B").midY, (line[0].y + line[1].y) / 2, accuracy: 1e-6, "\(algorithm) \(direction)")
+            }
+        }
+    }
+
+    /// Boxes that lie on each other have no line between them. The text is in the middle of the part that both of them cover.
+    func test_textOfBoxesThatLieOnEachOther() {
+        for algorithm in [LayoutAlgorithm.stress, .force] {
+            for direction in directions {
+                let options = LayoutOptions(algorithm: algorithm, direction: direction)
+                let even = draw([box("A", 200, 200), box("B", 200, 200)], [arrow("A>B", label: text)], options), (a, b) = (even.frame("A"), even.frame("B"))
+                XCTAssertTrue(a.intersects(b), "\(algorithm) \(direction)")
+                XCTAssertEqual(even.text("A>B").midX, (a.midX + b.midX) / 2, accuracy: 1e-6, "\(algorithm) \(direction)")
+                XCTAssertEqual(even.text("A>B").midY, (a.midY + b.midY) / 2, accuracy: 1e-6, "\(algorithm) \(direction)")
+                for ends in ["A>B", "B>A"] {
+                    let picture = draw([box("A", 100, 60), box("B", 400, 300)], [arrow(ends, label: text)], options), middle = CGPoint(x: picture.text(ends).midX, y: picture.text(ends).midY)
+                    XCTAssertTrue(picture.frame("A").intersection(picture.frame("B")).contains(middle), "\(algorithm) \(direction) \(ends)")
+                }
+            }
+        }
+    }
+
+    /// Boxes that lie on each other move apart, and the text stays on the line between their middles.
+    func test_textStaysOnTheLineOfBoxesThatMoveApart() {
+        for algorithm in [LayoutAlgorithm.stress, .force] {
+            for (wide, high) in [(400.0, 300.0), (150, 300), (300, 60)] {
+                let pictures = [[], [PostProcessor.sporeOverlap]].map {
+                    draw([box("A", 200, 60), box("B", wide, high)], [arrow("A>B", label: text)], LayoutOptions(algorithm: algorithm, postProcessors: $0))
+                }
+                XCTAssertNotEqual(pictures[0].result.nodes, pictures[1].result.nodes, "\(algorithm) \(wide) x \(high)")
+                let middles = [pictures[1].frame("A"), pictures[1].frame("B"), pictures[1].text("A>B")].map { Point(x: $0.midX, y: $0.midY) }
+                XCTAssertEqual(middles[2].distance(to: Segment(from: middles[0], to: middles[1])), 0, accuracy: 1e-6, "\(algorithm) \(wide) x \(high)")
+            }
+        }
+        // Without a repulsion, both boxes begin at the same place.
+        let options = LayoutOptions(algorithm: .force, postProcessors: [.sporeOverlap], forceOptions: ForceOptions(repulsion: 0))
+        let picture = draw([box("A"), box("B")], [arrow("A>B", label: text)], options)
+        XCTAssertEqual(picture.text("A>B").midX, (picture.frame("A").midX + picture.frame("B").midX) / 2, accuracy: 1e-6)
+        XCTAssertEqual(picture.text("A>B").midY, (picture.frame("A").midY + picture.frame("B").midY) / 2, accuracy: 1e-6)
+    }
+
+    /// In a narrow gap, lines side by side turn inside of the boxes. The texts are still at the part that a person sees.
+    func test_textsInANarrowGap() {
+        let options = LayoutOptions(algorithm: .mrtree, spacing: SpacingOptions(nodeSpacing: 50, rankSpacing: 4, edgeSpacing: 10, groupPadding: 20))
+        let picture = draw([box("A", 300, 40), box("B"), box("C")], [arrow("A>B", label: text), arrow("A>B", id: "again", label: text), arrow("A>C")], options)
+        XCTAssertEqual([picture.frame("A"), picture.frame("B")], [CGRect(x: 0, y: 0, width: 300, height: 40), CGRect(x: 45, y: 44, width: 80, height: 40)])
+        // The first one turns beside B, so it can be seen from (155, 40) over (155, 47) to (125, 47). The other one turns in A, and
+        // can be seen from (80, 40) to (80, 44).
+        XCTAssertEqual(picture.text("A>B"), CGRect(x: 113.5, y: 51, width: 60, height: 16))
+        XCTAssertEqual(picture.text("again"), CGRect(x: 16, y: 34, width: 60, height: 16))
+    }
+
     // MARK: - Arrows between the same two boxes
 
     func test_arrowsInBothDirectionsRunSideBySide() {

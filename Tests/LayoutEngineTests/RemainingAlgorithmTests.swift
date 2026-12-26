@@ -278,9 +278,9 @@ final class MRTreeAlgorithmTests: XCTestCase {
         for algorithm in [LayoutAlgorithm.layered, .mrtree, .stress, .force] {
             let text = LabelSize(width: 10, height: 15)
             let result = draw([], [arrow("A>B", label: text, start: text, end: text)], LayoutOptions(algorithm: algorithm)).result
-            XCTAssertEqual(result.nodes, [], "\(algorithm)")
-            XCTAssertEqual(result.edges.flatMap(\.points), [], "\(algorithm)")
-            XCTAssertTrue(result.edges.allSatisfy { $0.label == nil && $0.sourceLabel == nil && $0.targetLabel == nil }, "\(algorithm)")
+            // As in a graph with other boxes, the arrow is there, but it has no line.
+            let edge = PositionedEdge(id: "A>B", source: "A", target: "B", points: [], label: nil)
+            XCTAssertEqual(result, LayoutResult(nodes: [], edges: [edge], size: Size(width: 0, height: 0)), "\(algorithm)")
         }
     }
 
