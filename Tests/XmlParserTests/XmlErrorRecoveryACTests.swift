@@ -47,6 +47,27 @@ final class XmlErrorRecoveryACTests: XCTestCase {
         })
     }
 
+    /// The attributes of the root element, as `name=value`.
+    private func attributes(_ result: XmlParseResult) -> [String] {
+        guard case let .element(_, _, _, attributes, _) = extractRoot(result) else { return ["no element"] }
+        return attributes.map { "\($0.localName)=\($0.value)" }
+    }
+
+    // MARK: - PR-03: An attribute without a value is dropped, and nothing else
+    func test_PR03_attributeIsDropped() {
+        let texts: [(String, [String])] = [
+            ("<a b=/>", []), ("<a b=></a>", []), ("<a b = />", []), ("<a b= c=\"2\"/>", ["c=2"]), ("<a b=\n  c = '2' d='3'/>", ["c=2", "d=3"]),
+            ("<a b= b='1'/>", ["b=1"]), ("<a b='1' c=/>", ["b=1"]), ("<a xmlns= b='1'/>", ["b=1"]),
+        ]
+        for (text, attributes) in texts {
+            let result = parser.parse(text)
+            XCTAssertEqual(self.attributes(result), attributes, text)
+            XCTAssertEqual(result.diagnostics.map(\.code), [XmlDiagnosticCode.expectedAttributeValue.rawValue], text)
+            XCTAssertEqual(result.diagnostics.all.first?.message.hasPrefix("Expected attribute value"), true, text)
+            XCTAssertEqual(result.ast?.children.first?.children.count, attributes.count, text)
+        }
+    }
+
     // MARK: - PR-04: Duplicate attribute produces error
     func test_PR04_duplicateAttribute() {
         let result = parser.parse("<elem a=\"1\" a=\"2\"/>")
@@ -131,6 +152,32 @@ final class XmlErrorRecoveryACTests: XCTestCase {
                 $0.code == XmlDiagnosticCode.expectedAttributeValue.rawValue
             )
         })
+    }
+
+    // MARK: - PR-10: An unquoted value goes up to the next space or the end of the tag
+    func test_PR10_unquotedValues() {
+        let texts: [(String, [String], unquoted: [String])] = [
+            ("<a b=1 c=\"2\"/>", ["b=1", "c=2"], ["1"]), ("<a b=x-1/>", ["b=x-1"], ["x-1"]), ("<a b=x></a>", ["b=x"], ["x"]),
+            ("<a b = x\n c='2' ></a>", ["b=x", "c=2"], ["x"]), ("<a b=1 c=2 d=3/>", ["b=1", "c=2", "d=3"], ["1", "2", "3"]),
+            ("<a b=http://x.org/?c=1&amp;d=2 e='3'/>", ["b=http://x.org/?c=1&d=2", "e=3"], ["http://x.org/?c=1&amp;d=2"]),
+            ("<a b=gr\u{f6}\u{df}e\"' c='2'/>", ["b=gr\u{f6}\u{df}e\"'", "c=2"], ["gr\u{f6}\u{df}e\"'"]), ("<a b==/>", ["b=="], ["="]),
+            ("<a b=c=\"2\"/>", ["b=c=\"2\""], ["c=\"2\""]), ("<a b=/x/y/>", ["b=/x/y"], ["/x/y"]),
+        ]
+        for (text, attributes, unquoted) in texts {
+            let result = parser.parse(text)
+            XCTAssertEqual(self.attributes(result), attributes, text)
+            XCTAssertEqual(result.diagnostics.map(\.message), unquoted.map { _ in "Attribute value not quoted" }, text)
+            XCTAssertEqual(result.diagnostics.map { $0.range.substring(from: text) }, unquoted, text)
+            XCTAssertEqual(result.tokens.map(\.literal).joined(), text)
+        }
+    }
+
+    func test_PR10_unquotedValuesInTheDeclaration() {
+        let result = parser.parse("<?xml version=1.0 encoding=UTF-8?><a/>")
+        guard case let .document(declaration, _, _, root, _) = result.value else { return XCTFail("No document") }
+        XCTAssertEqual(declaration, XmlDeclaration(version: "1.0", encoding: "UTF-8", standalone: nil))
+        XCTAssertNotNil(root)
+        XCTAssertEqual(result.diagnostics.map(\.message), ["Attribute value not quoted", "Attribute value not quoted"])
     }
 
     // MARK: - PR-11: Unescaped & in text produces error

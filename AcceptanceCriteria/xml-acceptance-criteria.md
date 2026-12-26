@@ -277,7 +277,7 @@
 | PE-01 | Empty input produces `nil` for both value and AST, with an error diagnostic mentioning "end of input" or "Empty document" |
 | PE-02 | Whitespace-only input produces `nil` value with an error diagnostic mentioning "Empty" or no root element |
 | PE-03 | Deeply nested elements (200 levels) parse successfully without errors |
-| PE-04 | Excessively nested elements (1000+ levels) trigger a depth-limit error diagnostic mentioning "nesting depth" |
+| PE-04 | Excessively nested elements (1000+ levels) trigger one depth-limit error diagnostic mentioning "nesting depth", also for 100,000 levels |
 | PE-05 | An element with 100 attributes parses all attributes correctly |
 | PE-06 | Unicode element names (e.g., Chinese, Japanese, Arabic characters in names) are parsed correctly |
 | PE-07 | Unicode attribute values and text content including CJK characters, emoji, and combining characters are parsed correctly |
@@ -294,7 +294,7 @@
 | PE-18 | A document with all five built-in entities used in both text and attribute values resolves every occurrence correctly |
 | PE-19 | Text content consisting solely of whitespace characters between child elements in non-mixed content is preserved as text nodes |
 | PE-20 | A self-closing tag with multiple namespace attributes `<root xmlns="a" xmlns:b="c"/>` parses all namespaces |
-| PE-21 | Depth limit — 512 levels of element nesting parses successfully. 513 levels produces an `.error` diagnostic: "Maximum element nesting depth exceeded (512)." The parser uses a counter, not recursive call depth, for this check |
+| PE-21 | Depth limit — 512 levels of element nesting parses successfully. 513 levels produces an `.error` diagnostic: "Maximum element nesting depth exceeded (512)." The parser uses a counter, not recursive call depth, for this check. The element at level 513 is left out with everything in it, and the parser goes on behind it: `<r>` + 600 levels + `<b/></r>` gives this one message, and `b` is a child of `r` |
 | PE-22 | The literal string `]]>` appearing in text content (outside a CDATA section) produces an `.error` diagnostic. This is a well-formedness constraint per XML 1.0 section 2.4 |
 
 ---
@@ -305,14 +305,14 @@
 |----|----------|
 | PR-01 | Mismatched tags `<a></b>` produce an error diagnostic mentioning "Mismatched" or tag name mismatch and the parser recovers to continue |
 | PR-02 | An unclosed tag `<root><child>` (EOF without closing tags) produces error diagnostics for the unclosed elements and returns a partial AST |
-| PR-03 | A missing attribute value `<elem attr=>` produces an error diagnostic mentioning "Expected attribute value" and the parser recovers |
+| PR-03 | A missing attribute value `<elem attr=>` produces an error diagnostic mentioning "Expected attribute value" and the parser recovers: the element does not have this attribute, and keeps all others, as `c` in `<elem attr= c="2"/>` |
 | PR-04 | A duplicate attribute `<elem a="1" a="2">` produces an error diagnostic mentioning "Duplicate attribute" |
 | PR-05 | Invalid nesting in HTML-like content `<b><i></b></i>` produces an error diagnostic about mismatched tags and recovers to produce a partial AST |
 | PR-06 | A document with no root element (only comments and PIs) produces an error diagnostic mentioning "No root element" |
 | PR-07 | A document with multiple root elements `<a/><b/>` produces an error diagnostic mentioning "Multiple root elements" or "Trailing content" and parses the first root |
 | PR-08 | Trailing content after the root element close tag `<root/>extra text` produces an error diagnostic about unexpected trailing content |
 | PR-09 | A missing `>` in a close tag `</root` (EOF) produces an error diagnostic mentioning "Expected '>'" |
-| PR-10 | An attribute without quotes `<elem attr=value>` produces a `.warning` diagnostic: "Attribute value not quoted." The value is captured up to the next whitespace or `>` character |
+| PR-10 | An attribute without quotes `<elem attr=value>` produces a `.warning` diagnostic: "Attribute value not quoted." The value is captured up to the next whitespace, `>` or `/>`; references in it are resolved. The attributes behind it are read as usual |
 | PR-11 | An ampersand that is not part of a valid reference `<root>a & b</root>` produces an error diagnostic mentioning "Invalid" or "Unescaped '&'" |
 | PR-12 | A `<` character in text content that is not the start of valid markup `<root>a < b</root>` produces an error diagnostic mentioning "Unescaped '<'" |
 | PR-13 | Error position accuracy: an error on line 5 of multiline input reports the position on line 5 with the correct column |
@@ -339,7 +339,7 @@
 | FR-04 | A UTF-16 BE file with a BOM (`FE FF`) is detected, transcoded to a string, and returned for parsing |
 | FR-05 | Attempting to read a non-existent file path throws a `fileNotFound` error |
 | FR-06 | Attempting to read a file with invalid/corrupted encoding throws an `invalidEncoding` error |
-| FR-07 | The encoding declared in the XML declaration `<?xml version="1.0" encoding="UTF-8"?>` is respected — a mismatch between the declared encoding and the actual file encoding produces a diagnostic or error |
+| FR-07 | The encoding declared in the XML declaration `<?xml version="1.0" encoding="UTF-8"?>` is respected: a file without a BOM that is not valid UTF-8 is read in it, and so is a file with ASCII bytes only (ISO-2022-JP). If the file has another encoding than the declared one, or the declared one is unknown, it is read as the BOM says or as UTF-8, and an `encodingMismatch` warning stands at the declared name. A file that fits neither throws `invalidEncoding`. The text for `parse(_:)` has no encoding, so there is no such warning |
 | FR-08 | An XML file with no BOM and no XML declaration defaults to UTF-8 encoding |
 | FR-09 | A file containing only a BOM and no other content produces an appropriate error (empty document) |
 
@@ -465,7 +465,7 @@
 | PF-05 | Large document (10,000+ nodes) completes in under 500ms with no crash or OOM |
 | PF-06 | Peak memory during parsing proportional to input; 1MB file allocates no more than 50MB |
 | PF-07 | Multiple instances operate concurrently without data races or contention |
-| PF-08 | Element nesting tracked with explicit counter/stack; 512-level depth causes no stack overflow |
+| PF-08 | Element nesting tracked with explicit counter/stack; 512-level depth causes no stack overflow, and neither does a text with 100,000 levels |
 | PF-09 | Repeated `parse(_:)` calls show no memory growth across calls |
 | PF-10 | `tokenize(_:)` alone completes in under 10ms for 1,000-line file (fast syntax-highlight path) |
 
@@ -476,7 +476,7 @@
 ### 1. Corrections
 
 - **L-28 vs E2E-03 (Whitespace token contradiction):** RESOLVED — The lexer produces `.whitespace` tokens for ALL whitespace, including inter-attribute whitespace within tags. L-28 is CORRECTED: whitespace between tag components produces `.whitespace` tokens (not "consumed without producing tokens"). E2E-03's "no gaps" requirement is now literally satisfied — concatenating all token literals (including whitespace tokens) reproduces the original source exactly.
-- **PR-10 (Unquoted attribute value):** RESOLVED — The "or" is removed. The parser ALWAYS parses unquoted attribute values with a `.warning` diagnostic: "Attribute value not quoted." The value is captured up to the next whitespace or `>` character. This is deterministic, not a choice.
+- **PR-10 (Unquoted attribute value):** RESOLVED — The "or" is removed. The parser ALWAYS parses unquoted attribute values with a `.warning` diagnostic: "Attribute value not quoted." The value is captured up to the next whitespace, `>` or `/>`. This is deterministic, not a choice.
 - **DTD-30 (PUBLIC without SYSTEM URI):** CORRECTED — Per XML 1.0 Fifth Edition §2.8, the `ExternalID` production requires `'PUBLIC' PubidLiteral SystemLiteral`. A PUBLIC identifier without a SystemLiteral is only valid in NOTATION declarations. `<!DOCTYPE root PUBLIC "-//Example//DTD//EN">` without a SYSTEM URI produces an `.error` diagnostic: "PUBLIC external ID requires a system literal."
 - **XD-10 (Unknown version):** CLARIFIED — `version="2.0"` does not match the `VersionNum` production (`'1.' [0-9]+`). This produces an `.error` diagnostic (not just a warning) per well-formedness constraint. The original `.warning` severity is upgraded to `.error`.
 - **ER-18 (Invalid character ranges):** EXPANDED — The full set of invalid XML characters includes: U+0000 (null), U+0001–U+0008, U+000B, U+000C, U+000E–U+001F (control characters), U+D800–U+DFFF (surrogates), U+FFFE, U+FFFF. LR-12 covers surrogates; this criterion now covers the complete set.
@@ -621,7 +621,7 @@ Parameter entities (`%name;`) in the internal DTD subset are parsed and recogniz
 The `xml:space` and `xml:lang` attributes are parsed and stored as regular attributes on elements. The parser does NOT propagate `xml:space="preserve"` semantics — it does not alter whitespace handling based on this attribute. Consumers that need whitespace preservation must check this attribute themselves.
 
 **Depth Limit:**
-The exact nesting depth limit is **512**. Elements nested 512 levels deep parse successfully. At 513 levels, the parser emits an `.error` diagnostic: "Maximum element nesting depth exceeded (512)." The parser uses a counter, not recursive call depth, for this check.
+The exact nesting depth limit is **512**. Elements nested 512 levels deep parse successfully. At 513 levels, the parser emits an `.error` diagnostic: "Maximum element nesting depth exceeded (512)." The parser uses a counter, not recursive call depth, for this check. It leaves out the element at level 513 with everything in it, and goes on behind it.
 
 **Entity Reference vs Text in AST:**
 For content like `hello&amp;world`, the AST produces THREE children: `text("hello")`, `entityReference("amp")`, `text("world")`. The XmlValue produces ONE text node: `text("hello&world")` with the entity fully resolved. This divergence between AST and XmlValue is by design — the AST preserves source structure, XmlValue provides resolved content.
@@ -632,7 +632,7 @@ Per Namespaces in XML 1.0 §5.2, unprefixed attributes are NEVER in the default 
 **Error Recovery Strategy:**
 - Missing attribute value (PR-03): attribute is DROPPED from the element
 - HTML-like invalid nesting (PR-05): parser uses "close on mismatch" — when `</b>` is encountered inside `<p>`, the `<p>` element is implicitly closed. Children parsed so far are preserved.
-- Unquoted attribute value (PR-10): value is captured up to next whitespace or `>`, with `.warning` diagnostic
+- Unquoted attribute value (PR-10): value is captured up to next whitespace, `>` or `/>`, with `.warning` diagnostic
 
 **Severity Policy:**
 | Category | Severity |
@@ -653,7 +653,7 @@ Per Namespaces in XML 1.0 §5.2, unprefixed attributes are NEVER in the default 
 
 **ER-21:** External entity warning — `&external;` where `external` is declared with a SYSTEM identifier produces `.warning`: "External entity not supported: 'external'." The entity reference is preserved unexpanded.
 
-**PE-21:** Depth limit — 512 levels of element nesting parses successfully. 513 levels produces `.error`: "Maximum element nesting depth exceeded (512)."
+**PE-21:** Depth limit — 512 levels of element nesting parses successfully. 513 levels produces `.error`: "Maximum element nesting depth exceeded (512)." The element at level 513 is left out with everything in it.
 
 ### 5. Resolved Questions
 

@@ -311,6 +311,38 @@ final class XmlEdgeCaseACTests: XCTestCase {
         })
     }
 
+    // MARK: - PE-21: An element past the limit is left out as a whole, with one message
+    func test_PE21_goesOnBehindTheDeepPart() {
+        for inner in ["1", "<b c='/>'/><!-- </a> --><![CDATA[</a>]]><?p </a>?>&lt;<d ></d >", "<b/><c/>"] {
+            let open = String(repeating: "<a>", count: 600), close = String(repeating: "</a>", count: 600)
+            let text = "<r><x/>\(open)\(inner)\(close)<b/>c</r>", result = parser.parse(text)
+            XCTAssertEqual(result.diagnostics.map(\.code), [XmlDiagnosticCode.depthLimitExceeded.rawValue], inner)
+            XCTAssertEqual(result.diagnostics.all.first?.range.start.offset, "<r><x/>".count + 511 * "<a>".count, inner)
+            guard case let .element(_, root, _, _, children) = extractRoot(result) else { return XCTFail("No element") }
+            XCTAssertEqual([root] + children.map(name), ["r", "x", "a", "b", "c"], inner)
+            XCTAssertEqual(result.ast?.range.end.offset, text.utf8.count, inner)
+        }
+        // Behind the root element, only the text that is really there
+        let result = parser.parse(String(repeating: "<a>", count: 600) + "1" + String(repeating: "</a>", count: 600) + "main")
+        XCTAssertEqual(result.diagnostics.map(\.code), [XmlDiagnosticCode.depthLimitExceeded.rawValue, XmlDiagnosticCode.trailingContent.rawValue])
+    }
+
+    private func name(_ value: XmlValue) -> String {
+        switch value {
+        case let .element(_, name, _, _, _): name
+        case let .text(text): text
+        default: "?"
+        }
+    }
+
+    // MARK: - PE-04, PF-08: The depth of a text does not count, neither for the stack nor for the number of messages
+    func test_PF08_veryDeepNesting() {
+        let levels = 100_000
+        let text = String(repeating: "<a>", count: levels) + String(repeating: "</a>", count: levels)
+        let codes = onSmallStack { XmlParser().parse(text).diagnostics.map(\.code) }
+        XCTAssertEqual(codes, [XmlDiagnosticCode.depthLimitExceeded.rawValue])
+    }
+
     // MARK: - PE-22: ]]> in text content produces error
     func test_PE22_cdataEndInTextProducesError() {
         let result = parser.parse("<root>]]></root>")

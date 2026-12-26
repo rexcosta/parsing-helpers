@@ -44,4 +44,6 @@ public enum XmlDiagnosticCode: String, Sendable, Equatable, Codable {
   case undeclaredEntity
   case entityTextLimitExceeded
   case externalEntityNotSupported
+  /// The file is not in the encoding that its XML declaration names.
+  case encodingMismatch
 }
