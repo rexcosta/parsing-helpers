@@ -135,6 +135,52 @@ final class SourceRangeTests: XCTestCase {
         XCTAssertEqual(range.substring(from: source), "😀")
     }
 
+    private func range(_ start: Int, _ end: Int) -> SourceRange {
+        SourceRange(
+            start: SourcePosition(offset: start, line: 0, column: start),
+            end: SourcePosition(offset: end, line: 0, column: end)
+        )
+    }
+
+    /// An offset inside a character stands for the start of that character.
+    func test_RNG013_substringWithACutCharacter() {
+        XCTAssertEqual(range(0, 1).substring(from: "é"), "")
+        XCTAssertEqual(range(1, 2).substring(from: "é"), "é")
+        XCTAssertEqual(range(0, 4).substring(from: "a😀b"), "a")
+        XCTAssertEqual(range(3, 6).substring(from: "a😀b"), "😀b")
+        XCTAssertEqual(range(2, 4).substring(from: "a😀b"), "")
+    }
+
+    /// So ranges side by side give the whole text, wherever they meet: nothing is missing, and nothing is there twice.
+    func test_RNG013_substringsSideBySideGiveTheWholeText() {
+        let text = "aé\r\n世😀e\u{301}z"
+        // The second one is not stored as UTF-8.
+        for source in [text, NSString(format: "%@", text) as String] {
+            let length = source.utf8.count
+            for first in 0...length {
+                for second in first...length {
+                    let parts = [range(0, first), range(first, second), range(second, length)]
+                    XCTAssertEqual(parts.flatMap { Array($0.substring(from: source).utf8) }, Array(text.utf8), "\(first), \(second)")
+                }
+            }
+        }
+    }
+
+    /// Of a range that is not in the text, `substring` gives the part that is.
+    func test_EDG009_substringOutsideOfTheText() {
+        XCTAssertEqual(range(1, 9).substring(from: "abc"), "bc")
+        XCTAssertEqual(range(5, 9).substring(from: "abc"), "")
+        XCTAssertEqual(range(-3, 2).substring(from: "abc"), "ab")
+        XCTAssertEqual(range(-3, -1).substring(from: "abc"), "")
+        XCTAssertEqual(range(2, 1).substring(from: "abc"), "")
+        XCTAssertEqual(range(0, 1).substring(from: ""), "")
+        XCTAssertEqual(range(.min, .max).substring(from: "abc"), "abc")
+        XCTAssertEqual(range(.max, .min).substring(from: "abc"), "")
+        let notStoredAsUTF8 = NSString(format: "%@", "é😀") as String
+        XCTAssertEqual(range(2, .max).substring(from: notStoredAsUTF8), "😀")
+        XCTAssertEqual(range(.min, 1).substring(from: notStoredAsUTF8), "")
+    }
+
     func test_RNG010_empty() {
         let empty = SourceRange.empty
         XCTAssertEqual(empty.start, SourcePosition.zero)

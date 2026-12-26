@@ -47,6 +47,7 @@ ParserCore provides the common infrastructure that every parser in this workspac
 | AC-RNG-010 | A static `SourceRange.empty` is available, with both start and end at `SourcePosition.zero` |
 | AC-RNG-011 | `SourceRange` provides `substring(from source: String) -> String` that extracts the covered text from the original input |
 | AC-RNG-012 | `SourceRange` provides `intersection(_ other: SourceRange) -> SourceRange?` returning the overlapping region, or `nil` if the ranges do not overlap |
+| AC-RNG-013 | In `substring(from:)`, an offset inside a character stands for the start of that character, as in Swift's own strings: of `é`, `0..<1` gives nothing and `1..<2` gives `é`. The reason: ranges side by side give the whole text, with nothing missing and nothing twice, and the result never has a character that is not in the text, such as U+FFFD |
 
 ---
 
@@ -220,6 +221,7 @@ ParserCore provides the common infrastructure that every parser in this workspac
 | AC-EDG-006 | `SourceRange.substring(from:)` with a range covering multi-byte UTF-8 characters (emoji, CJK) returns the correct substring |
 | AC-EDG-007 | `DiagnosticCollection` with zero diagnostics has `hasErrors == false` and `hasWarnings == false` |
 | AC-EDG-008 | `SourceRange.union` of two non-overlapping ranges returns a range that covers the gap between them |
+| AC-EDG-009 | `SourceRange.substring(from:)` never stops the process. Offsets before the text count as its start, offsets behind it as its end, and a range that ends before it starts gives an empty string |
 
 ---
 

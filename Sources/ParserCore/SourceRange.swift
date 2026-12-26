@@ -42,10 +42,19 @@ public struct SourceRange: Sendable, Equatable, Hashable, Codable {
     return SourceRange(start: newStart, end: newEnd)
   }
 
+  /// The text between `start` and `end`.
+  ///
+  /// It also takes a range that does not fit the text, for example one of an older version of it:
+  /// - An offset inside a character stands for the start of that character, as it does in Swift's own strings. So ranges
+  ///   side by side give the whole text, with nothing missing and nothing twice, and the result never has a character
+  ///   that is not in the text.
+  /// - An offset before the text stands for its start, and one behind the text for its end.
+  /// - If `end` is before `start`, the result is empty.
   public func substring(from source: String) -> String {
     let utf8 = source.utf8
-    let startIndex = utf8.index(utf8.startIndex, offsetBy: start.offset)
-    let endIndex = utf8.index(utf8.startIndex, offsetBy: end.offset)
-    return String(utf8[startIndex..<endIndex])!
+    let first = max(start.offset, 0), last = max(end.offset, first)
+    let startIndex = utf8.index(utf8.startIndex, offsetBy: first, limitedBy: utf8.endIndex) ?? utf8.endIndex
+    let endIndex = utf8.index(startIndex, offsetBy: last - first, limitedBy: utf8.endIndex) ?? utf8.endIndex
+    return String(source[startIndex..<endIndex]) // not a part of `utf8`: that one can end inside a character
   }
 }
