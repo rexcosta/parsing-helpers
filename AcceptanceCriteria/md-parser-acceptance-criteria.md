@@ -367,6 +367,7 @@
 | AC-PERF-006 | 50-level nested blockquotes parse without stack overflow |
 | AC-PERF-007 | `parseStream(_:)` yields cooperatively (`Task.yield()` or equivalent) at least once per block token |
 | AC-PERF-008 | Concurrent `parse(_:)` calls on separate instances complete without data races or contention |
+| AC-PERF-009 | Twice the text takes about twice the time, whatever stands in it: also many signs that open a span without an end, a long row of one sign, or links in links. 64 KB take less than 0.2 seconds (release build) |
 
 ---
 
