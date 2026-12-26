@@ -350,16 +350,22 @@ extension RtfParser {
         return result
     }
 
-    /// Skips tokens until the matching group close, tracking nested groups.
+    /// Skips tokens until the matching group close, tracking nested groups, and consumes the closing `}`.
     /// The opening `{` has already been consumed.
     func skipToGroupClose(_ state: inout ParserState) {
-        var depth = 1
-        while !state.isAtEnd && depth > 0 {
-            let token = state.currentToken
-            switch token.kind {
+        skipGroupContent(&state)
+        state.advance()
+    }
+
+    /// Skips the rest of a group, tracking nested groups. Does NOT consume the closing `}`.
+    func skipGroupContent(_ state: inout ParserState) {
+        var depth = 0
+        while !state.isAtEnd {
+            switch state.currentToken.kind {
             case .groupOpen:
                 depth += 1
             case .groupClose:
+                if depth == 0 { return }
                 depth -= 1
             default:
                 break

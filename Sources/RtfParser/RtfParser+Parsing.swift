@@ -166,7 +166,7 @@ extension RtfParser {
                     continue
 
                 case .annotation:
-                    skipToGroupClose(&state)
+                    skipGroupContent(&state)
                     closeGroup(&state, formatStack: &formatStack, currentFormat: &currentFormat)
                     continue
 
@@ -176,7 +176,7 @@ extension RtfParser {
                         at: state.currentToken.range,
                         code: RtfDiagnosticCode.skippedUnknownDestination.rawValue
                     ))
-                    skipToGroupClose(&state)
+                    skipGroupContent(&state)
                     closeGroup(&state, formatStack: &formatStack, currentFormat: &currentFormat)
                     continue
 

@@ -338,6 +338,7 @@
 | AC-DST-009 | `{\\*\\unknowndest ...}` — unknown destinations prefixed with `\\*` are skipped gracefully with an info diagnostic with code `skippedUnknownDestination` |
 | AC-DST-010 | Destination content does not leak into the document body (except footnotes, which become body blocks) |
 | AC-DST-011 | Destination groups can contain nested sub-groups |
+| AC-DST-012 | The group around a destination that is left out ends with its own `}`: in `{\\rtf1 {\\b a{\\*\\unknowndest x}}b}` only the "a" is bold, and there is no error |
 
 ---
 
