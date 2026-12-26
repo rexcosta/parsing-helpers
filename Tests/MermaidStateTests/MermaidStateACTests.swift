@@ -714,7 +714,7 @@ final class MermaidStateACTests: XCTestCase {
 
     /// EH-11: An error about a statement that is skipped covers all of it.
     func test_EH11_errorsCoverTheStatement() {
-        for line in ["A --> \"1\" : important", "state : lost", "state \"d\" as \"7\" rest", "note right of \"9\" : gone"] {
+        for line in ["A --> \"1\" : important", "state <<fork>>", "state \"d\" as \"7\" rest", "note right of \"9\" : gone"] {
             let (diagram, diag) = parse("stateDiagram-v2\n  \(line)\n  B")
             XCTAssertEqual(diagram?.states.map(\.id), ["B"], line)
             XCTAssertEqual(diag.map(\.severity), [.error], line)

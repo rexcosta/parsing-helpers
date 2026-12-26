@@ -106,6 +106,26 @@ final class StateListTests: XCTestCase {
         }
     }
 
+    // MARK: - STP-16 The word `state`
+
+    func test_STP16_stateIsAName() {
+        for text in ["state", "state %% comment", "[*] --> state", "state-->[*]", "state --> state : text"] {
+            XCTAssertEqual(states(text), ["state"], text)
+            XCTAssertEqual(states("state C {\n\(text)\n}\nstate D"), ["C composite {state}", "D"], text)
+            XCTAssertEqual(parse(text).diagnostics.map(\.message), [], text)
+        }
+        for text in ["state : text", "state: text", "state --> [*]\nstate : text"] {
+            XCTAssertEqual(states(text), ["state: text"], text)
+            XCTAssertEqual(parse(text).diagnostics.map(\.message), [], text)
+        }
+    }
+
+    func test_STP16_declarationWithoutAName() {
+        for text in ["state {", "state <<fork>>", "state [*] --> A"] {
+            XCTAssertEqual(parse(text).diagnostics.map(\.message), ["Expected state name"], text)
+        }
+    }
+
     /// `[*]` is the start or the end of an arrow, not a state.
     func test_STP09_STP10_startAndEnd() {
         XCTAssertEqual(states("[*] --> A\nA --> [*]\nstate C {\n[*] --> B\n--\nB --> [*]\n}"), ["A", "C composite {B} {B}"])

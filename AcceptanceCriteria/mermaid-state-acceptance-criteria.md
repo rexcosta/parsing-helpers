@@ -46,7 +46,7 @@
 | ID | Criteria |
 |----|----------|
 | STP-15 | State ID `end`: a name like any other in both versions, because a `}` closes a composite state. Only `end note` is a keyword |
-| STP-16 | State ID `state`: when `state` appears followed by `"` or `{`, it is the composite state keyword; otherwise, it is a state ID |
+| STP-16 | State ID `state`: when `state` appears followed by a name, `"` or `{`, it is the keyword of a declaration; otherwise, it is a state ID: `state --> a`, `a --> state`, `state : text`, or `state` alone |
 | STP-17 | State description containing quotes: `state "He said \"hello\"" as s1` — escaped quotes within the description string |
 | STP-18 | Empty description: `state "" as emptyState` is valid; the description is an empty string |
 | STP-59 | Each list of states has a state once, at the place of its first use, with everything that the text says about it. Several descriptions become lines of one description, and several bodies of a composite state add up. The `range` is that of the last statement that says more than the name. The diagram, each composite state and each region have a list of their own, so a state that is named in two of them is in both. A composite state is not its own child, also if a transition or a note inside of it names it |

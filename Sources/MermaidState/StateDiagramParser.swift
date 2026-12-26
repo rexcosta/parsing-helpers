@@ -308,6 +308,9 @@ private struct StateParserState {
     } else if let id = consumeName() {
       stateId = id
     } else {
+      // Without a name behind it, the word is one itself: `state --> a`.
+      position = start
+      if tryParseTransitionOrState(in: &body) { return }
       skipToEndOfLine()
       reportSkipped(from: start, "Expected state name", code: .expectedToken)
       return
