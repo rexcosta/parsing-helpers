@@ -52,6 +52,11 @@ extension RtfParser {
                     hexPayload += cleaned
                 }
 
+            case .groupOpen:
+                // Nested group in picture (e.g. \picprop, \blipuid) — skip
+                state.advance()
+                skipToGroupClose(&state)
+
             case .groupClose:
                 // Don't consume — caller handles
                 let endRange = state.currentToken.range

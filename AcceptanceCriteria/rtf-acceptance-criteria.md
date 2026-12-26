@@ -236,6 +236,7 @@
 | AC-EMB-009 | `{\\object ...}` produces an `RtfEmbeddedContent` with `kind == .object` |
 | AC-EMB-010 | `RtfEmbeddedContent.range` spans from the start of the `\\pict` or `\\object` to the closing `}` |
 | AC-EMB-011 | The hex payload is stored as-is (not decoded to `Data`) — consumers decode on demand |
+| AC-EMB-012 | Groups inside of a picture, such as `{\\*\\picprop ...}` and `{\\*\\blipuid ...}`, are left out. The data behind them belong to the picture |
 
 ---
 
