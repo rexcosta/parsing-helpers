@@ -1285,7 +1285,7 @@ erDiagram
 | API- | 3. Public API Surface | Lexer, parser, AST, diagnostic types | 26 |
 | LX- | 4. Lexer (Tokenization) | Token kinds, whitespace, strings, context modes | 88 |
 | GP- | 5. General Parsing Rules | Declaration detection, statements, labels, accessibility | 46 |
-| FP- | `mermaid-flowchart-acceptance-criteria.md` | Nodes, edges, subgraphs, styles | 72 |
+| FP- | `mermaid-flowchart-acceptance-criteria.md` | Nodes, edges, subgraphs, styles | 73 |
 | SP- | `mermaid-sequence-acceptance-criteria.md` | Participants, messages, blocks, notes | 81 |
 | CP- | `mermaid-class-acceptance-criteria.md` | Classes, members, relationships, namespaces | 69 |
 | STP- | `mermaid-state-acceptance-criteria.md` | States, transitions, composites, regions | 61 |
