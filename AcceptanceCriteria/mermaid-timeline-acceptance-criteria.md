@@ -86,7 +86,7 @@
 | ID | Criteria |
 |----|----------|
 | TL-31 | `%%` begins a line comment (standard Mermaid comment syntax) |
-| TL-32 | `#` at the start of a token position begins a line comment (timeline-specific) |
+| TL-32 | A line that begins with `#` is a comment (timeline-specific), also if a color could begin there, as in `#added later` |
 | TL-33 | `%%{` is a directive opening, not a comment (standard Mermaid behavior) |
 | TL-34 | Comments do not produce AST nodes and are skipped during parsing |
 

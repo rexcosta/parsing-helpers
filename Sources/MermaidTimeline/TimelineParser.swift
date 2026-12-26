@@ -280,8 +280,8 @@ private struct TimelineParserState {
       if isAtEnd { break }
 
       switch current.kind {
-      case .hash:
-        // Handle # comments (TL-32): `#` at the start of a token position begins a line comment
+      case .hash, .colorLiteral:
+        // A line that begins with `#` is a comment (TL-32). The lexer takes the beginning of `#added later` for a color.
         skipToEndOfLine()
       case .kwTitle:
         parseTitle()

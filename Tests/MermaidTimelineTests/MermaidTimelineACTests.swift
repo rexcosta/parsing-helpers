@@ -762,6 +762,15 @@ final class MermaidTimelineACTests: XCTestCase {
         }
     }
 
+    // MARK: - What Stands Alone in Its Line (TL-09, TL-16, TL-32, TL-37)
+
+    /// TL-32: A line that begins with `#` is a comment.
+    func test_TL32_hashComment() {
+        let (diagram, diag) = parse("timeline\n# a : b\n2020 : c #1\n#added later : d\n  #2\n: e\n#")
+        XCTAssertEqual(outline(diagram), ["[2020: c #1, e]"])
+        XCTAssertTrue(diag.isEmpty)
+    }
+
     // MARK: - Colons (TL-20 to TL-26, TL-30, TL-41)
 
     /// TL-25, TL-26: Only a colon with a blank behind it divides events.
