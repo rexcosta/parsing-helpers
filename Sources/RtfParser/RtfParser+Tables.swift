@@ -353,6 +353,7 @@ extension RtfParser {
     /// Collects text tokens until a group close is reached. Does NOT consume the closing `}`.
     func collectText(_ state: inout ParserState) -> String {
         var result = ""
+        var depth = 0
         while !state.isAtEnd {
             let token = state.currentToken
             if let text = state.readText() {
@@ -372,16 +373,24 @@ extension RtfParser {
                     break
                 }
             case .groupClose:
-                return result
-            case .groupOpen:
-                // Skip nested groups within text collection
+                if depth == 0 { return result }
+                depth -= 1
                 state.advance()
-                skipToGroupClose(&state)
+            case .groupOpen:
+                if enterGroup(&state) { depth += 1 }
             default:
                 state.advance()
             }
         }
         return result
+    }
+
+    /// Goes into the nested group that begins here, or over it if it begins with `\*`. Returns whether it is open now.
+    func enterGroup(_ state: inout ParserState) -> Bool {
+        state.advance()
+        guard state.currentToken.kind == .controlSymbol("*") else { return true }
+        skipToGroupClose(&state)
+        return false
     }
 
     /// Skips tokens until the matching group close, tracking nested groups, and consumes the closing `}`.

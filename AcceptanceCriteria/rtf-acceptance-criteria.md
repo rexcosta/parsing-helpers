@@ -279,6 +279,7 @@
 | AC-MTA-007 | A document with no `{\\info}` group has `metadata == nil` |
 | AC-MTA-008 | Metadata fields are trimmed of leading/trailing whitespace |
 | AC-MTA-009 | Metadata fields are written in the code page of the document. Where a field is there twice, `{\\upr{\\title ?}{\\*\\ud{\\title \\u1055 }}}`, the one in `\\ud` counts |
+| AC-MTA-010 | The text of nested groups in a metadata field belongs to the field: `{\\title A {\\b bold} title}` is `"A bold title"`. A group that begins with `\\*` is left out |
 
 ---
 

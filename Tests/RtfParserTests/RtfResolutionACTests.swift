@@ -115,4 +115,19 @@ final class RtfResolutionACTests: XCTestCase {
             }
         }
     }
+
+    // AC-MTA-010: The text of nested groups belongs to the field
+    func test_groupsInTheInfo() {
+        for (field, title) in [
+            ("{\\title A {\\b bold} title}", "A bold title"), ("{\\title {A {title}}}", "A title"), ("{\\title {\\*\\unknown x{y}}A title}", "A title"),
+            ("{\\title{}A{ title}}", "A title"),
+        ] {
+            let result = parser.parse("{\\rtf1{\\info\(field){\\author {B}}}One}")
+            XCTAssertEqual(result.value?.metadata?.title, title, field)
+            XCTAssertEqual(result.value?.metadata?.author, "B", field)
+            XCTAssertEqual(result.diagnostics.all, [], field)
+            guard case .paragraph(let paragraph)? = result.value?.body.first else { XCTFail("no paragraph: \(field)"); continue }
+            XCTAssertEqual(paragraph.runs.map(\.text), ["One"], field)
+        }
+    }
 }
