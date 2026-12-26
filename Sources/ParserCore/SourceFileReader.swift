@@ -38,8 +38,9 @@ public struct SourceFileReader: Sendable {
     return (first, mark?.encoding, { try autoreleasepool { try file.read(upToCount: size) ?? Data() } })
   }
 
-  /// Throws if the file is missing or may not be read.
+  /// Throws if the file is missing or may not be read. A URL that is no file URL names no file, so nothing is opened, not on the network either.
   private func check(_ url: URL) throws {
+    guard url.isFileURL else { throw SourceFileError.fileNotFound(url) }
     guard access(url.path, R_OK) != 0 else { return }
     throw errno == EACCES || errno == EPERM ? SourceFileError.permissionDenied(url) : .fileNotFound(url)
   }

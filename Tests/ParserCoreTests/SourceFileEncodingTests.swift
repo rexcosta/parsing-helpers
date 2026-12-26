@@ -61,6 +61,15 @@ struct SourceFileEncodingTests {
     try withFile([0x41]) { file in expect(.fileNotFound(file.appending(path: "a")), at: file.appending(path: "a")) }
   }
 
+  /// The path is that of a file on this Mac. So a reader that looks only at the path takes the URL for this file.
+  @Test("AC-FIL-015: a URL that is no file URL is not read", arguments: ["http://127.0.0.1:1", "ftp://127.0.0.1:1", "other:", ""])
+  func noFileURL(start: String) throws {
+    try withFile([0x41]) { file in
+      let url = try #require(URL(string: start + file.path))
+      expect(.fileNotFound(url), at: url)
+    }
+  }
+
   @Test("AC-FIL-011: a file that may not be read, and one in a folder that may not be opened", .enabled(if: getuid() != 0, "The administrator may read all files"))
   func noPermission() throws {
     let files = FileManager.default, folder = files.temporaryDirectory.appending(path: UUID().uuidString), file = folder.appending(path: "a.txt")

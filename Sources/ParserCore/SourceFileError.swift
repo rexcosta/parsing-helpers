@@ -1,6 +1,7 @@
 import Foundation
 
 public enum SourceFileError: Error, Sendable, Equatable, Codable {
+  /// There is no such file, or the URL is no file URL.
   case fileNotFound(URL)
   case invalidEncoding(URL)
   case permissionDenied(URL)
