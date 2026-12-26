@@ -14,6 +14,7 @@ package struct DrawingGraph {
   private var spacing = SpacingOptions.default
   private var edges: [LayoutEdge] = []
   private var hiddenEdges: Set<String> = []
+  private var blocks: Set<String> = []
   private var nodeIDs: Set<String> = []
   private var nodeLabels: [String: String] = [:]
   private var nodeTables: [String: NodeTable] = [:]
@@ -79,6 +80,15 @@ package struct DrawingGraph {
     )
   }
 
+  /// Boxes that stand together, without a frame around them. Only at the top level.
+  package mutating func block(_ boxes: [LayoutNode]) -> LayoutNode {
+    let id = "\nblock \(blocks.count)"
+    blocks.insert(id)
+    var spacing = spacing
+    spacing.groupPadding = 0
+    return LayoutNode(id: id, width: 0, height: 0, shape: .rectangle, children: boxes, options: NodeOptions(spacing: spacing))
+  }
+
   private mutating func keep(_ text: String, _ look: NodeStyleOverride?, of id: String) -> Size {
     nodeIDs.insert(id)
     nodeStyles[id] = look
@@ -116,6 +126,17 @@ package struct DrawingGraph {
     )
   }
 
+  /// Holds a box behind another one, in the direction of the flow.
+  package mutating func put(_ box: LayoutNode, behind other: LayoutNode) {
+    connect(LayoutEdge(id: "\nhidden \(hiddenEdges.count)", source: other.id, target: box.id), isHidden: true)
+  }
+
+  /// Holds boxes without lines in about as many rows as columns. Without this they would all stand side by side.
+  package mutating func putInRows(_ boxes: [LayoutNode]) {
+    let columns = Int(Double(boxes.count).squareRoot().rounded(.up))
+    for (box, next) in zip(boxes, boxes.dropFirst(columns)) { put(next, behind: box) }
+  }
+
   // MARK: - The drawing
 
   /// Finds the places, and puts everything into a drawing that is empty yet. Without a box it stays empty.
@@ -132,7 +153,7 @@ package struct DrawingGraph {
       children: nodes, options: NodeOptions(spacing: spacing)
     )
     var layout = LayoutEngine().layout(LayoutGraph(nodes: [picture], edges: edges, options: LayoutOptions(direction: direction)))
-    layout.nodes = layout.nodes[0].children
+    layout.nodes = layout.nodes[0].children.flatMap { blocks.contains($0.id) ? $0.children : [$0] }
     layout.edges.removeAll { hiddenEdges.contains($0.id) }
 
     drawing.nodeLabels = nodeLabels
