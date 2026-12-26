@@ -263,18 +263,16 @@ private struct GanttParserState {
         skipTrivia()
         if case .colon = current.kind { advance() }
         let (text, _) = consumeRestOfLine()
-        let items = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         // GT-17: last `excludes` statement wins (replace, not accumulate)
-        excludes = items.map { parseExcludeItem($0) }
+        excludes = listItems(text).map { parseExcludeItem($0) }
 
       case .kwIncludes:
         advance()
         skipTrivia()
         if case .colon = current.kind { advance() }
         let (text, _) = consumeRestOfLine()
-        let items = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         // GT-17: last `includes` statement wins (replace, not accumulate)
-        includes = items.map { parseIncludeItem($0) }
+        includes = listItems(text).map { parseIncludeItem($0) }
 
       case .kwInclusiveEndDates:
         advance()
@@ -392,6 +390,11 @@ private struct GanttParserState {
   }
 
   // MARK: - Exclude / Include Parsing
+
+  /// The values of a list. A space, a comma, or both stand between them.
+  func listItems(_ text: String) -> [String] {
+    text.split { $0 == "," || $0.isWhitespace }.map(String.init)
+  }
 
   /// Parse a single exclude item string into a typed `GanttExclude`.
   func parseExcludeItem(_ item: String) -> GanttExclude {

@@ -271,6 +271,16 @@ final class MermaidGanttACTests: XCTestCase {
         XCTAssertEqual(diagram?.excludes, [.weekends], "GT-14: excludes weekends must be parsed")
     }
 
+    /// GT-14, GT-16: a space, a comma, or both stand between two values.
+    func test_GT14_GT16_spaceOrComma() {
+        for text in ["weekends 2024-01-02 friday", "weekends,2024-01-02,friday", " weekends , 2024-01-02\tfriday,", "weekends, 2024-01-02,  ,friday"] {
+            let (diagram, diag) = parse("gantt\n    excludes \(text)\n    includes \(text.replacingOccurrences(of: "weekends", with: "monday"))")
+            XCTAssertEqual(diag.map(\.message), [], text)
+            XCTAssertEqual(diagram?.excludes, [.weekends, .specificDate("2024-01-02"), .dayOfWeek("friday")], text)
+            XCTAssertEqual(diagram?.includes, [.dayOfWeek("monday"), .specificDate("2024-01-02"), .dayOfWeek("friday")], text)
+        }
+    }
+
     /// GT-15: Exclude values may be weekends, day name, or specific date.
     func test_GT15_excludeTypes() {
         let (diagram, diag) = parse("""
