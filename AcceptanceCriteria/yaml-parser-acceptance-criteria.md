@@ -12,8 +12,8 @@
 | L-01 | Document start `---` at column 0 followed by whitespace or newline produces a `.documentStart` token |
 | L-02 | Document end `...` at column 0 followed by whitespace or newline produces a `.documentEnd` token |
 | L-03 | `---` not at column 0 (e.g., inside a value) is treated as a plain scalar, not a document marker |
-| L-04 | Mapping value indicator `:` followed by whitespace or end-of-input produces a `.mappingValue` token |
-| L-05 | `:` not followed by whitespace (e.g., `http://`) is part of a plain scalar, not a mapping indicator |
+| L-04 | Mapping value indicator `:` followed by whitespace or end-of-input produces a `.mappingValue` token. Inside a flow collection it does so also before `,`, `[`, `]`, `{`, `}`, and behind a quoted scalar or a closing bracket (`{"a":1}`) |
+| L-05 | `:` not followed by whitespace (e.g., `http://`, `:symbol`) is part of a plain scalar, not a mapping indicator |
 | L-06 | Sequence entry indicator `-` followed by whitespace produces a `.sequenceEntry` token (block context only) |
 | L-07 | `-` inside a flow collection is part of a plain scalar, not a sequence entry |
 | L-08 | Flow indicators `{`, `}`, `[`, `]` each produce their corresponding token kind |
@@ -21,21 +21,23 @@
 | L-10 | `,` outside a flow collection is part of a plain scalar |
 | L-11 | An EOF token is always appended as the last token |
 | L-12 | Whitespace (spaces, tabs) between tokens produces `.whitespace` tokens |
-| L-13 | Newlines (`\n`, `\r\n`) produce `.newline` tokens |
+| L-13 | Newlines (`\n`, `\r\n`, `\r`) produce `.newline` tokens |
 
 ## 2. Lexer — Scalars
 
 | ID | Criteria |
 |----|----------|
+| L-19 | Texts, comments and names of anchors keep all characters of the source, also those outside of ASCII. The `literal` values of all tokens in a row are the source. Columns count bytes of UTF-8 |
 | L-20 | A plain scalar `hello world` produces a `.plainScalar` token with `stringValue` equal to the trimmed text |
 | L-21 | A plain scalar stops at `:` followed by whitespace (mapping value context) |
 | L-22 | A plain scalar stops at `#` preceded by whitespace (comment context) |
-| L-23 | A plain scalar in flow context stops at `,`, `}`, `]` |
+| L-23 | A plain scalar in flow context stops at `,`, `[`, `]`, `{`, `}` |
 | L-24 | A single-quoted string `'hello'` produces a `.singleQuotedScalar` token with `stringValue` equal to the unquoted content |
 | L-25 | Escaped single quote `''` inside a single-quoted string decodes to a literal `'` in `stringValue` |
 | L-26 | A double-quoted string `"hello"` produces a `.doubleQuotedScalar` token with `stringValue` equal to the unquoted content |
-| L-27 | Escape sequences `\n`, `\t`, `\\`, `\"`, `\r`, `\0`, `\/` in double-quoted strings decode to their literal equivalents in `stringValue` |
-| L-28 | An unrecognized escape sequence (e.g., `\x`) preserves the backslash and character literally in `stringValue` |
+| L-27 | All escape sequences of YAML 1.2 in double-quoted strings decode to their characters in `stringValue`: `\0`, `\a`, `\b`, `\t`, `\n`, `\v`, `\f`, `\r`, `\e`, `\ `, `\"`, `\/`, `\\`, `\N`, `\_`, `\L`, `\P`, and the codes `\x41`, `\u00e9`, `\U0001F600`. As in JSON, two `\u` codes in a row can stand for one character (`\ud83d\ude00`). A backslash at the end of a line joins it with the next line, without a space |
+| L-28 | An unrecognized escape sequence (e.g., `\q`, or `\x` without two hexadecimal digits) preserves the backslash and character literally in `stringValue`, and produces an error diagnostic with code `invalidEscapeSequence` |
+| L-29 | Plain and quoted scalars can go on in the next lines. One line break, with the blanks around it, becomes a space; *n* line breaks become *n* − 1 `\n`. A plain scalar goes on as long as the lines are indented farther than the mapping or list around it (inside a flow collection: in any case). It ends before a comment, before a document marker, and before a line with a key of its own |
 
 ## 3. Lexer — Block Scalars
 
@@ -43,10 +45,11 @@
 |----|----------|
 | L-30 | Literal block scalar `|` followed by newline and indented content produces a `.literalBlockScalar` token |
 | L-31 | The `stringValue` of a literal block scalar preserves newlines as-is |
-| L-32 | Folded block scalar `>` followed by newline and indented content produces a `.foldedBlockScalar` token |
-| L-33 | Block scalar with chomping indicator `|+` or `|-` is recognized and included in the literal |
-| L-34 | Block scalar content ends when a line with less indentation than the block is encountered |
-| L-35 | Empty lines within a block scalar are preserved |
+| L-32 | Folded block scalar `>` followed by newline and indented content produces a `.foldedBlockScalar` token. Its lines are joined as in L-29, but line breaks before and behind a line that begins with a space or a tab stay as they are |
+| L-33 | The header of a block scalar can have a chomping indicator (`+` or `-`), an indentation indicator (`1` to `9`), both in any order, and a comment. They are included in the literal |
+| L-34 | The first line with text sets the indentation of the content. It has to be farther to the right than the mapping or list around it; otherwise the content is empty. An indentation indicator sets it to that many spaces more than the mapping or list has. The content ends before a line with less indentation |
+| L-35 | Empty lines within a literal block scalar are preserved, also those before the first line with text |
+| L-36 | Without a chomping indicator the content ends with one `\n`, if it has a line with text and a line break behind it; with `-` it ends without one; with `+` all line breaks at the end stay |
 
 ## 4. Lexer — Anchors, Aliases, Comments
 
@@ -54,7 +57,7 @@
 |----|----------|
 | L-40 | Anchor `&name` produces an `.anchor` token with `stringValue` equal to `name` (without the `&` prefix) |
 | L-41 | Alias `*name` produces an `.alias` token with `stringValue` equal to `name` (without the `*` prefix) |
-| L-42 | Anchor/alias names stop at whitespace, `,`, `}`, `]`, `:`, `#` |
+| L-42 | Anchor/alias names stop at whitespace, `,`, `[`, `]`, `{`, `}`, `:`, `#`. Without a name, `&` and `*` are part of a plain scalar |
 | L-43 | Comment `# text` produces a `.comment` token containing the full comment text including `#` |
 | L-44 | Comments extend to end of line but do not consume the newline |
 
@@ -62,8 +65,9 @@
 
 | ID | Criteria |
 |----|----------|
-| LR-01 | An unterminated single-quoted string produces the partial token and an error diagnostic with code `unterminatedString` |
-| LR-02 | An unterminated double-quoted string produces the partial token and an error diagnostic with code `unterminatedString` |
+| LR-01 | An unterminated single-quoted string ends at the next document marker or at the end of the input. It produces the partial token and an error diagnostic with code `unterminatedString` |
+| LR-02 | An unterminated double-quoted string ends at the next document marker or at the end of the input. It produces the partial token and an error diagnostic with code `unterminatedString` |
+| LR-03 | An empty line before the first line with text of a block scalar that has more spaces than that line produces an error diagnostic with code `invalidIndentation`; the content is kept |
 
 ## 6. Parser — Scalar Values
 
@@ -89,6 +93,7 @@
 | P-14 | A block mapping containing a block sequence as a value parses the sequence as the value |
 | P-15 | A block sequence containing block mappings parses each mapping as a sequence item |
 | P-16 | Indentation determines nesting — items at the same column are siblings, items at greater indentation are children |
+| P-17 | A value stands behind the `:` or the `-` that it belongs to, or below it and farther to the right than the key or the `-`. Only a block sequence may begin right below its key, in the same column. Without a value it is `.null` |
 
 ## 8. Parser — Flow Collections
 
@@ -100,6 +105,7 @@
 | P-23 | Empty flow mapping `{}` parses to `.mapping([])` |
 | P-24 | Empty flow sequence `[]` parses to `.sequence([])` |
 | P-25 | Trailing comma in flow collection `[1, 2,]` does not produce an error |
+| P-26 | A key without a value (`{a, b: }`) has the value `.null`. An entry `a: 1` of a flow sequence is a mapping with this pair, if the key and its `:` stand in one line |
 
 ## 9. Parser — Multi-Document
 
@@ -109,6 +115,8 @@
 | P-31 | Multiple documents separated by `---` produce multiple `YamlDocument` entries |
 | P-32 | Document end marker `...` terminates the current document |
 | P-33 | Anchors are scoped per document — an anchor defined in document 1 is not available in document 2 |
+| P-34 | Each `---` begins a document. If nothing follows, its value is `.null`. `...` alone is no document, nor is a comment: a text with nothing else gives an empty list |
+| P-35 | The `range` of a document goes from its first to its last token, without the blanks and comments around it |
 
 ## 10. Parser — Anchors and Aliases
 
@@ -118,6 +126,7 @@
 | P-41 | An alias `*name` resolves to the value stored by the corresponding anchor |
 | P-42 | An undefined alias produces an error diagnostic with code `undefinedAlias` and resolves to `.null` |
 | P-43 | Anchors can be attached to any value type (scalars, mappings, sequences) |
+| P-44 | An anchor before a key, in its line, belongs to the key: in `&x a: 1` it is that of `a`. In a line above, it belongs to the whole mapping. An alias of a scalar can be a key. Any other alias as a key produces an error diagnostic, and the key is its text (`*x`) |
 
 ## 11. Parser — Error Handling
 
@@ -125,8 +134,13 @@
 |----|----------|
 | PR-01 | Empty or whitespace-only input returns an empty document list with an info diagnostic with code `emptyInput` |
 | PR-02 | Nesting depth exceeding 64 levels produces an error diagnostic with code `depthLimitExceeded` and returns `.null` for the over-deep value |
-| PR-03 | A token that cannot start a value inside a flow sequence produces one error diagnostic with code `unexpectedToken` and is skipped; the items around it are kept |
+| PR-03 | A mistake inside a flow collection produces an error diagnostic with code `unexpectedToken`: a missing comma or closing bracket, two commas in a row, a token that cannot begin an entry. The entries around it are kept. Only the first mistake of each collection is reported, as further ones can follow from it |
 | PR-04 | An alias whose value would make the document more than 512 levels deep produces an error diagnostic with code `depthLimitExceeded` and resolves to `.null` |
+| PR-05 | What stands behind a value in its line and does not belong to it produces an error diagnostic with code `unexpectedToken`, and is left out up to the end of the line. A block collection that begins in the line of its key (`a: b: c`, `a: - b`) or of a `---` produces this error too, but is read |
+| PR-06 | A line that belongs to no entry of the block collection around it is left out: one that is indented farther than the entries produces an error diagnostic with code `invalidIndentation`, one of another kind (`- x` between keys, or a key between `-` entries) `unexpectedToken`. Several of them in a row produce one error, and the entries behind them are read |
+| PR-07 | A key without a `:` in its line produces an error diagnostic with code `expectedMappingValue`. Its value is what stands below it and farther to the right or behind a `:`, or `.null` |
+| PR-08 | A value below a document without a `---` between them is a document of its own, and produces an error diagnostic with code `unexpectedToken`. Several of them in a row produce one error. Text behind `...` produces this error too, and is left out |
+| PR-09 | A plain scalar cannot begin with `@`, `` ` ``, `,`, `%` (except at the beginning of a line), with `&` or `*` without a name, with `|` or `>` that begins no block scalar, and inside a flow collection not with a `-` and a blank (`[- a]`). It is read as it stands, and produces an error diagnostic with code `unexpectedCharacter` |
 
 ## 12. API and Protocol Conformance
 
