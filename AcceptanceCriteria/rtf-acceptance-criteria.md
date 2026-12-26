@@ -109,6 +109,8 @@
 | AC-PAR-004 | Text at the end of a document without a trailing `\\par` is still captured as a final paragraph |
 | AC-PAR-005 | An empty paragraph (consecutive `\\par\\par`) produces an empty paragraph block |
 | AC-PAR-006 | `\\line` inserts a line break (soft return) within the current paragraph, without ending the paragraph |
+| AC-PAR-007 | A `\` at the end of a line is the same as `\\par`. The files of macOS end their paragraphs like this |
+| AC-PAR-008 | `\\sect` ends a section and its last paragraph. If a `\\par` stands in front of it, there is no empty paragraph |
 
 ---
 

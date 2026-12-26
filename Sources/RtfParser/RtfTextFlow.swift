@@ -44,6 +44,10 @@ struct RtfTextFlow: Sendable {
         }
     }
 
+    mutating func endSection(format: RtfFormatState) {
+        flushRuns(format: format)
+    }
+
     mutating func appendPageBreak(format: RtfFormatState) {
         flushRuns(format: format)
         blocks.append(.pageBreak)

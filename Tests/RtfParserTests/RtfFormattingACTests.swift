@@ -124,4 +124,28 @@ final class RtfFormattingACTests: XCTestCase {
             XCTAssertEqual(p2.format.alignment, .left)
         } else { XCTFail("Expected second paragraph") }
     }
+
+    // MARK: - Ends of Paragraphs
+
+    private func paragraphs(_ content: String) -> [RtfParagraph] {
+        let result = parser.parse("{\\rtf1" + content + "}")
+        assertNoErrors(result.diagnostics)
+        return result.value!.body.compactMap { if case .paragraph(let paragraph) = $0 { paragraph } else { nil } }
+    }
+
+    // AC-PAR-007: a backslash at the end of a line
+    func test_backslashAtTheEndOfALine() {
+        for newline in ["\n", "\r\n", "\r"] {
+            let found = paragraphs("\\qc one\\" + newline + "\\" + newline + "\\pard two" + newline + " three\\" + newline)
+            XCTAssertEqual(found.map { $0.runs.map(\.text).joined() }, ["one", "", "two three"])
+            XCTAssertEqual(found.map(\.format.alignment), [.center, .center, .left])
+        }
+    }
+
+    // AC-PAR-008: the end of a section
+    func test_endOfASection() {
+        let found = paragraphs("\\qc one\\sect\\sectd\\pard two\\par\\sect three")
+        XCTAssertEqual(found.map { $0.runs.map(\.text).joined() }, ["one", "two", "three"])
+        XCTAssertEqual(found.map(\.format.alignment), [.center, .left, .left])
+    }
 }

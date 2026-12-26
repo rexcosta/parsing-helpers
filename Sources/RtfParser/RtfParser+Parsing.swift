@@ -194,6 +194,8 @@ extension RtfParser {
             case .controlSymbol(let ch):
                 state.advance()
                 addNode(.controlSymbol(ch), token)
+                // A backslash at the end of a line is the same as \par
+                if ch == "\n" || ch == "\r" { flow.endParagraph(format: currentFormat) }
 
             case .text, .hexByte:
                 state.advance() // `readText` has read them
@@ -457,6 +459,10 @@ extension RtfParser {
         // Paragraph break
         case "par":
             flow.endParagraph(format: currentFormat)
+
+        // End of a section, and of its last paragraph
+        case "sect":
+            flow.endSection(format: currentFormat)
 
         // Line break (soft return) — add newline character to current runs
         case "line":
