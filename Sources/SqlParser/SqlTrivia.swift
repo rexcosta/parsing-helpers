@@ -4,6 +4,10 @@ public struct SqlTrivia: Sendable, Equatable, Codable {
     case singleLineComment(String)
     case blockComment(String)
     case newline(String)
+    /// A line for the program that runs the script, and not for the database: `DELIMITER //`, `\connect shop`.
+    case command(String)
+    /// The rows behind `COPY … FROM stdin`, with the `\.` that ends them.
+    case data(String)
   }
 
   public let pieces: [Piece]
@@ -24,6 +28,8 @@ public struct SqlTrivia: Sendable, Equatable, Codable {
       case .singleLineComment(let s): return s
       case .blockComment(let s): return s
       case .newline(let s): return s
+      case .command(let s): return s
+      case .data(let s): return s
       }
     }.joined()
   }

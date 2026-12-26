@@ -6,19 +6,38 @@ public struct SqlLexer: Sendable {
   public private(set) var diagnostics: DiagnosticCollection
 
   private let dialect: SqlDialect
+  /// Whether this can be more than one expression, with the lines that only a script has.
+  private let isScript: Bool
   private var utf8: String.UTF8View
   private var index: String.UTF8View.Index
   private var offset: Int
   private var line: Int
   private var column: Int
 
+  /// What ends a statement behind a line with `DELIMITER`. Empty for the `;`.
+  private var delimiter: [UInt8] = []
+  private var head = StatementHead.none
+  /// Whether a program of Oracle stands here. It goes on to the next `/`, so what is behind a `;` begins no line of SQL*Plus.
+  private var isProgram = false
+  /// Whether the rows for the `COPY` before this begin with the next line.
+  private var hasRows = false
+  /// Whether no line with `\.` follows, or none of the tags `$a$` has another one. Then nothing looks for them again.
+  private var lacksRowEnd = false, lacksTagEnd = false
+  /// The `/*!` whose text is read as code, until its `*/`.
+  private var openCode: SourceRange?
+
   public init(_ source: String, dialect: SqlDialect = .ansi) {
     self.init(source, config: dialect.makeConfiguration())
   }
 
   public init(_ source: String, config: any SqlDialectConfiguration) {
+    self.init(source, config: config, isScript: true)
+  }
+
+  init(_ source: String, config: any SqlDialectConfiguration, isScript: Bool) {
     self.source = source
     self.config = config
+    self.isScript = isScript
     self.dialect = config.dialect
     self.diagnostics = DiagnosticCollection()
     self.utf8 = source.utf8
@@ -32,79 +51,33 @@ public struct SqlLexer: Sendable {
 
   public mutating func tokenize() -> [SqlToken] {
     var tokens: [SqlToken] = []
-
-    while !isAtEnd {
-      // Collect leading trivia
-      let leading = collectTrivia(stopAtNewline: false)
-
-      guard !isAtEnd else {
-        // Only trivia left — attach to EOF
-        let eofPos = currentPosition()
-        let eofRange = SourceRange(start: eofPos, end: eofPos)
-        tokens.append(SqlToken(
-          kind: .eof,
-          text: "",
-          range: eofRange,
-          leadingTrivia: leading,
-          trailingTrivia: .empty
-        ))
-        return tokens
-      }
-
-      // Scan the main token
-      var token = scanToken()
-
-      // Collect trailing trivia (only whitespace on same line, stop at newline)
-      let trailing = collectTrivia(stopAtNewline: true)
-
-      token = SqlToken(
-        kind: token.kind,
-        text: token.text,
-        range: token.range,
-        leadingTrivia: leading,
-        trailingTrivia: trailing
-      )
-      tokens.append(token)
-    }
-
-    // Append EOF
-    let eofPos = currentPosition()
-    let eofRange = SourceRange(start: eofPos, end: eofPos)
-    tokens.append(SqlToken(
-      kind: .eof,
-      text: "",
-      range: eofRange,
-      leadingTrivia: .empty,
-      trailingTrivia: .empty
-    ))
-
+    repeat { tokens.append(scanWithTrivia()) } while !tokens[tokens.count - 1].isEOF
     return tokens
   }
 
   /// Scan a single token with its trivia, for use by Sequence/IteratorProtocol.
   public mutating func scanNextToken() -> SqlToken? {
-    guard !isAtEnd else { return nil }
+    let token = scanWithTrivia()
+    return token.isEOF ? nil : token
+  }
 
+  /// The next token with what stands around it. At the end of the text, that with the kind `.eof`.
+  private mutating func scanWithTrivia() -> SqlToken {
     let leading = collectTrivia(stopAtNewline: false)
-
     guard !isAtEnd else {
-      // Only trivia left - return nil (EOF)
-      return nil
+      if let openCode {
+        diagnostics.append(.error("Unterminated block comment", at: openCode, code: SqlDiagnosticCode.unterminatedComment.rawValue))
+        self.openCode = nil
+      }
+      let end = currentPosition()
+      return SqlToken(kind: .eof, text: "", range: SourceRange(start: end, end: end), leadingTrivia: leading)
     }
-
-    var token = scanToken()
+    let token = scanToken()
+    follow(token)
     let trailing = collectTrivia(stopAtNewline: true)
-
-    token = SqlToken(
-      kind: token.kind,
-      text: token.text,
-      range: token.range,
-      leadingTrivia: leading,
-      trailingTrivia: trailing
-    )
-
-    if token.kind == .eof { return nil }
-    return token
+    // `SET ECHO OFF` of SQL*Plus needs no `;`.
+    if head == .set && dialect.isAny(of: .oracle), case .newline? = trailing.pieces.last { head = .none }
+    return SqlToken(kind: token.kind, text: token.text, range: token.range, leadingTrivia: leading, trailingTrivia: trailing)
   }
 
   /// Create an EOF token at the current position.
@@ -121,6 +94,7 @@ public struct SqlLexer: Sendable {
   /// (used for trailing trivia — don't gobble next line's leading trivia).
   private mutating func collectTrivia(stopAtNewline: Bool) -> SqlTrivia {
     var pieces: [SqlTrivia.Piece] = []
+    if !stopAtNewline, let rows = scanRows() { pieces.append(.data(rows)) }
 
     while !isAtEnd {
       let byte = currentByte
@@ -167,6 +141,14 @@ public struct SqlLexer: Sendable {
         continue
       }
 
+      // Code of MySQL: /*!50003 ... */
+      if let length = byte == asciiSlash ? codeStartLength : byte == asciiStar && openCode != nil && peekNext() == asciiSlash ? 2 : nil {
+        let sign = makeToken(.eof, length: length)
+        openCode = byte == asciiSlash ? sign.range : nil
+        pieces.append(.blockComment(sign.text))
+        continue
+      }
+
       // Block comment: /* ... */
       if byte == asciiSlash && peekNext() == asciiStar {
         let start = currentPosition()
@@ -175,6 +157,11 @@ public struct SqlLexer: Sendable {
         let range = SourceRange(start: start, end: end)
         _ = range
         pieces.append(.blockComment(commentText))
+        continue
+      }
+
+      if let command = scanCommand() {
+        pieces.append(.command(command))
         continue
       }
 
@@ -248,6 +235,7 @@ public struct SqlLexer: Sendable {
   // MARK: - Token Scanning
 
   private mutating func scanToken() -> SqlToken {
+    if isDelimiter() { return makeToken(.semicolon, length: delimiter.count) }
     let byte = currentByte
 
     switch byte {
@@ -260,6 +248,10 @@ public struct SqlLexer: Sendable {
       return makeSingleCharToken(.comma)
     case asciiSemicolon:
       return makeSingleCharToken(.semicolon)
+    case asciiSlash where isRunSign:
+      return makeSingleCharToken(.batchSeparator)
+    case asciiBackslash where (peekNext() ?? 0) | 0x20 == asciiLowerG && dialect.isAny(of: .postgresql, .mysql): // `\gset`, `\G`
+      return makeToken(.semicolon, length: lineLength)
     case asciiPlus, asciiDash, asciiStar, asciiSlash, asciiPercent, asciiEquals, asciiLessThan, asciiGreaterThan, asciiBang,
       asciiAmpersand, asciiPipe, asciiCaret, asciiTilde:
       return scanOperator()
@@ -541,7 +533,7 @@ public struct SqlLexer: Sendable {
     advanceSimple()
     let nameStart = currentPosition()
     advanceSimple() // a letter or the second `@`
-    while !isAtEnd && isIdentContinue(currentByte) { advanceSimple() }
+    advanceName()
     return makeToken(.namedParam(makeToken(.eof, from: nameStart).text), from: start)
   }
 
@@ -555,8 +547,8 @@ public struct SqlLexer: Sendable {
   private mutating func scanDollar() -> SqlToken {
     guard let next = peekNext() else { return scanUnknownChar() }
     if isDigit(next) { return dialect == .sqlServer ? scanMoney() : scanNumberedParam() }
-    if dialect == .postgresql { return scanDollarQuotedString() ?? scanUnknownChar() }
-    return isIdentStart(next) ? scanNamedParam() : scanUnknownChar()
+    if dialect.isAny(of: .postgresql), let text = scanDollarQuotedString() { return text }
+    return isIdentStart(next) && dialect != .postgresql ? scanNamedParam() : scanUnknownChar()
   }
 
   /// `$1.50`
@@ -567,18 +559,25 @@ public struct SqlLexer: Sendable {
     return SqlToken(kind: .decimalLiteral(token.text), text: token.text, range: token.range)
   }
 
-  /// `$$…$$` or `$tag$…$tag$`, or nil if no tag begins here
+  /// `$$…$$` or `$tag$…$tag$`, or nil if no tag begins here. In a script of any database, the tag must stand there twice.
   private mutating func scanDollarQuotedString() -> SqlToken? {
     var tag = [asciiDollar]
     while let byte = peekAt(tag.count), byte != asciiDollar {
       guard tag.count == 1 ? isIdentStart(byte) : isIdentContinue(byte) else { return nil }
       tag.append(byte)
     }
-    guard peekAt(tag.count) == asciiDollar else { return nil }
+    let isStrict = dialect == .ansi && tag.count > 1 // There, `$a$` can be a parameter of SQLite.
+    guard peekAt(tag.count) == asciiDollar && !(isStrict && lacksTagEnd) else { return nil }
     tag.append(asciiDollar)
-    let start = currentPosition()
-    for _ in tag { advanceSimple() }
-    return scanText(from: start, until: tag, name: "dollar-quoted string")
+    var ahead = self
+    for _ in tag { ahead.advanceSimple() }
+    let text = ahead.scanText(from: currentPosition(), until: tag, name: "dollar-quoted string")
+    if isStrict && ahead.diagnostics.count > diagnostics.count {
+      lacksTagEnd = true
+      return nil
+    }
+    self = ahead
+    return text
   }
 
   private func matchesSequence(_ seq: [UInt8]) -> Bool {
@@ -794,7 +793,7 @@ public struct SqlLexer: Sendable {
     let whole = digitCount(from: 0, isDigit)
     var length = whole
     if peekAt(length) == asciiDot { length += 1 + digitCount(from: length + 1, isDigit) }
-    if dialect == .mysql, length == whole, isIdentContinue(peekAt(length) ?? 0), !hasExponent(at: length) {
+    if dialect == .mysql, length == whole, isIdentContinue(peekAt(length) ?? 0), !isDelimiter(at: length), !hasExponent(at: length) {
       return scanIdentifierOrKeyword() // a name like `2020_sales`
     }
     if hasExponent(at: length) {
@@ -891,21 +890,13 @@ public struct SqlLexer: Sendable {
   // MARK: - Identifiers & Keywords
 
   private mutating func scanIdentifierOrKeyword() -> SqlToken {
+    if let length = separatorLength { return makeToken(.batchSeparator, length: length) }
     let start = currentPosition()
-
-    while !isAtEnd && isIdentContinue(currentByte) {
-      advanceSimple()
-    }
-
+    advanceName()
     let end = currentPosition()
     let range = SourceRange(start: start, end: end)
     let text = range.substring(from: source)
     let upper = text.uppercased()
-
-    // Check for GO batch separator (SQL Server)
-    if dialect == .sqlServer && upper == "GO" {
-      return SqlToken(kind: .batchSeparator, text: text, range: range)
-    }
 
     // Check if it's a reserved keyword
     if config.reservedKeywords.contains(upper) {
@@ -913,6 +904,172 @@ public struct SqlLexer: Sendable {
     }
 
     return SqlToken(kind: .identifier(text), text: text, range: range)
+  }
+
+  /// Goes on to the end of the name here. A delimiter such as `$$` does not belong to it.
+  private mutating func advanceName() {
+    while !isAtEnd && isIdentContinue(currentByte) && !(currentByte == asciiDollar && isDelimiter()) { advanceSimple() }
+  }
+
+  // MARK: - Scripts
+
+  /// What the first words of a statement say about the lines in it and behind it.
+  private enum StatementHead {
+    /// A statement begins here.
+    case none
+    case set, create, createType, copy, copyFrom, copyFromStdin
+    case other
+  }
+
+  /// Keeps what `token` says about the lines that follow.
+  private mutating func follow(_ token: SqlToken) {
+    switch token.kind {
+    case .semicolon, .batchSeparator:
+      hasRows = head == .copyFromStdin && !lacksRowEnd
+      isProgram = isProgram && token.kind == .semicolon
+      head = .none
+      return
+    case .equals where head == .set: head = .other // This one is no line of SQL*Plus.
+    default: if head == .other { return }
+    }
+    let word = token.word
+    switch head {
+    case .none:
+      head = word == "SET" ? .set : word == "CREATE" ? .create : word == "COPY" ? .copy : .other
+      isProgram = isProgram || dialect.isAny(of: .oracle) && (word == "DECLARE" || word == "BEGIN")
+    case .create:
+      if ["OR", "REPLACE", "EDITIONABLE", "NONEDITIONABLE"].contains(word) { break }
+      isProgram = isProgram || dialect.isAny(of: .oracle) && ["FUNCTION", "PROCEDURE", "TRIGGER", "PACKAGE"].contains(word)
+      head = word == "TYPE" ? .createType : .other
+    case .createType:
+      isProgram = isProgram || dialect.isAny(of: .oracle) && word == "BODY"
+      head = .other
+    case .copy: if word == "FROM" { head = .copyFrom }
+    case .copyFrom: head = word == "STDIN" ? .copyFromStdin : .copy
+    case .set, .copyFromStdin, .other: break
+    }
+  }
+
+  /// Consumes the rows behind `COPY … FROM stdin`, with the line `\.` that ends them. Nil if there are none here.
+  private mutating func scanRows() -> String? {
+    guard hasRows else { return nil }
+    hasRows = false
+    let start = currentPosition()
+    guard start.column == 0 else { return nil } // Something else stands behind the `;`.
+    var ahead = self
+    while !ahead.isAtEnd {
+      let length = ahead.lineLength, isLast = length == 2 && ahead.currentByte == asciiBackslash && ahead.peekNext() == asciiDot
+      for _ in 0..<length { ahead.advanceSimple() }
+      if isLast {
+        self = ahead
+        return makeToken(.eof, from: start).text
+      }
+      ahead.advanceNewline()
+    }
+    lacksRowEnd = true
+    return nil
+  }
+
+  /// Consumes a line for the program that runs the script: `DELIMITER //`, `\connect a`. Nil if another one stands here.
+  private mutating func scanCommand() -> String? {
+    guard isScript && head == .none && (isFirstInLine || currentByte == asciiBackslash) else { return nil }
+    let isCommand: Bool
+    switch currentByte {
+    case asciiBackslash: isCommand = dialect.isAny(of: .postgresql) && peekNext() ?? 0 > asciiSpace
+    case asciiDot: isCommand = dialect.isAny(of: .sqlite) && isIdentStart(peekNext() ?? 0)
+    case asciiColon: isCommand = dialect.isAny(of: .sqlServer) && sqlcmdCommands.contains(word(at: 1)) && !argument.isEmpty
+    // In the other dialects, `@` begins a variable.
+    case asciiAt:
+      isCommand = dialect == .oracle || dialect == .ansi && text(at: 0) { $0 > asciiSpace }.uppercased().contains(".SQL")
+    default:
+      let word = word(at: 0)
+      let isClient = dialect.isAny(of: .mysql) && mysqlCommands.contains(word) && !argument.isEmpty
+      if isClient && word == "DELIMITER" { delimiter = Array(argument.utf8) }
+      isCommand = isClient || dialect.isAny(of: .oracle) && !isProgram && oracleCommands.contains(word)
+    }
+    return isCommand ? makeToken(.eof, length: lineLength).text : nil
+  }
+
+  /// The second word of the line, as it stands there.
+  private var argument: String {
+    var length = 0
+    while peekAt(length) ?? 0 > asciiSpace { length += 1 }
+    while isBlank(peekAt(length) ?? 0) { length += 1 }
+    return text(at: length) { $0 > asciiSpace }
+  }
+
+  /// How long the `/*!50003` is behind which MySQL runs what stands in the comment. Nil if this is another comment.
+  private var codeStartLength: Int? {
+    guard peekNext() == asciiStar && peekAt(2) == asciiBang && dialect.isAny(of: .mysql) else { return nil }
+    let digits = digitCount(from: 3, isDigit)
+    if peekAt(3) == asciiNine && peekAt(4) == asciiNine { return nil } // for a version that will never be
+    return digits > 0 || dialect == .mysql ? 3 + digits : nil
+  }
+
+  /// How long the `GO` is that ends a batch in SQL Server, with the number behind it: `GO 5`. Nil if this is a name.
+  private var separatorLength: Int? {
+    guard isScript && currentByte | 0x20 == asciiLowerG && dialect.isAny(of: .sqlServer) else { return nil }
+    guard isFirstInLine && word(at: 0) == "GO" else { return nil }
+    var length = 2
+    while isBlank(peekAt(length) ?? 0) { length += 1 }
+    let digits = digitCount(from: length, isDigit)
+    length = digits > 0 ? length + digits : 2
+    return isLastInLine(at: length) ? length : nil
+  }
+
+  /// Whether the `/` here ends a statement or a program in Oracle, and is no division.
+  private var isRunSign: Bool {
+    guard isScript && dialect.isAny(of: .oracle) && isFirstInLine && isLastInLine(at: 1) else { return false }
+    if dialect == .oracle || head == .none { return true }
+    var ahead = self
+    ahead.advanceSimple()
+    (ahead.head, ahead.isProgram) = (.none, false)
+    _ = ahead.collectTrivia(stopAtNewline: false)
+    return ahead.isAtEnd || statementWords.contains(ahead.word(at: 0))
+  }
+
+  /// Whether what ends a statement behind `DELIMITER` stands `offset` bytes on.
+  private func isDelimiter(at offset: Int = 0) -> Bool {
+    !delimiter.isEmpty && delimiter.indices.allSatisfy { peekAt(offset + $0) == delimiter[$0] }
+  }
+
+  /// Whether only blanks stand before this in its line.
+  private var isFirstInLine: Bool {
+    let last = utf8[..<index].last { !isBlank($0) }
+    return last == nil || last == asciiLF || last == asciiCR
+  }
+
+  /// Whether nothing but comments or a `;` follows in the line, from `offset` bytes on.
+  private func isLastInLine(at offset: Int) -> Bool {
+    var end = offset, isInComment = false
+    while let byte = peekAt(end), byte != asciiLF && byte != asciiCR {
+      let next = peekAt(end + 1)
+      if isInComment ? byte == asciiStar && next == asciiSlash : byte == asciiSlash && next == asciiStar {
+        isInComment.toggle()
+        end += 1
+      } else if !isInComment && !isBlank(byte) {
+        return byte == asciiSemicolon || byte == asciiDash && next == asciiDash
+      }
+      end += 1
+    }
+    return true
+  }
+
+  /// How many bytes there are up to the end of the line.
+  private var lineLength: Int {
+    var length = 0
+    while let byte = peekAt(length), byte != asciiLF && byte != asciiCR { length += 1 }
+    return length
+  }
+
+  /// The word that stands `offset` bytes on in capital letters, or "" if there is none.
+  private func word(at offset: Int) -> String { text(at: offset, while: isIdentContinue).uppercased() }
+
+  /// The text from `offset` bytes on, up to the first byte that does not fit.
+  private func text(at offset: Int, while fits: (UInt8) -> Bool) -> String {
+    var end = offset
+    while let byte = peekAt(end), fits(byte) { end += 1 }
+    return String(source[utf8.index(index, offsetBy: offset)..<utf8.index(index, offsetBy: end)])
   }
 
   // MARK: - Unknown Characters
@@ -1000,6 +1157,14 @@ public struct SqlLexer: Sendable {
   }
 }
 
+/// The commands of the programs that run a script: `mysql`, `sqlcmd` and SQL*Plus. They end with their line.
+private let mysqlCommands: Set = ["DELIMITER", "SOURCE"]
+private let sqlcmdCommands: Set = ["CONNECT", "ERROR", "ON", "OUT", "R", "SETVAR"]
+private let oracleCommands: Set = [
+  "ACCEPT", "CLEAR", "COLUMN", "CONNECT", "DEFINE", "EXIT", "HOST", "PAUSE", "PROMPT", "QUIT", "REM", "REMARK", "SPOOL", "UNDEFINE",
+  "VARIABLE", "WHENEVER",
+]
+
 // MARK: - ASCII Constants
 
 private let asciiLF: UInt8 = 0x0A        // \n
@@ -1049,6 +1214,7 @@ private let asciiLowerA: UInt8 = 0x61    // a
 private let asciiLowerB: UInt8 = 0x62    // b
 private let asciiLowerE: UInt8 = 0x65    // e
 private let asciiLowerF: UInt8 = 0x66    // f
+private let asciiLowerG: UInt8 = 0x67    // g
 private let asciiLowerN: UInt8 = 0x6E    // n
 private let asciiLowerO: UInt8 = 0x6F    // o
 private let asciiLowerQ: UInt8 = 0x71    // q

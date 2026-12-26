@@ -118,7 +118,9 @@ struct SqlNameTests {
   ])
   func reservedWords(source: String, tree: String, mistake: String) {
     #expect(mistakes(source) == [mistake])
-    #expect(read(source) == "\(tree) !! \(mistake)")
+    for dialect in [SqlDialect.ansi, .mysql, .sqlite, .sqlServer, .oracle] { // `SELECT FROM t` is a query in PostgreSQL.
+      #expect(read(source, dialect) == "\(tree) !! \(mistake)", "\(dialect)")
+    }
   }
 
   @Test("AC 3.1: a statement without the name that it needs", arguments: [
@@ -178,7 +180,7 @@ struct SqlNameTests {
   }
 
   @Test("ON is the value of a setting", arguments: [
-    ("SET NOCOUNT ON", "SET NOCOUNT = ON"), ("SET a = on, b", "SET a = on; ERROR(, b) !! 1:11 Unexpected ','"), ("SET a TO OFF", "SET a = OFF"),
+    ("SET NOCOUNT ON", "SET NOCOUNT = ON"), ("SET a = on, b", "SET a = ROW(on, b)"), ("SET a TO OFF", "SET a = OFF"),
     ("PRAGMA foreign_keys = ON", "PRAGMA foreign_keys = ON"), ("PRAGMA foreign_keys(ON)", "PRAGMA foreign_keys = ON"),
     ("SET a", "SET a =  !! 1:6 Expected an expression"),
   ])

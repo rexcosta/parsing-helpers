@@ -107,6 +107,48 @@ public indirect enum SqlStatement: Sendable, Equatable, Codable {
   case describe(DescribeNode)
   case vacuum(VacuumNode)
   case pragma(PragmaNode)
+
+  /// From the first to the last token, without the `;` behind it. That of an empty statement is its `;`.
+  public var range: SourceRange {
+    switch self {
+    case .empty(let range): range
+    case .raw(let tokens): tokens.last.map { SourceRange(start: tokens[0].range.start, end: $0.range.end) } ?? .empty
+    case .select(let node): node.range
+    case .insert(let node): node.range
+    case .update(let node): node.range
+    case .delete(let node): node.range
+    case .createTable(let node): node.range
+    case .dropTable(let node): node.range
+    case .truncateTable(let node): node.range
+    case .call(let node): node.range
+    case .merge(let node): node.range
+    case .executeImmediate(let node): node.range
+    case .alterTable(let node): node.range
+    case .createView(let node): node.range
+    case .dropView(let node): node.range
+    case .createIndex(let node): node.range
+    case .dropIndex(let node): node.range
+    case .createSchema(let node): node.range
+    case .dropSchema(let node): node.range
+    case .createProgram(let node): node.range
+    case .grant(let node): node.range
+    case .revoke(let node): node.range
+    case .deny(let node): node.range
+    case .beginTransaction(let node): node.range
+    case .commit(let node): node.range
+    case .rollback(let node): node.range
+    case .savepoint(let node): node.range
+    case .releaseSavepoint(let node): node.range
+    case .explain(let node): node.range
+    case .use(let node): node.range
+    case .set(let node): node.range
+    case .show(let node): node.range
+    case .describe(let node): node.range
+    case .vacuum(let node): node.range
+    case .pragma(let node): node.range
+    case .error(let node): node.range
+    }
+  }
 }
 
 // MARK: - Error Node
@@ -456,11 +498,22 @@ public struct CommonTableExpression: Sendable, Equatable, Codable {
 // MARK: - INSERT
 
 public struct InsertNode: Sendable, Equatable, Codable {
-  public let table: String
-  public let columns: [String]?
-  public let source: InsertSource
-  public let returning: ReturningClauseNode?
-  public let range: SourceRange
+  public internal(set) var withClause: WithClause?
+  public internal(set) var orAction: SqlOrAction?
+  /// The number in `INSERT TOP (5) INTO a` in SQL Server
+  public internal(set) var limit: SqlExpression?
+  public internal(set) var isLimitPercent = false
+  public internal(set) var table: String
+  public internal(set) var alias: String?
+  public internal(set) var columns: [String]?
+  public internal(set) var source: InsertSource
+  /// `new` in `VALUES (1, 2) AS new (a, b)`: what MySQL calls the new row in `ON DUPLICATE KEY UPDATE`.
+  public internal(set) var rowAlias: String?
+  public internal(set) var rowColumns: [String]?
+  /// What to do with a row that is there already. SQLite can have more than one.
+  public internal(set) var conflicts: [SqlConflictClause] = []
+  public internal(set) var returning: ReturningClauseNode?
+  public internal(set) var range: SourceRange
 
   public init(table: String, columns: [String]?, source: InsertSource, returning: ReturningClauseNode? = nil, range: SourceRange) {
     self.table = table
@@ -472,19 +525,56 @@ public struct InsertNode: Sendable, Equatable, Codable {
 }
 
 public enum InsertSource: Sendable, Equatable, Codable {
+  /// `INSERT INTO a SET b = 1` of MySQL is the same as `INSERT INTO a (b) VALUES (1)`.
   case values([[SqlExpression]])
   case select(Box<SelectNode>)
+  /// `DEFAULT VALUES`
+  case defaultValues
+  /// `INSERT INTO a EXEC b` in SQL Server: the rows that a procedure gives
+  case execute(SqlStatement)
+}
+
+/// What to do with a row that cannot be written: `INSERT OR IGNORE` in SQLite, `INSERT IGNORE` in MySQL.
+public enum SqlOrAction: String, Sendable, Equatable, Codable {
+  /// `REPLACE INTO` too
+  case replace
+  case ignore, abort, fail, rollback
+  case mysqlIgnore
+}
+
+/// `ON CONFLICT (a) DO UPDATE SET b = 1`, or `ON DUPLICATE KEY UPDATE b = 1` in MySQL
+public struct SqlConflictClause: Sendable, Equatable, Codable {
+  /// The columns in parentheses. Empty if any conflict is meant.
+  public internal(set) var target: [OrderByItem] = []
+  /// The condition of the index: `ON CONFLICT (a) WHERE b DO …`
+  public internal(set) var targetCondition: SqlExpression?
+  /// `ON CONFLICT ON CONSTRAINT a`
+  public internal(set) var constraint: String?
+  /// Empty in `DO NOTHING`.
+  public internal(set) var setClauses: [SetClause] = []
+  public internal(set) var whereClause: SqlExpression?
+  public internal(set) var range: SourceRange
 }
 
 // MARK: - UPDATE
 
 public struct UpdateNode: Sendable, Equatable, Codable {
-  public let table: String
-  public let alias: String?
-  public let setClauses: [SetClause]
-  public let whereClause: SqlExpression?
-  public let returning: ReturningClauseNode?
-  public let range: SourceRange
+  public internal(set) var withClause: WithClause?
+  public internal(set) var orAction: SqlOrAction?
+  public internal(set) var table: String
+  public internal(set) var alias: String?
+  public internal(set) var setClauses: [SetClause]
+  public internal(set) var from: FromClause?
+  /// What joins the first table behind `FROM`. Without a `FROM`, what joins `table`: `UPDATE a JOIN b ON … SET …` in MySQL.
+  public internal(set) var joins: [JoinClause] = []
+  public internal(set) var whereClause: SqlExpression?
+  public internal(set) var orderBy: [OrderByItem]?
+  /// The number in `LIMIT 5`, or in `UPDATE TOP (5) a`
+  public internal(set) var limit: SqlExpression?
+  public internal(set) var isLimitPercent = false
+  public internal(set) var offset: SqlExpression?
+  public internal(set) var returning: ReturningClauseNode?
+  public internal(set) var range: SourceRange
 
   public init(table: String, alias: String? = nil, setClauses: [SetClause], whereClause: SqlExpression? = nil, returning: ReturningClauseNode? = nil, range: SourceRange) {
     self.table = table
@@ -497,25 +587,48 @@ public struct UpdateNode: Sendable, Equatable, Codable {
 }
 
 public struct SetClause: Sendable, Equatable, Codable {
-  public let column: String
+  /// More than one in `(a, b) = (1, 2)`. An element of an array stands there as in the text: `a[1]`.
+  public let columns: [String]
+  /// `=`, or in SQL Server also `+=` and the like
+  public let op: String
   public let value: SqlExpression
   public let range: SourceRange
 
-  public init(column: String, value: SqlExpression, range: SourceRange) {
-    self.column = column
+  /// The first of the columns
+  public var column: String { columns.first ?? "" }
+
+  public init(columns: [String], op: String = "=", value: SqlExpression, range: SourceRange) {
+    self.columns = columns
+    self.op = op
     self.value = value
     self.range = range
+  }
+
+  public init(column: String, value: SqlExpression, range: SourceRange) {
+    self.init(columns: [column], value: value, range: range)
   }
 }
 
 // MARK: - DELETE
 
 public struct DeleteNode: Sendable, Equatable, Codable {
-  public let table: String
-  public let alias: String?
-  public let whereClause: SqlExpression?
-  public let returning: ReturningClauseNode?
-  public let range: SourceRange
+  public internal(set) var withClause: WithClause?
+  public internal(set) var orAction: SqlOrAction?
+  public internal(set) var table: String
+  public internal(set) var alias: String?
+  /// `b` in `DELETE a, b FROM …` or `DELETE FROM a, b USING …` of MySQL
+  public internal(set) var otherTables: [String] = []
+  /// The first table behind `USING`, or behind the `FROM` in `DELETE a FROM b`
+  public internal(set) var from: FromClause?
+  public internal(set) var joins: [JoinClause] = []
+  public internal(set) var whereClause: SqlExpression?
+  public internal(set) var orderBy: [OrderByItem]?
+  /// The number in `LIMIT 5`, or in `DELETE TOP (5) FROM a`
+  public internal(set) var limit: SqlExpression?
+  public internal(set) var isLimitPercent = false
+  public internal(set) var offset: SqlExpression?
+  public internal(set) var returning: ReturningClauseNode?
+  public internal(set) var range: SourceRange
 
   public init(table: String, alias: String? = nil, whereClause: SqlExpression? = nil, returning: ReturningClauseNode? = nil, range: SourceRange) {
     self.table = table
@@ -529,11 +642,16 @@ public struct DeleteNode: Sendable, Equatable, Codable {
 // MARK: - CREATE TABLE
 
 public struct CreateTableNode: Sendable, Equatable, Codable {
-  public let ifNotExists: Bool
-  public let name: String
-  public let columns: [SqlColumnDefinition]
-  public let constraints: [TableConstraint]
-  public let range: SourceRange
+  public internal(set) var ifNotExists: Bool
+  public internal(set) var isTemporary = false
+  public internal(set) var name: String
+  public internal(set) var columns: [SqlColumnDefinition]
+  public internal(set) var constraints: [TableConstraint]
+  /// The tables whose columns this one has too: `LIKE a`, `INHERITS (a)`, `PARTITION OF a`
+  public internal(set) var likeTables: [String] = []
+  /// The query of `CREATE TABLE a AS SELECT …`
+  public internal(set) var query: Box<SqlStatement>?
+  public internal(set) var range: SourceRange
 
   public init(ifNotExists: Bool = false, name: String, columns: [SqlColumnDefinition], constraints: [TableConstraint] = [], range: SourceRange) {
     self.ifNotExists = ifNotExists
@@ -563,23 +681,50 @@ public enum ColumnConstraint: Sendable, Equatable, Codable {
   case notNull
   case unique
   case defaultValue(SqlExpression)
-  case references(String, String?)     // table, column?
+  /// The table and its column, if it is named
+  case references(String, String?, onDelete: SqlReferenceAction? = nil, onUpdate: SqlReferenceAction? = nil)
   case check(SqlExpression)
+  /// `AUTO_INCREMENT`, `AUTOINCREMENT`, `IDENTITY(1, 1)`, `GENERATED ALWAYS AS IDENTITY`
+  case autoIncrement
+  /// `GENERATED ALWAYS AS (a + b)`, or only `AS (a + b)`
+  case generated(SqlExpression)
+  case collate(String)
+  case comment(String)
 }
 
+/// In a list of columns, what is no column stands as its text: `lower(name)`.
 public enum TableConstraint: Sendable, Equatable, Codable {
   case primaryKey([String])
   case unique([String])
-  case foreignKey([String], String, [String])  // columns, refTable, refColumns
+  /// The columns, the other table, and its columns
+  case foreignKey([String], String, [String], onDelete: SqlReferenceAction? = nil, onUpdate: SqlReferenceAction? = nil)
   case check(SqlExpression)
+  /// `KEY a (b)` or `INDEX a (b)`: the name, if it has one, and the columns
+  case index(String?, [String])
+  /// `DEFAULT 1 FOR a` in the `ALTER TABLE` of SQL Server: the value and the column
+  case defaultValue(SqlExpression, String)
+  /// Any other, as its text: `EXCLUDE USING gist (a WITH &&)`
+  case other(String)
+}
+
+/// What happens to a row when the one is deleted or changed that it refers to
+public enum SqlReferenceAction: String, Sendable, Equatable, Codable {
+  case cascade = "CASCADE"
+  case restrict = "RESTRICT"
+  case noAction = "NO ACTION"
+  case setNull = "SET NULL"
+  case setDefault = "SET DEFAULT"
 }
 
 // MARK: - DROP TABLE
 
 public struct DropTableNode: Sendable, Equatable, Codable {
-  public let ifExists: Bool
-  public let name: String
-  public let range: SourceRange
+  public internal(set) var ifExists: Bool
+  public internal(set) var name: String
+  /// `b` and `c` in `DROP TABLE a, b, c`
+  public internal(set) var otherNames: [String] = []
+  public internal(set) var isCascade = false
+  public internal(set) var range: SourceRange
 
   public init(ifExists: Bool = false, name: String, range: SourceRange) {
     self.ifExists = ifExists
@@ -662,32 +807,69 @@ public struct StatementListNode: Sendable, Equatable, Codable {
 // MARK: - DML Additions
 
 public struct TruncateTableNode: Sendable, Equatable, Codable {
-  public let tableName: String
-  public let range: SourceRange
+  public internal(set) var tableName: String
+  /// `b` and `c` in `TRUNCATE a, b, c`
+  public internal(set) var otherTables: [String] = []
+  public internal(set) var range: SourceRange
 }
 
+/// `CALL a(1)`, `EXEC a 1` (SQL Server), `EXECUTE a USING @b` (a prepared statement in MySQL)
 public struct CallNode: Sendable, Equatable, Codable {
-  public let procedureName: String
-  public let arguments: [SqlExpression]
-  public let range: SourceRange
+  public internal(set) var procedureName: String
+  /// In SQL Server, `@b OUTPUT` is a `unary` with this word.
+  public internal(set) var arguments: [SqlExpression]
+  /// What gets the result: `EXEC @a = b` (SQL Server), `CALL b() INTO :a` (Oracle)
+  public internal(set) var into: SqlExpression?
+  public internal(set) var range: SourceRange
 }
 
 public struct MergeNode: Sendable, Equatable, Codable {
-  public let targetTable: String
-  public let sourceTable: SqlExpression
-  public let onCondition: SqlExpression
-  public let clauses: [MergeClause]
+  public internal(set) var withClause: WithClause?
+  /// The number in `MERGE TOP (5) INTO a` in SQL Server
+  public internal(set) var limit: SqlExpression?
+  public internal(set) var isLimitPercent = false
+  public internal(set) var targetTable: String
+  public internal(set) var alias: String?
+  public internal(set) var sourceTable: TableRef
+  public internal(set) var onCondition: SqlExpression
+  public internal(set) var clauses: [MergeClause] = []
+  public internal(set) var returning: ReturningClauseNode?
+  public internal(set) var range: SourceRange
+}
+
+/// `WHEN MATCHED AND a THEN UPDATE SET b = 1`
+public struct MergeClause: Sendable, Equatable, Codable {
+  public let match: SqlMergeMatch
+  /// What stands behind `AND`, or in Oracle behind the `WHERE` of the action
+  public let condition: SqlExpression?
+  public let action: SqlMergeAction
   public let range: SourceRange
 }
 
-public enum MergeClause: Sendable, Equatable, Codable {
-  case whenMatched(setClauses: [SetClause])
-  case whenNotMatched(columns: [String], values: [SqlExpression])
+public enum SqlMergeMatch: String, Sendable, Equatable, Codable {
+  case matched = "MATCHED"
+  /// Rows of the source without one in the target. `NOT MATCHED BY TARGET` is the same.
+  case notMatched = "NOT MATCHED"
+  case notMatchedBySource = "NOT MATCHED BY SOURCE"
 }
 
+public enum SqlMergeAction: Sendable, Equatable, Codable {
+  /// Oracle deletes the rows for which `deleteCondition` is true after the change.
+  case update([SetClause], deleteCondition: SqlExpression?)
+  case delete
+  case insert(columns: [String]?, source: InsertSource)
+  case doNothing
+}
+
+/// `RETURNING a, b AS c`, or `OUTPUT a, b AS c` in SQL Server
 public struct ReturningClauseNode: Sendable, Equatable, Codable {
+  /// One with a name is `aliased`.
   public let columns: [SqlExpression]
-  public let range: SourceRange
+  /// The variables in `RETURNING a, b INTO :c, :d`, or the table in `OUTPUT a INTO b (c)`
+  public internal(set) var into: [SqlExpression] = []
+  /// `c` in `OUTPUT a INTO b (c)`
+  public internal(set) var intoColumns: [String]?
+  public internal(set) var range: SourceRange
 }
 
 public struct ExecuteImmediateNode: Sendable, Equatable, Codable {
@@ -700,13 +882,19 @@ public struct ExecuteImmediateNode: Sendable, Equatable, Codable {
 // MARK: - DDL Additions
 
 public struct AlterTableNode: Sendable, Equatable, Codable {
-  public let tableName: String
-  public let actions: [AlterTableAction]
-  public let range: SourceRange
+  public internal(set) var tableName: String
+  public internal(set) var ifExists = false
+  public internal(set) var actions: [AlterTableAction]
+  public internal(set) var range: SourceRange
 }
 
 public enum AlterTableAction: Sendable, Equatable, Codable {
   case addColumn(SqlColumnDefinition)
+  case addConstraint(TableConstraint)
+  /// `DROP CONSTRAINT a`, also the `DROP FOREIGN KEY a` and `DROP CHECK a` of MySQL
+  case dropConstraint(String)
+  /// Any other, as its text: `OWNER TO a`
+  case other(String)
   case dropColumn(String)
   case renameColumn(from: String, to: String)
   case renameTable(to: String)
@@ -714,41 +902,67 @@ public enum AlterTableAction: Sendable, Equatable, Codable {
 }
 
 public struct CreateViewNode: Sendable, Equatable, Codable {
-  public let name: String
-  public let columns: [String]?
-  public let query: Box<SqlStatement>
-  public let range: SourceRange
+  public internal(set) var name: String
+  public internal(set) var ifNotExists = false
+  public internal(set) var isTemporary = false
+  public internal(set) var isMaterialized = false
+  public internal(set) var columns: [String]?
+  public internal(set) var query: Box<SqlStatement>
+  public internal(set) var range: SourceRange
 }
 
 public struct DropViewNode: Sendable, Equatable, Codable {
-  public let name: String
-  public let ifExists: Bool
-  public let range: SourceRange
+  public internal(set) var name: String
+  /// `b` and `c` in `DROP VIEW a, b, c`
+  public internal(set) var otherNames: [String] = []
+  public internal(set) var ifExists: Bool
+  public internal(set) var isCascade = false
+  public internal(set) var range: SourceRange
 }
 
 public struct CreateIndexNode: Sendable, Equatable, Codable {
-  public let name: String
-  public let tableName: String
-  public let columns: [String]
-  public let isUnique: Bool
-  public let range: SourceRange
+  /// Empty if it has none. PostgreSQL finds a name itself then.
+  public internal(set) var name: String
+  public internal(set) var ifNotExists = false
+  public internal(set) var tableName: String
+  /// The names of `parts`. What is no column has its text here: `lower(name)`.
+  public internal(set) var columns: [String]
+  /// What the index sorts by
+  public internal(set) var parts: [OrderByItem] = []
+  /// The columns that it only carries along: `INCLUDE (a)`
+  public internal(set) var included: [String] = []
+  public internal(set) var isUnique: Bool
+  /// The kind of index in capital letters: `GIN` in `USING gin`, `FULLTEXT` in `CREATE FULLTEXT INDEX`
+  public internal(set) var method: String?
+  /// The rows that are in it, if not all are
+  public internal(set) var whereClause: SqlExpression?
+  public internal(set) var range: SourceRange
 }
 
 public struct DropIndexNode: Sendable, Equatable, Codable {
-  public let name: String
-  public let ifExists: Bool
-  public let range: SourceRange
+  public internal(set) var name: String
+  /// `b` and `c` in `DROP INDEX a, b, c`
+  public internal(set) var otherNames: [String] = []
+  public internal(set) var ifExists: Bool
+  public internal(set) var isCascade = false
+  /// The table, if it is named: `DROP INDEX a ON b`
+  public internal(set) var tableName: String?
+  public internal(set) var range: SourceRange
 }
 
 public struct CreateSchemaNode: Sendable, Equatable, Codable {
-  public let name: String
-  public let range: SourceRange
+  public internal(set) var name: String
+  public internal(set) var ifNotExists = false
+  public internal(set) var range: SourceRange
 }
 
 public struct DropSchemaNode: Sendable, Equatable, Codable {
-  public let name: String
-  public let ifExists: Bool
-  public let range: SourceRange
+  public internal(set) var name: String
+  /// `b` and `c` in `DROP SCHEMA a, b, c`
+  public internal(set) var otherNames: [String] = []
+  public internal(set) var ifExists: Bool
+  public internal(set) var isCascade = false
+  public internal(set) var range: SourceRange
 }
 
 public struct CreateProgramNode: Sendable, Equatable, Codable {
@@ -770,24 +984,47 @@ public struct RawBodyNode: Sendable, Equatable, Codable {
 // MARK: - DCL
 
 public struct GrantNode: Sendable, Equatable, Codable {
-  public let privileges: [String]
-  public let onObject: String?
-  public let toGrantee: String
-  public let range: SourceRange
+  /// In capital letters, with the columns if there are any: `SELECT`, `UPDATE (a, b)`, `CREATE ANY TABLE`. A role is one too.
+  public internal(set) var privileges: [String]
+  /// The words before the name: `SCHEMA`, `ALL TABLES IN SCHEMA`. Nil if there are none.
+  public internal(set) var objectType: String?
+  /// `a.b`, `a.*`, `f(int, text)`. Nil if the privileges are for no single thing: `GRANT CREATE SESSION TO a`
+  public internal(set) var onObject: String?
+  /// `b` and `c` in `GRANT SELECT ON a, b, c TO d`
+  public internal(set) var otherObjects: [String] = []
+  /// `app`, or `root@localhost` in MySQL
+  public internal(set) var toGrantee: String
+  /// `c` and `d` in `GRANT SELECT ON a TO b, c, d`
+  public internal(set) var otherGrantees: [String] = []
+  /// `WITH GRANT OPTION`, or `WITH ADMIN OPTION` for a role
+  public internal(set) var isGrantable = false
+  public internal(set) var range: SourceRange
 }
 
+/// The names are the same as in `GrantNode`.
 public struct RevokeNode: Sendable, Equatable, Codable {
-  public let privileges: [String]
-  public let onObject: String?
-  public let fromGrantee: String
-  public let range: SourceRange
+  public internal(set) var privileges: [String]
+  public internal(set) var objectType: String?
+  public internal(set) var onObject: String?
+  public internal(set) var otherObjects: [String] = []
+  public internal(set) var fromGrantee: String
+  public internal(set) var otherGrantees: [String] = []
+  /// `REVOKE GRANT OPTION FOR SELECT`: they keep the privilege, but can no longer give it to others.
+  public internal(set) var isOptionOnly = false
+  public internal(set) var isCascade = false
+  public internal(set) var range: SourceRange
 }
 
+/// The names are the same as in `GrantNode`.
 public struct DenyNode: Sendable, Equatable, Codable {
-  public let privileges: [String]
-  public let onObject: String?
-  public let toGrantee: String
-  public let range: SourceRange
+  public internal(set) var privileges: [String]
+  public internal(set) var objectType: String?
+  public internal(set) var onObject: String?
+  public internal(set) var otherObjects: [String] = []
+  public internal(set) var toGrantee: String
+  public internal(set) var otherGrantees: [String] = []
+  public internal(set) var isCascade = false
+  public internal(set) var range: SourceRange
 }
 
 // MARK: - TCL
@@ -818,9 +1055,11 @@ public struct ReleaseSavepointNode: Sendable, Equatable, Codable {
 // MARK: - Utility
 
 public struct ExplainNode: Sendable, Equatable, Codable {
-  public let isAnalyze: Bool
-  public let statement: Box<SqlStatement>
-  public let range: SourceRange
+  public internal(set) var isAnalyze = false
+  /// In capital letters, but without `ANALYZE`: `VERBOSE`, `FORMAT JSON`, `QUERY PLAN` (SQLite), `PLAN` (Oracle)
+  public internal(set) var options: [String] = []
+  public internal(set) var statement: Box<SqlStatement>
+  public internal(set) var range: SourceRange
 }
 
 public struct UseNode: Sendable, Equatable, Codable {
@@ -829,24 +1068,45 @@ public struct UseNode: Sendable, Equatable, Codable {
 }
 
 public struct SetNode: Sendable, Equatable, Codable {
-  public let variable: String
-  public let value: SqlExpression
-  public let range: SourceRange
+  /// `GLOBAL`, `SESSION`, `LOCAL` and the like in capital letters, if it stands before the name
+  public internal(set) var scope: String?
+  /// `a.b`, `@a`, `NAMES`, `TIME ZONE`
+  public internal(set) var variable: String
+  /// `=`, `:=`, or in SQL Server also `+=` and the like. Where the text has no sign, it is `=`.
+  public internal(set) var op = "="
+  /// A list is a `row`: `SET search_path = a, b`. What is no expression is an `identifier` with its text: the
+  /// `ISOLATION LEVEL READ COMMITTED` behind `SET TRANSACTION`.
+  public internal(set) var value: SqlExpression
+  /// The settings behind the first one: `b = 2` in `SET a = 1, b = 2`
+  public internal(set) var others: [SetNode] = []
+  public internal(set) var range: SourceRange
 }
 
 public struct ShowNode: Sendable, Equatable, Codable {
-  public let objectType: String
-  public let range: SourceRange
+  /// In capital letters: `FULL COLUMNS`, `CREATE TABLE`, `SEARCH_PATH`
+  public internal(set) var objectType: String
+  /// What follows, as it is written: `FROM a LIKE 'b'`, or the name in `SHOW CREATE TABLE a`
+  public internal(set) var rest: String?
+  public internal(set) var range: SourceRange
 }
 
 public struct DescribeNode: Sendable, Equatable, Codable {
-  public let tableName: String
-  public let range: SourceRange
+  public internal(set) var tableName: String
+  /// The column, or a pattern for the names of columns (MySQL): `DESCRIBE a b`
+  public internal(set) var column: String?
+  public internal(set) var range: SourceRange
 }
 
 public struct VacuumNode: Sendable, Equatable, Codable {
-  public let tableName: String?
-  public let range: SourceRange
+  /// In capital letters: `FULL`, `ANALYZE` (PostgreSQL)
+  public internal(set) var options: [String] = []
+  /// The table, or the schema in SQLite. Nil for the whole database
+  public internal(set) var tableName: String?
+  /// `b` and `c` in `VACUUM a, b, c`
+  public internal(set) var otherTables: [String] = []
+  /// The name of the new file: `VACUUM INTO 'a'` (SQLite)
+  public internal(set) var into: SqlExpression?
+  public internal(set) var range: SourceRange
 }
 
 public struct PragmaNode: Sendable, Equatable, Codable {

@@ -130,7 +130,7 @@ private func isInterval(_ state: SqlParserState) -> Bool {
   guard state.dialect == .ansi || state.dialect == .mysql, state.isOperand(at: offset) else { return false }
   for _ in 0..<20 { // The value is short. Without a limit, a long sum of columns with this name would take very long.
     switch state.kind(at: offset) {
-    case .comma, .rightParen, .rightBracket, .semicolon, .eof: return false
+    case .comma, .rightParen, .rightBracket, .semicolon, .batchSeparator, .eof: return false
     case .identifier, .keyword:
       if isBehindOperand && state.unitLength(at: offset) > 0 { return true }
       guard state.isName(at: offset) && !state.isWord("INTERVAL", at: offset) || state.isWord("NULL", at: offset) else { return false }

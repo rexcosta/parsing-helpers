@@ -245,7 +245,7 @@ struct SqlExpressionTests {
     ("TRIM(TRAILING b FROM a)", "TRIM({TRAILING b}, {FROM a})"), ("TRIM(a)", "TRIM(a)"),
     ("POSITION('a' IN b)", "POSITION({'a' IN b})"), ("POSITION('a' IN 'b')", "POSITION({'a' IN 'b'})"), ("POSITION('a' IN CAST(b AS text))", "POSITION({'a' IN CAST(b AS TEXT)})"),
     ("OVERLAY(a PLACING b FROM 1 FOR 2)", "OVERLAY(a, {PLACING b}, {FROM 1}, {FOR 2})"),
-    ("CONVERT(a USING utf8mb4)", "CONVERT(a, {USING utf8mb4})"),
+    ("CONVERT(a USING utf8mb4)", "CONVERT(a, {USING utf8mb4})"), ("CONVERT(binary(16), a)", "CONVERT(BINARY(16), a)"),
     ("f(+1)", "F({+ 1})"), ("f(a => 1, b := 2)", "F({a => 1}, {b := 2})"), (#"f(from => a OR g("B" => 2 + 3), 4)"#, "F({from => {a OR G({B => {2 + 3}})}}, 4)"), ("f(VARIADIC a)", "F({VARIADIC a})"), ("f(BULK 'a', b = 'c')", "F({BULK 'a'}, {b = 'c'})"), ("f(*)", "F(*)"), ("COUNT(ALL a)", "COUNT(a)"),
     ("xmlforest(a AS b, c)", "XMLFOREST(a AS b, c)"), ("f((SELECT 1), 2)", "F((SELECT 1), 2)"), ("CURSOR(SELECT 1)", "CURSOR((SELECT 1))"),
     ("MULTISET(SELECT 1)", "MULTISET((SELECT 1))"), ("JSON_ARRAY(SELECT 1)", "JSON_ARRAY((SELECT 1))"), ("UNIQUE (SELECT 1)", "UNIQUE((SELECT 1))"),
@@ -372,6 +372,7 @@ struct SqlExpressionTests {
     (.ansi, "a NOT AND b", "a !! 1:3 Unexpected 'NOT'"), (.oracle, "a mod(b, 2)", "a !! 1:3 Unexpected 'mod'"), (.postgresql, "a div b", "a !! 1:3 Unexpected 'div'"),
     (.ansi, "'a'.b", "'a' !! 1:4 Unexpected '.'"), (.ansi, "1 .b", "1 !! 1:3 Unexpected '.'"), (.ansi, "1.5 .b", "1.5 !! 1:5 Unexpected '.'"),
     (.ansi, "0xFF.b", "0xFF !! 1:5 Unexpected '.'"), (.ansi, "B'1'.b", "B'1' !! 1:5 Unexpected '.'"),
+    (.ansi, "like = 1", "{{ LIKE } = 1} !! 1:1 Expected an expression before 'like'"),
     (.sqlite, "LIKE 'x%'", "{ LIKE 'x%'} !! 1:1 Expected an expression before 'LIKE'"), (.sqlite, "a AND LIKE 'x%'", "{a AND { LIKE 'x%'}} !! 1:7 Expected an expression before 'LIKE'"),
   ])
   func misfits(dialect: SqlDialect, source: String, tree: String) {

@@ -11,6 +11,11 @@ public enum SqlDialect: String, Sendable, Equatable, Codable {
   case oracle
 }
 
+extension SqlDialect {
+  /// Whether this is one of `dialects`. `.ansi` is, as it reads the scripts of all.
+  func isAny(of dialects: SqlDialect...) -> Bool { self == .ansi || dialects.contains(self) }
+}
+
 // MARK: - String Escape Style
 
 public enum StringEscapeStyle: Sendable, Equatable, Codable {
@@ -134,7 +139,7 @@ public struct SQLiteDialectConfig: SqlDialectConfiguration, Sendable {
 public struct SQLServerDialectConfig: SqlDialectConfiguration, Sendable {
   public let dialect: SqlDialect = .sqlServer
   public let reservedKeywords: Set<String> = ansiBaseKeywords.union([
-    "GO", "TOP", "PERCENT", "IDENTITY", "NCHAR", "NVARCHAR",
+    "TOP", "PERCENT", "IDENTITY", "NCHAR", "NVARCHAR",
     "NTEXT", "MONEY", "SMALLMONEY", "UNIQUEIDENTIFIER",
     "BIT", "IMAGE", "SQL_VARIANT", "HIERARCHYID",
     "GEOGRAPHY", "GEOMETRY", "DATETIMEOFFSET", "DATETIME2",

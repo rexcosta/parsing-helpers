@@ -161,10 +161,12 @@ struct SqlTokenTests {
     #expect(kinds("a#b", .ansi) == [.identifier("a"), .unknown("#"), .identifier("b")])
   }
 
-  @Test("AC 2.5: GO is a name, but not in SQL Server", arguments: dialects)
+  @Test("AC 2.5: GO is a name, but not in SQL Server in a line of its own", arguments: dialects)
   func go(dialect: SqlDialect) {
-    #expect(kinds("go, GO", dialect) == (dialect == .sqlServer
-      ? [.batchSeparator, .comma, .batchSeparator] : [.identifier("go"), .comma, .identifier("GO")]))
+    #expect(kinds("go, GO", dialect) == [.identifier("go"), .comma, .identifier("GO")])
+    let isSeparator = dialect == .sqlServer || dialect == .ansi
+    #expect(kinds("a\n GO 5 -- b\ngo", dialect) == (isSeparator ? [.identifier("a"), .batchSeparator, .batchSeparator]
+      : [.identifier("a"), .identifier("GO"), .integerLiteral("5"), .identifier("go")]))
   }
 
   @Test("AC 1.1: numbers and names of parameters")

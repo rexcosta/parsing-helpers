@@ -34,7 +34,8 @@ The lexer MUST produce tokens of the following categories:
   - `^=`, `~=` — not equal in Oracle
   - `!` — `NOT` in MySQL
 - **Punctuation**: `(`, `)`, `,`, `;`, `.`, `::` (PG cast), `=>` (named parameter), `[` and `]` where they do not enclose a name
-- **Comments**: Single-line (`-- ...`), block (`/* ... */`), nested block comments (PostgreSQL)
+- **Comments**: Single-line (`-- ...`), block (`/* ... */`), nested block comments (PostgreSQL). MySQL runs what stands in `/*! ... */` and `/*!50001 ... */`, so there are tokens between the two signs, and only the signs are comments. With a number, this is so in ANSI too. A number that begins with `99` makes it a comment again: no server ever has such a version. MariaDB begins its dumps with `/*!999999 ... */`
+- **Separators**: `GO` (SQL Server) and `/` (Oracle) in a line of their own: AC 2.5
 - **Whitespace**: Spaces, tabs, newlines — preserved as tokens (required for IDE tooling to reconstruct source)
 - **Placeholders/Parameters**: Positional (`?`, `$1`, `?1`, `:1`), named (`:name`, `@name`, `$name`). A colon right behind an operand, or before the name of a function, begins no placeholder: `a[1:n]`, `a[:f(b)]`
 - **Unknown/Error**: Any character sequence that cannot be classified
@@ -64,6 +65,7 @@ The lexer MUST produce tokens of the following categories:
 - `N'...'` is a string literal in every dialect
 - `E'...'` MUST read `\b`, `\f`, `\n`, `\r`, `\t`, octal (`\101`), hexadecimal (`\x41`) and Unicode codes (`\u00e9`, `\U0001F600`). A code that is no character MUST produce an error with code `invalidEscapeSequence`, and the text stays as it is written
 - `U&'\00e9'` and `U&"\+01F600"` are a text and a name with codes of four or six digits. `\\` is one backslash
+- `$$...$$` is a text in ANSI too. So is `$a$...$a$`, if it has an end. Otherwise `$a$` is a parameter, as in SQLite
 - Unterminated strings MUST produce an error token with the partial content and position
 - **MySQL `ANSI_QUOTES` mode:** MySQL `"..."` behavior depends on the `ANSI_QUOTES` SQL mode. A sub-flag `MySQLDialectOptions.ansiQuotes: Bool = false` controls this. When `false` (default), `"..."` is a string literal. When `true`, `"..."` is an identifier quote. The tokenizer must check this flag.
 
@@ -86,6 +88,7 @@ The lexer MUST produce tokens of the following categories:
 ### AC 1.7 — Whitespace Preservation
 - Whitespace tokens MUST be emitted between meaningful tokens
 - A "trivia" model is acceptable: whitespace and comments attached to adjacent tokens as leading/trailing trivia, as long as the full source can be reconstructed
+- What is there for the program that runs the script, and not for the database, is trivia too: a line such as `\connect shop` (`.command`), and the rows behind `COPY ... FROM stdin` (`.data`). AC 2.5 says which
 
 ### AC 1.8 — Streaming / Incremental
 - The lexer MUST be usable as a lazy sequence/iterator (no need to tokenize the entire input before the consumer can start reading tokens)
@@ -105,51 +108,66 @@ The lexer MUST produce tokens of the following categories:
 - `FROM` — tables, subqueries, table-valued functions, `LATERAL` (PG), `CROSS APPLY`/`OUTER APPLY` (SQL Server), with an alias and names for the columns (`AS t (a, b)`, `AS t (a int, b text)`)
 - `JOIN` — `INNER`, `LEFT`/`RIGHT`/`FULL OUTER`, `CROSS`, `NATURAL`, `SELF`, with `ON` or `USING`, and in parentheses. In `a JOIN b JOIN c ON x ON y`, the second condition belongs to the first join
 - A comma between tables is a `CROSS JOIN`. It binds less than a join, so `a, b JOIN c ON x` joins `a` with `b JOIN c`. Only in SQLite both go from left to right. A comma before a join (`a, LEFT JOIN b ON x`) is an error, and the join goes on with `a`
-- Hints to the optimizer are read, but are not in the tree: `WITH (NOLOCK)`, `USE INDEX (a)`, `INDEXED BY a`, `INNER HASH JOIN`, `SQL_NO_CACHE`, `OPTION (RECOMPILE)`, `AS MATERIALIZED (...)`, and `ONLY` (PG)
+- Hints to the optimizer are read, but are not in the tree: `WITH (NOLOCK)`, `USE INDEX (a)`, `INDEXED BY a`, `INNER HASH JOIN`, `SQL_NO_CACHE`, `OPTION (RECOMPILE)`, `AS MATERIALIZED (...)`, and `ONLY` in front of a table (ANSI, PG)
 - `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` (with `ASC`/`DESC`/`NULLS FIRST`/`NULLS LAST`)
 - `LIMIT`/`OFFSET` (MySQL, PG, SQLite) in any order, `LIMIT 5, 10` with the offset first, `FETCH FIRST ... ROWS ONLY` (ANSI, Oracle, SQL Server), `TOP`. All of them give the same `limit` and `offset`; `PERCENT` and `WITH TIES` give a flag each
 - `UNION`, `INTERSECT`, `EXCEPT`, `MINUS` (with `ALL`/`DISTINCT`). The operations of a chain are in the order of the text, also where `INTERSECT` binds more. Each part can stand in parentheses: `(SELECT a ORDER BY b LIMIT 1) UNION (SELECT c)`. An order or a limit without them belongs to the whole chain, so before a `UNION` it is an error. In the tree, it is at the last query
 - `VALUES (1, 2), (3, 4)` is a query: as a statement, in `FROM`, in `WITH` and in a chain. In MySQL it is `VALUES ROW(1, 2)`, because `VALUES(a)` is a function there
-- `INSERT INTO ... VALUES`, `INSERT INTO ... SELECT`, `INSERT INTO ... DEFAULT VALUES`
-- `INSERT ... RETURNING` (PostgreSQL, Oracle 12c+, MariaDB) — produces `ReturningClauseNode` child on the `InsertNode`
-- `UPDATE ... SET ... WHERE`, `UPDATE ... JOIN` (MySQL), `UPDATE ... FROM` (PG, SQL Server), `UPDATE ... RETURNING` (PostgreSQL, Oracle 12c+, MariaDB) — produces `ReturningClauseNode` child on the `UpdateNode`
-- `DELETE FROM ... WHERE`, multi-table delete (MySQL)
-- `DELETE ... RETURNING` (PostgreSQL, Oracle 12c+, MariaDB) — produces `ReturningClauseNode` child on the `DeleteNode`
-- `MERGE` / `UPSERT` / `ON CONFLICT` (dialect-specific)
-- `WITH` (Common Table Expressions) — including recursive CTEs, before each query, also one in parentheses. In the place of a query, PostgreSQL allows a change that returns something: `WITH a AS (DELETE FROM b RETURNING *)`
+- `INSERT INTO ...` with `VALUES`, a query, `DEFAULT VALUES`, or `EXEC` (SQL Server). `INSERT INTO a SET b = 1` (MySQL) gives the same tree as `INSERT INTO a (b) VALUES (1)`. MySQL and SQL Server need no `INTO`
+- What to do with a row that is there already: `ON CONFLICT (a) DO UPDATE SET ...` or `DO NOTHING` (PostgreSQL, SQLite) and `ON DUPLICATE KEY UPDATE ...` (MySQL) are the `conflicts` of the `InsertNode`. `INSERT OR IGNORE`, `UPDATE OR REPLACE` (SQLite) and `INSERT IGNORE` (MySQL) are the `orAction` of the node. `REPLACE INTO` is the same as `INSERT OR REPLACE INTO`
+- `UPDATE ... SET ... WHERE`, with other tables behind `FROM` (PostgreSQL, SQL Server, SQLite), or joined before the `SET` (MySQL). `(a, b) = (SELECT 1, 2)` is one `SetClause` with two columns. SQL Server also has `a += 1`
+- `DELETE FROM ... WHERE`, with other tables behind `USING` (PostgreSQL, MySQL) or behind a second `FROM` (`DELETE a FROM b`: SQL Server, MySQL), and with more than one table to delete from (MySQL), which needs the `USING`, or a `FROM` behind these tables: `DELETE FROM a, b USING c`, `DELETE a, b FROM c`. SQL Server and Oracle need no `FROM`
+- An order and a limit behind `UPDATE` and `DELETE` (MySQL, SQLite), and `TOP` (SQL Server)
+- What a change gives back is a `ReturningClauseNode`: `RETURNING a AS b` (PostgreSQL, SQLite, MariaDB), `RETURNING a INTO :b` (Oracle), `OUTPUT inserted.a INTO b (c)` (SQL Server)
+- `MERGE` — a table as in `FROM`, and `WHEN MATCHED`, `WHEN NOT MATCHED`, `WHEN NOT MATCHED BY SOURCE`, each with a condition (`AND ...`, or in Oracle a `WHERE` behind the action) and with `UPDATE`, `INSERT`, `DELETE` or `DO NOTHING`. In Oracle, `DELETE WHERE ...` can follow the `UPDATE`
+- `WITH` (Common Table Expressions) — including recursive CTEs, before each query, also one in parentheses, and before `INSERT`, `UPDATE`, `DELETE` and `MERGE`. In the place of a query, PostgreSQL allows a change that returns something: `WITH a AS (DELETE FROM b RETURNING *)`
 - `TRUNCATE TABLE` — All dialects. Resets table data without logging individual row deletions. Produces `TruncateTableNode`.
-- `CALL procedure(args)` — All dialects (MySQL, PostgreSQL, Oracle, SQL Server as `EXEC`/`EXECUTE`). Produces `CallNode`.
+- `CALL a(1)` — All dialects. Produces a `CallNode`. So does `EXEC a 1, @b = 2, @c OUTPUT` (SQL Server), `EXEC a(1)` (SQL*Plus), and `EXECUTE` of a prepared statement: `EXECUTE a USING @b` (MySQL), `EXECUTE a(1)` (PostgreSQL). What gets the result is its `into`: `EXEC @a = b` (SQL Server), `CALL b() INTO :a` (Oracle). At the beginning of a batch of SQL Server, a procedure whose name begins with `sp_` or `xp_` needs no `EXEC`
 
 #### DDL (Data Definition Language)
-- `CREATE TABLE` — columns, data types, constraints (`PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL`, `CHECK`, `DEFAULT`), `IF NOT EXISTS`
-- `ALTER TABLE` — `ADD COLUMN`, `DROP COLUMN`, `RENAME`, `MODIFY`/`ALTER COLUMN`
-- `DROP TABLE` — `IF EXISTS`, `CASCADE`/`RESTRICT`
-- `CREATE`/`ALTER`/`DROP VIEW`
-- `CREATE`/`DROP INDEX` — including expression indexes (PG)
+- `CREATE TABLE` — columns, data types, constraints (`PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL`, `CHECK`, `DEFAULT`), `IF NOT EXISTS`, `TEMPORARY`, the tables whose columns it has too (`LIKE a`, `INHERITS (a)`, `PARTITION OF a`), and a query: `AS SELECT ...`, in MySQL also without the `AS`
+- A column also has a `COLLATE`, a `COMMENT` (MySQL) and a value that is computed from others: `GENERATED ALWAYS AS (a + b)`, `AS (a + b)`, in SQL Server also `AS a + b`. `AUTO_INCREMENT` (MySQL), `AUTOINCREMENT` (SQLite), `IDENTITY(1, 1)` (SQL Server) and `GENERATED ... AS IDENTITY` are the same constraint. `REFERENCES` has what happens `ON DELETE` and `ON UPDATE`
+- A key that is no constraint is an `.index` of the table: `KEY a (b)` and `FULLTEXT KEY (b)` (MySQL), `INDEX a (b)` (MySQL, SQL Server). But `key TEXT` is a column. In the columns of a key, `b(10)` and `b DESC` are the column `b`, and an expression is its text
+- What the tree has no place for is left out without a message: the names of constraints, how and where the data is stored (`ENGINE=InnoDB`, `TABLESPACE a`, `PARTITION BY ...`, `WITH (...)`, `CLUSTERED`), and words such as `DEFERRABLE`, `ENABLE`, `NO INHERIT` and `ON UPDATE CURRENT_TIMESTAMP`
+- `ALTER TABLE` — `ADD COLUMN`, `ADD CONSTRAINT`, `DROP COLUMN`, `DROP CONSTRAINT`, `RENAME`, `MODIFY`/`ALTER COLUMN`. Any other change is its text: `OWNER TO a`. `CHANGE a b INT` (MySQL) is a `RENAME` and a `MODIFY`, `ADD a INT, b INT` (SQL Server) and `ADD (a INT, b INT)` (Oracle) are two `ADD`. A changed column has only what the change says: in `ALTER COLUMN a SET NOT NULL`, its type is unknown and has no name
+- `DROP TABLE` — `IF EXISTS`, `CASCADE`/`RESTRICT`, and more than one table. This is so for views, indexes and schemas too
+- `CREATE`/`DROP VIEW`, also `MATERIALIZED` and `TEMPORARY` ones
+- `CREATE`/`DROP INDEX` — what it sorts by, with expressions and their order, the kind of index (`USING gin`, `FULLTEXT`), the columns that it only carries along (`INCLUDE`), and its `WHERE`
 - `CREATE`/`DROP SCHEMA`/`DATABASE`
-- `CREATE`/`ALTER`/`DROP TRIGGER`, `FUNCTION`, `PROCEDURE` (body may be opaque/unparsed in v1)
+- `CREATE TRIGGER`, `FUNCTION` and `PROCEDURE` — the name, and the tokens of the rest, which is not read. A program ends with its batch (AC 2.5). Without a separator behind it, it ends with the first `;` that does not stand between `BEGIN` and `END`, but in SQL Server with the text
 
 #### DCL (Data Control Language)
-- `GRANT ... ON ... TO ...`
-- `REVOKE ... ON ... FROM ...`
+- `GRANT ... ON ... TO ...` — any number of privileges, with their columns (`UPDATE (a, b)`), of things they are for, and of users. A role is a privilege too: `GRANT admin TO joe`. The kind of the things stands before their names: `SCHEMA a, b`, `ALL TABLES IN SCHEMA a`, `OBJECT::a` (SQL Server). `WITH GRANT OPTION` is a flag
+- `REVOKE ... ON ... FROM ...` — also `GRANT OPTION FOR ...` and `CASCADE`
 - `DENY` (SQL Server)
+- What else can follow the users is read, but is not in the tree: `IDENTIFIED BY 'a'`, `GRANTED BY a`, `AS a`
 
 #### TCL (Transaction Control Language)
 - `BEGIN` / `START TRANSACTION`
-- `COMMIT`
-- `ROLLBACK`
-- `SAVEPOINT` / `RELEASE SAVEPOINT`
-- `SET TRANSACTION ISOLATION LEVEL`
+- `COMMIT`, or `END` (PostgreSQL, SQLite)
+- `ROLLBACK`, or `ABORT` (PostgreSQL), and `ROLLBACK TO a`
+- `SAVEPOINT` / `RELEASE SAVEPOINT`, and `SAVE TRANSACTION` (SQL Server)
+- `SET TRANSACTION ISOLATION LEVEL READ COMMITTED` — A `SET` like those below. Its value is all the text behind `TRANSACTION`
+- What can follow these words is read, but is not in the tree: `ISOLATION LEVEL SERIALIZABLE, READ ONLY`, `IMMEDIATE`, `AND NO CHAIN`, the name of a transaction
 
 #### Utility
-- `EXPLAIN` / `EXPLAIN ANALYZE`
+- `EXPLAIN` / `EXPLAIN ANALYZE` — of each statement that can be parsed, with options: `(ANALYZE, COSTS OFF)` (PostgreSQL), `FORMAT=JSON` (MySQL), `QUERY PLAN` (SQLite), `PLAN SET ... FOR` (Oracle). In MySQL, `DESCRIBE SELECT 1` is an `EXPLAIN`, and `EXPLAIN a` is a `DESCRIBE`
 - `USE` (MySQL, SQL Server)
-- `SET` (session variables)
-- `SHOW` (MySQL)
-- `DESCRIBE` / `DESC`
-- `VACUUM` (SQLite, PG)
+- `SET` — variables and settings, with or without a sign: `@a = 1`, `@a := 1` (MySQL), `@a += 1` (SQL Server), `a TO b, c` (PostgreSQL), `NOCOUNT ON` (SQL Server), `NAMES utf8`, `TIME ZONE 'UTC'`. A list is a row. More than one setting can follow: `SET a = 1, GLOBAL b = 2` (MySQL), `SET a, b ON` (SQL Server). A value that is no expression is its text
+- `SHOW` — what is shown, and the rest of the text: `SHOW FULL COLUMNS FROM a` (MySQL), `SHOW search_path` (PostgreSQL), `SHOW ERRORS` (SQL*Plus)
+- `DESCRIBE` / `DESC` — a table, in MySQL also with a column or with a pattern for the names of columns
+- `VACUUM` (SQLite, PG) — with options, tables, and `INTO 'a'`
 - `PRAGMA` (SQLite)
-- `EXECUTE IMMEDIATE` — Parsed as a distinct statement node at top level. Produces `ExecuteImmediateNode` with fields `dynamicSql: Expression`, `intoVariables: [Expression]?`, `usingArguments: [Expression]?`. Inside `BEGIN...END` blocks, `EXECUTE IMMEDIATE` is handled as raw tokens per the `RawBodyNode` rules.
+- `EXECUTE IMMEDIATE`, and `EXEC ('SELECT ' + @a)` (SQL Server) — Parsed as a distinct statement node at top level. Produces `ExecuteImmediateNode` with fields `dynamicSql: Expression`, `intoVariables: [Expression]?`, `usingArguments: [Expression]?`. Inside `BEGIN...END` blocks, `EXECUTE IMMEDIATE` is handled as raw tokens per the `RawBodyNode` rules.
+
+#### Statements Without a Node
+
+These statements give no error. The tree has each of them as its tokens (`.raw`):
+
+- `CREATE`, `ALTER` and `DROP` of all that is not named above: `SEQUENCE`, `TYPE`, `DOMAIN`, `EXTENSION`, `ROLE`, `USER`, `POLICY`, `EVENT`, `PACKAGE`, `SYNONYM` and others. This is so for `ALTER VIEW`, `ALTER INDEX`, `ALTER PROCEDURE` and `DROP PROCEDURE` too
+- `COMMENT ON`, `COPY`, `LOCK`, `ANALYZE`, `PREPARE`, `DECLARE`, `FETCH`, `REFRESH MATERIALIZED VIEW`, `REINDEX` (PostgreSQL), `LOAD DATA`, `RENAME TABLE`, `FLUSH`, `OPTIMIZE` (MySQL), `ATTACH`, `DETACH` (SQLite), `AUDIT`, `PURGE` (Oracle), `BACKUP`, `DBCC`, `BULK INSERT` (SQL Server) and others
+- A block of Oracle: `DECLARE ... BEGIN ... END;` is one statement
+- In SQL Server, `DECLARE`, `PRINT`, `RAISERROR`, `THROW`, `RETURN`, `GOTO`, `name:`, and each part of the control flow: `IF a = 1`, `ELSE`, `WHILE a = 1`, `BEGIN`, `END`, `BEGIN TRY`. What stands between these is read, and is in the list as all other statements: `IF @a = 1 SELECT 2` has two. In a script of ANSI this is so too
 
 > **Locking clauses (`FOR UPDATE` / `FOR SHARE` / `FOR NO KEY UPDATE` / `FOR KEY SHARE`)** are deferred to P2. The parser emits `ErrorNode` if encountered in P1.
 
@@ -211,6 +229,9 @@ public enum DataType: Sendable, Equatable {
 }
 ```
 
+- A type can have more than one word, an array, and a list of values. If it is not exactly one of the types above, it is unknown and has its text in capital letters: `INT UNSIGNED`, `TEXT[]`, `NVARCHAR(MAX)`, `TIMESTAMP WITH TIME ZONE`, `ENUM('a','b')`. In SQLite, all words up to the first constraint belong to the type
+- `CHARACTER VARYING(5)` is `.varchar`, and `TIMESTAMP WITHOUT TIME ZONE` is `.timestamp`. In SQL Server, the quotes in `[int]` say nothing
+
 ### AC 2.4 — CST Node Requirements
 - Every CST node MUST carry a `SourceRange` mapping back to the original source
 - Every CST node MUST be representable as a Swift `enum` or `struct` with associated values
@@ -222,13 +243,26 @@ public enum DataType: Sendable, Equatable {
 - The parser MUST handle multiple SQL statements separated by `;`
 - Each statement produces its own CST node within a top-level `StatementListNode` CST root node (not a plain Swift array). `ParseResult.statements` returns the children of this node as `[Statement]` for convenience, but the CST root is `StatementListNode` with its own `SourceRange`.
 - Empty statements (bare `;`) MUST be handled gracefully (producing `EmptyStatementNode`)
+- `GO` (SQL Server, also `GO 5`) and `/` (Oracle) end a statement and a batch if they stand in a line of their own. `ParseResult.batches` has the statements of each batch. A program goes on to the end of its batch, also over a `;`
+- ANSI has both separators. There, the `/` is a division if something follows that begins no statement
+- Behind `DELIMITER //` (MySQL), a statement ends with `//`, and a program can have a `;`. `DELIMITER ;` ends this
+- A line for the program that runs the script is no statement:
+  - psql: each line with a backslash (`\connect a`), also behind a statement. `\g`, `\gexec` and the like end a statement as a `;` does, and so does `\G` in MySQL
+  - sqlite3: `.mode csv`
+  - sqlcmd: `:setvar a b`, `:r a.sql`, `:on error exit`
+  - mysql: `source a.sql`
+  - SQL*Plus: `@a.sql`, `PROMPT`, `SPOOL`, `REM`, `EXIT`, `WHENEVER` and others. `SET ECHO OFF`, `SHOW ERRORS`, `DESC a` and `EXEC a` are statements that need no `;`: behind them, the next line can begin with any statement
+- Such a line counts only where a statement can begin. In the middle of one, `prompt` and `rem` are names. ANSI knows the lines of all these programs
+- The rows between `COPY a FROM stdin;` and `\.` (PostgreSQL) are no statements
+- An expression alone (AC 5.2) is no script, so it has no separators and no such lines
 
 ### AC 2.6 — Names
 - A name is a word, or any text in quotes. The tree has it as it is written, but without the quotes: `SELECT Date FROM "My Data"` has the names `Date` and `My Data`. This is so in every dialect, also for a word that is a keyword in some of them
-- Only the names of functions that do not stand in quotes, privileges, and the words of `SHOW` are in capital letters
+- Only the names of functions that do not stand in quotes, privileges, and words that say more about a statement (`SHOW TABLES`, `EXPLAIN VERBOSE`, `SET GLOBAL a`) are in capital letters
 - A name can have any number of parts: `db.schema.table`. The tree has them as one text with dots between. A part that has a dot itself stays in quotes (`"a.b".c`), so there is one way to read each name. In an expression, `a.b.c` is `.qualifiedIdentifier("a.b", "c")`
-- These words are names only in quotes: `SELECT`, `FROM`, `WHERE`, `GROUP`, `HAVING`, `ORDER`, `UNION`, `INTERSECT`, `EXCEPT`, `ON`, `AS`, `AND`, `OR`, `IN`, `IS`, `LIKE`, `BETWEEN`, `WHEN`, `THEN`, `ELSE`, `INTO`, `JOIN`, `USING`, `CREATE`, `DROP`, `ALTER`, `INSERT`, `UPDATE`, `DELETE`, `ALL`, `DISTINCT`, `NOT`, `NULL`. Behind a dot or `AS`, and in a list of columns, every word is a name. In SQLite, `like` is one wherever a name or a value is expected: `WHERE like = 1`, `like('a%', b)`
-- An alias without `AS` cannot be a word that goes on with the query (`LIMIT`, `LEFT`), or a word that begins a statement if it is the first one in its line
+- These words are names only in quotes: `SELECT`, `FROM`, `WHERE`, `GROUP`, `HAVING`, `ORDER`, `UNION`, `INTERSECT`, `EXCEPT`, `ON`, `AS`, `AND`, `OR`, `IN`, `IS`, `LIKE`, `BETWEEN`, `WHEN`, `THEN`, `ELSE`, `INTO`, `JOIN`, `USING`, `CREATE`, `DROP`, `ALTER`, `INSERT`, `UPDATE`, `DELETE`, `ALL`, `DISTINCT`, `NOT`, `NULL`. Behind a dot or `AS`, and in a list of columns, every word is a name. In SQLite, `like` is one wherever a name or a value is expected: `CREATE TABLE a (like INT)`, `like('a%', b)`. Only PostgreSQL has a table `SET` in `UPDATE set ...` or `VALUES` in `INSERT INTO values ...`; in the other dialects, the name is missing there
+- An alias without `AS` cannot be a word that goes on with the query (`LIMIT`, `LEFT`), or a word that begins a statement if it is the first one in its line. In SQL Server, it cannot be a reserved word that begins one (`EXEC`, `MERGE`, `GRANT`) anywhere
+- Many words that begin a statement are names if what follows does not go with that: `SELECT open, close FROM lock`
 - Where nothing but a name can stand, a text in quotes is one: `FROM 'users'`. As an alias (`a AS 'x'`) it gives an error in Oracle and PostgreSQL
 - In the place of a table there can also be a variable (`@rows`, SQL Server) or a parameter (`:rows`). The name of a table can lie in another database (`users@remote`, Oracle)
 - Some words have a meaning in one dialect only: `PRIOR` and `CONNECT_BY_ROOT` before a value (Oracle), `BINARY` before a value, `HIGH_PRIORITY` and `SQL_CACHE` behind `SELECT` (MySQL), and `(NOLOCK)` (SQL Server). In ANSI they have it too. In the others they are names
@@ -242,10 +276,18 @@ public enum DataType: Sendable, Equatable {
 - The parser MUST produce a partial CST containing all successfully parsed nodes
 - Unparseable regions MUST be represented as `ErrorNode` CST nodes containing the raw tokens
 - A missing word or sign MUST NOT hide the rest of its statement. The parser goes on as if it were there. What does not fit in parentheses is left out, up to the `)`
+- In the columns of a table, what does not fit is left out only up to the next comma. If the comma is missing, the next column is read too: one that begins a line, or has a type of AC 2.3. SQLite needs no comma between the constraints of a table
+- In what the tree has as text, or not at all, only the parentheses are checked: `WITH (a = 1` gives an error. The bodies of programs are not checked
+- A name of two words needs quotes. In `CREATE TABLE my table (a INT)` the second word is an error and is left out. The same goes for a sign or a number there, and for a view and an index
+- `IF NOT EXISTS` behind the name of a new table, view, index or schema is an error, and means the same as before it. What can follow the name or the columns begins with a word, so a sign there is an error: `CREATE DATABASE my-db`, `CREATE TABLE a (b INT), c INT`
 - The parser MUST continue parsing after encountering an error (statement-level recovery at minimum — skip to next `;` or keyword boundary)
 
 **Statement Boundary Keywords for Error Recovery (panic-mode recovery sync points):**
-Each word that a statement of AC 2.1 can begin with, `;`, `GO` (SQL Server batch separator), and EOF. Such a word begins no statement behind a comma, or behind a word that goes with it: `ON DELETE`, `FOR UPDATE`, `UNION ALL SELECT`. `CALL`, `DESC`, `EXEC`, `EXECUTE`, `RELEASE`, `SET`, `SHOW`, `START`, `USE` and `WITH` often stand inside of other statements. They begin one only at the beginning of a line. Behind a complete statement, this is so for `DESC`, `START` and `WITH` only: `SELECT 1 EXEC a` has two statements.
+Each word that a statement of AC 2.1 can begin with, `;`, the separators of AC 2.5, and EOF. Such a word begins no statement behind a comma, or behind a word that goes with it: `ON DELETE`, `FOR UPDATE`, `UNION ALL SELECT`. (In T-SQL, a line can end with `SET a ON`, so a statement can begin in the next one.) `CALL`, `DESC`, `EXEC`, `EXECUTE`, `RELEASE`, `SET`, `SHOW`, `START`, `USE` and `WITH` often stand inside of other statements. They begin one only at the beginning of a line. Behind a complete statement, this is so for `DESC`, `START` and `WITH` only: `SELECT 1 EXEC a` has two statements. `SET NULL`, `SET NOT NULL`, `SET DEFAULT 1` and `SET (a = 1)` never begin one.
+
+T-SQL needs no `;`, so its statements can follow each other in one line, in ANSI too: `PRINT 'a' SET @b = 1`, `SELECT 1 (SELECT 2)`. Behind one of them, `EXEC`, `EXECUTE`, `SET` and `USE` begin a statement in the middle of a line too, but not the `SET b = 1` of an `UPDATE`, the right `EXECUTE ON a`, and `(EXECUTE AS a)`. All other statements without a node go on to a `;`, or to a line that begins with such a word.
+
+The first `SET` behind an `ALTER` belongs to it. In T-SQL, `SET a ON` does only behind the name of a database or `CONFIGURATION`, and in `ALTER FULLTEXT INDEX`, and `SET @a = 1` never does. `FETCH NEXT FROM a` is a statement of T-SQL, and no limit of the query before it.
 
 **ErrorNode Granularity:**
 
@@ -271,7 +313,7 @@ public struct ErrorNode: Sendable, Equatable {
   - Human-readable message (e.g., "Expected `)` to close function arguments")
   - Error code: a non-nil `code` field set to the `rawValue` of a `SqlDiagnosticCode` case. Note: `Diagnostic.code` is `String?` (from ParserCore); the SQL parser guarantees it is always non-nil and matches a `SqlDiagnosticCode` raw value for programmatic handling.
 - The parser MUST be able to return multiple diagnostics per input (not just the first error)
-- One mistake MUST give one error, at the token that does not fit: "Expected an expression before 'FROM'", "Expected ')' before 'b'", "Expected a name behind 'a.'", "Unexpected 'FORM'"
+- One mistake MUST give one error, at the token that does not fit: "Expected an expression before 'FROM'", "Expected ')' before 'b'", "Expected a name behind 'a.'", "Unexpected 'FORM'", "Unexpected end of the text"
 - Every diagnostic produced by the SQL parser has a non-nil `code` field set to one of the `SqlDiagnosticCode` string raw values.
 
 #### SqlDiagnosticCode
@@ -309,11 +351,11 @@ public struct ErrorNode: Sendable, Equatable {
 - Dialect change is allowed ONLY before the first call to `parse()` or `tokenize()`. Once tokenization has begun, the dialect is locked. "Without re-instantiation" means the parser object's `.dialect` property can be mutated between parse calls, not mid-parse.
 
 ### AC 4.2 — Dialect-Specific Syntax Examples
-- **MySQL**: `` `backtick` `` identifiers, `LIMIT ... OFFSET`, `LIMIT 5, 10`, `INSERT ... ON DUPLICATE KEY UPDATE`, `GROUP_CONCAT`, `SHOW TABLES`, `USE database`, `XOR`, `DIV`, `REGEXP`, `MATCH ... AGAINST`, `@a := 1`, `_utf8mb4'text'`
-- **PostgreSQL**: `DISTINCT ON (a)`, `SELECT` without a column (`EXISTS (SELECT FROM t)`), `::` casting, `$$` dollar quoting, `RETURNING`, `ON CONFLICT DO`, `ILIKE`, `SIMILAR TO`, array syntax `'{1,2,3}'`, `ARRAY[1,2,3]`, nested block comments, `E'escape\nstring'`
+- **MySQL**: `` `backtick` `` identifiers, `LIMIT ... OFFSET`, `LIMIT 5, 10`, `INSERT ... ON DUPLICATE KEY UPDATE`, `GROUP_CONCAT`, `SHOW TABLES`, `USE database`, `XOR`, `DIV`, `REGEXP`, `MATCH ... AGAINST`, `@a := 1`, `_utf8mb4'text'`, `DELIMITER`, `/*!50001 ... */`, users with a host (`'a'@'localhost'`)
+- **PostgreSQL**: `DISTINCT ON (a)`, `SELECT` without a column (`EXISTS (SELECT FROM t)`), `::` casting, `$$` dollar quoting, `RETURNING`, `ON CONFLICT DO`, `ILIKE`, `SIMILAR TO`, array syntax `'{1,2,3}'`, `ARRAY[1,2,3]`, nested block comments, `E'escape\nstring'`, `COPY ... FROM stdin` with its rows
 - **SQLite**: `PRAGMA`, loose typing, `INSERT OR REPLACE`, `VACUUM`, `ATTACH`/`DETACH`, `[bracket]` identifiers
-- **SQL Server**: `[bracket]` identifiers, `TOP n`, `SELECT Total = SUM(a)`, `FOR XML`/`FOR JSON` behind a query (its `format`, as a text), `CROSS APPLY`/`OUTER APPLY`, `MERGE`, `DENY`, `@@variables`, `+` for string concat, `IDENTITY`, `GO` batch separator. `OFFSET N ROWS FETCH NEXT M ROWS ONLY` — `FETCH` cannot appear without a preceding `OFFSET`; the parser enforces this in SQL Server dialect mode and emits an error if `FETCH` appears without `OFFSET`.
-- **Oracle**: `ROWNUM`, `CONNECT BY`/`START WITH` in any order, `ORDER SIBLINGS BY`, `SELECT UNIQUE`, `Q'[...]'` quoting, `DUAL`, `MINUS` (instead of `EXCEPT`), `NVL`, sequences with `NEXTVAL`/`CURRVAL`. The `(+)` outer join syntax is deprecated — the parser accepts it but emits a `SqlDiagnosticCode.deprecatedSyntax` warning with `.warning` severity suggesting ANSI `LEFT OUTER JOIN`.
+- **SQL Server**: `[bracket]` identifiers, `TOP n`, `SELECT Total = SUM(a)`, `FOR XML`/`FOR JSON` behind a query (its `format`, as a text), `CROSS APPLY`/`OUTER APPLY`, `MERGE`, `DENY`, `@@variables`, `+` for string concat, `IDENTITY`, `GO` batch separator, `IF`, `WHILE`, `BEGIN ... END` and `TRY ... CATCH` outside of a program, `EXEC @a = b @c = 1, @d OUTPUT`. `OFFSET N ROWS FETCH NEXT M ROWS ONLY` — `FETCH` cannot appear without a preceding `OFFSET`; the parser enforces this in SQL Server dialect mode and emits an error if `FETCH` appears without `OFFSET`.
+- **Oracle**: `ROWNUM`, `CONNECT BY`/`START WITH` in any order, `ORDER SIBLINGS BY`, `SELECT UNIQUE`, `Q'[...]'` quoting, `DUAL`, `MINUS` (instead of `EXCEPT`), `NVL`, sequences with `NEXTVAL`/`CURRVAL`, blocks (`DECLARE ... BEGIN ... END;`) with a `/` behind them. The `(+)` outer join syntax is deprecated — the parser accepts it but emits a `SqlDiagnosticCode.deprecatedSyntax` warning with `.warning` severity suggesting ANSI `LEFT OUTER JOIN`.
 
 ---
 
@@ -438,27 +480,31 @@ public struct ExpressionResult: Sendable {
 
 | ID | Description | Impact |
 |----|-------------|--------|
-| AC-GAP-001 | **No `CREATE TYPE` (P1/P2)** — PG, Oracle, SQL Server UDTs produce `ErrorNode` | Structural type definitions deferred |
-| AC-GAP-002 | **No `CREATE SEQUENCE` / `ALTER SEQUENCE` (P1/P2)** — Tokens emitted but no typed node | Sequence-dependent schemas incomplete |
-| AC-GAP-003 | **No `CREATE MATERIALIZED VIEW` (P1/P2)** — Produces `ErrorNode` | Materialized view refactoring deferred |
-| AC-GAP-004 | **No `PIVOT`/`UNPIVOT` (unscheduled)** — Placeholder `.pivot(PivotNode)` and `.unpivot(UnpivotNode)` cases exist in `FromClauseItem` enum; produce `ErrorNode` | Cross-tabulation queries unstructured |
+| AC-GAP-001 | **No node for `CREATE TYPE` (P1/P2)** — PG, Oracle, SQL Server UDTs are `.raw`: AC 2.1 | Structural type definitions deferred |
+| AC-GAP-002 | **No node for `CREATE SEQUENCE` / `ALTER SEQUENCE` (P1/P2)** — They are `.raw` | Sequence-dependent schemas incomplete |
+| AC-GAP-003 | **No node for `REFRESH MATERIALIZED VIEW` (P1/P2)** — It is `.raw`. `CREATE MATERIALIZED VIEW` has one: AC 2.1 | Materialized view refactoring deferred |
+| AC-GAP-004 | **No `PIVOT`/`UNPIVOT` (unscheduled)** — They give an error, and the next statement is read | Cross-tabulation queries unstructured |
 | AC-GAP-005 | **No `FOR UPDATE` / locking (P1)** — Deferred to P2; `ErrorNode` if encountered | Transaction analysis deferred |
-| AC-GAP-006 | **No `GROUPING SETS`/`ROLLUP`/`CUBE` (P1)** — Deferred to P2; `groupingKind: GroupingKind` enum field reserved in GROUP BY node | Analytical GROUP BY deferred |
+| AC-GAP-006 | **No node for `GROUPING SETS`/`ROLLUP`/`CUBE` (P1)** — `ROLLUP (a, b)` and `CUBE (a)` are function calls. `GROUPING SETS` gives an error, and the next statement is read | Analytical GROUP BY deferred |
 | AC-GAP-007 | **Rare forms of expressions** — `BETWEEN SYMMETRIC`, `KEEP (DENSE_RANK ...)`, `NTH_VALUE(...) FROM FIRST`, `JSON_OBJECT('a': b)`, `RETURNING` and `ON EMPTY` in JSON functions, `XMLELEMENT(NAME ...)`, `LISTAGG(a, ',' ON OVERFLOW ...)`, `SUBSTRING(a SIMILAR b ESCAPE c)`, `NEXT VALUE FOR a OVER (...)`, `AT LOCAL`, `U&'a' UESCAPE 'b'`, `COLLATION FOR (a)`, `{d '2020-01-01'}` (MySQL, SQL Server) and `a@b` (Oracle) give an error. In SQLite, `a IS NULL + 1` is read as `(a IS NULL) + 1`, and not as `a IS (NULL + 1)` | In the parentheses of a function, only the rest of these is lost. Behind the others, the next statement is read |
-| AC-GAP-008 | **No procedural body parsing** — `BEGIN...END` stored as opaque `RawBodyNode` (a distinct node kind indicating intentionally unparsed content, NOT an `ErrorNode`). Top-level `BEGIN...END` anonymous blocks (Oracle PL/SQL, SQL Server T-SQL) are stored the same way. | Stored procedure refactoring requires separate parser |
+| AC-GAP-008 | **No procedural body parsing** — `BEGIN...END` stored as opaque `RawBodyNode` (a distinct node kind indicating intentionally unparsed content, NOT an `ErrorNode`). Top-level anonymous blocks of Oracle PL/SQL are one `.raw` statement. In those of T-SQL, the statements are read: AC 2.1. | Stored procedure refactoring requires separate parser |
 
-**Future Scope DDL (Tracked, Not P1):**
+**Future Scope DDL (Tracked, Not P1).** Until these have a node, they are `.raw`:
 
 | Statement | Dialects |
 |-----------|----------|
 | `CREATE TYPE` | PostgreSQL (composite, enum), Oracle (object), SQL Server (UDT) |
 | `CREATE SEQUENCE` / `ALTER SEQUENCE` | PostgreSQL, Oracle, SQL Server 2012+ |
-| `CREATE MATERIALIZED VIEW` / `REFRESH MATERIALIZED VIEW` | PostgreSQL, Oracle |
+| `REFRESH MATERIALIZED VIEW` | PostgreSQL, Oracle |
 | `CREATE EXTENSION` | PostgreSQL |
 
 **Queries:** `TABLE a` in the place of `SELECT * FROM a`, `INTO OUTFILE`, `SEARCH` and `CYCLE` behind a table of `WITH`, `GROUP BY a WITH ROLLUP`, `GROUP BY ALL a`, `GROUP BY DISTINCT a`, `ORDER BY a USING <`, `LOCK IN SHARE MODE`, and in Oracle `MODEL` and `WITH FUNCTION` give an error, and the next statement is read.
 
+**Changes:** The same goes for `DELETE a.* FROM b` (MySQL), `RETURNING WITH (OLD AS a)` (PostgreSQL), `SET a.WRITE(...)` (SQL Server), `WHERE CURRENT OF a`, and in Oracle `INSERT ALL`, `LOG ERRORS`, `BULK COLLECT INTO` and a query in the place of the table: `UPDATE (SELECT ...)`.
+
 **Tables:** `JSON_TABLE(... COLUMNS (...))`, `XMLTABLE`, `ROWS FROM (...)`, `TABLESAMPLE`, `SAMPLE (...)`, `PARTITION (...)`, `PARTITION BY (...)` behind a joined table (Oracle), `FOR SYSTEM_TIME` and `AS OF ...` give an error, and the next statement is read.
+
+**Definitions:** So do `ALTER TABLE a ORDER BY b, c` (MySQL), `CREATE TABLE a AS EXECUTE b` (PostgreSQL), `CREATE FULLTEXT INDEX ... (a LANGUAGE 1033)` and a constraint of the table without its `,` (SQL Server), and in Oracle `CREATE INDEX a ON CLUSTER b`, constraints for the columns of a view, `DROP CONSTRAINT a CASCADE DROP INDEX`, and `UPDATE INDEXES` behind the change of a partition.
 
 ## 13. File Reader
 
@@ -499,12 +545,21 @@ public struct ExpressionResult: Sendable {
 |------|------------|
 | `Token` | `kind: TokenKind`, `text: String`, `range: SourceRange`, `leadingTrivia: [Trivia]`, `trailingTrivia: [Trivia]` |
 | `TokenKind` | Cases: keyword, identifier, stringLiteral, integerLiteral, decimalLiteral, hexLiteral, bitLiteral, operator (one case each, or `otherOperator` with its text), punctuation, comment, whitespace, placeholder, batchSeparator, unknown |
+| `Trivia` | `pieces`: `.whitespace`, `.newline`, `.singleLineComment`, `.blockComment`, `.command` (a line for the program that runs the script), `.data` (the rows behind `COPY`), each with its text |
 | `SourceRange` | `startOffset`, `endOffset`, `startLine`, `startColumn`, `endLine`, `endColumn` (all 0-based, half-open `[start, end)`) |
 | `Diagnostic` | `severity: Severity`, `message: String`, `range: SourceRange`, `code: String?` (from ParserCore; SQL parser guarantees non-nil, always a `SqlDiagnosticCode` raw value) |
 | `SqlDiagnosticCode` | Enum: `unexpectedToken`, `missingToken`, `unterminatedString`, `unterminatedComment`, `unterminatedQuotedIdentifier`, `invalidEscapeSequence`, `invalidNumericLiteral`, `dialectNotSupported`, `deprecatedSyntax`, `nullComparisonWarning`, `implicitCrossJoin`, `incompleteInput`, `duplicateColumn`, `ambiguousColumnReference`, `unknownDialectFeature`, `depthLimitExceeded` |
 | `Severity` | `.error`, `.warning`, `.info` (from ParserCore) |
 | `SqlDialect` | `.ansi`, `.mysql`, `.postgresql`, `.sqlite`, `.sqlServer`, `.oracle` + `MySQLDialectOptions.ansiQuotes: Bool` |
-| `Statement` | Enum: selectStatement, insertStatement, updateStatement, deleteStatement, mergeStatement, createTableStatement, truncateStatement, callStatement, executeImmediateStatement, grantStatement, ... |
+| `InsertNode` | `withClause`, `orAction`, `limit` and `isLimitPercent` (`TOP`), `table`, `alias`, `columns`, `source: InsertSource`, `rowAlias` and `rowColumns` (`VALUES (1) AS new (a)` in MySQL), `conflicts: [SqlConflictClause]`, `returning`, `range` |
+| `InsertSource` | Enum: `.values`, `.select`, `.defaultValues`, `.execute` (a `call` or an `executeImmediate`) |
+| `SqlConflictClause` | `target: [OrderByItem]`, `targetCondition`, `constraint: String?`, `setClauses` (empty: `DO NOTHING`), `whereClause`, `range` |
+| `UpdateNode` | `withClause`, `orAction`, `table`, `alias`, `setClauses`, `from`, `joins`, `whereClause`, `orderBy`, `limit`, `isLimitPercent`, `offset`, `returning`, `range`. Without a `from`, the `joins` are those of the `table` |
+| `SetClause` | `columns: [String]`, `op: String` (`=`, `:=`, `+=`), `value`, `range`. `column` is the first of the columns |
+| `DeleteNode` | The same as `UpdateNode` without the `setClauses`, and `otherTables: [String]` for `DELETE a, b FROM ...` |
+| `MergeNode` | `withClause`, `limit`, `isLimitPercent`, `targetTable`, `alias`, `sourceTable: TableRef`, `onCondition`, `clauses: [MergeClause]`, `returning`, `range` |
+| `MergeClause` | `match: SqlMergeMatch` (`.matched`, `.notMatched`, `.notMatchedBySource`), `condition`, `action: SqlMergeAction` (`.update`, `.insert`, `.delete`, `.doNothing`), `range` |
+| `Statement` | Enum: selectStatement, insertStatement, updateStatement, deleteStatement, mergeStatement, createTableStatement, truncateStatement, callStatement, executeImmediateStatement, grantStatement, ... Each has a `range`, from its first to its last token. `.raw(tokens)` is a statement without a node |
 | `Expression` | Enum: binaryExpr, unaryExpr, functionCall, aggregateCall, windowExpr, caseExpr, castExpr, inExpr, betweenExpr, likeExpr, isNullExpr, existsExpr, subquery, ... |
 | `SelectNode` | A query: `withClause`, `isDistinct`, `distinctOn`, `columns`, `into`, `from`, `joins`, `whereClause`, `hierarchy`, `groupBy`, `having`, `windows`, `orderBy`, `ordersSiblings`, `limit`, `isLimitPercent`, `isLimitWithTies`, `offset`, `format`, `setOperation`, `range`. It has no columns if it has `values` (`VALUES (1)`) or `nested` (the query in the parentheses of `(SELECT a) LIMIT 1`) |
 | `SqlHierarchy` | `start: Expression?`, `condition: Expression`, `isNoCycle: Bool`, `range: SourceRange`. `START WITH ... CONNECT BY ...` (Oracle) |
@@ -518,14 +573,30 @@ public struct ExpressionResult: Sendable {
 | `SqlWindowFrame` | `unit: SqlFrameUnit`, `start: SqlFrameBound`, `end: SqlFrameBound?`, `exclusion: SqlFrameExclusion?`, `range: SourceRange` |
 | `OrderByItem` | `expression: Expression`, `direction: SortDirection?`, `nulls: SqlNullsOrder?`, `range: SourceRange` |
 | `ErrorNode` | `rawTokens: [Token]`, `range: SourceRange`, `expectedKinds: [String]`, `diagnostic: Diagnostic` |
-| `ParseResult` | `statements: [Statement]`, `diagnostics: [Diagnostic]`, `tokens: [Token]`, `batches: [StatementListNode]?`, `hasErrors: Bool` |
+| `ParseResult` | `statements: [Statement]`, `diagnostics: [Diagnostic]`, `tokens: [Token]`, `batches: [StatementListNode]` (one for each batch that has a statement), `hasErrors: Bool` |
 | `ExpressionResult` | `expression: Expression?`, `diagnostics: [Diagnostic]` |
-| `InsertOrAction` | Enum: `.replace`, `.ignore`, `.abort`, `.fail`, `.rollback` (SQLite conflict-algorithm keywords), `.mysqlIgnore` (MySQL `INSERT IGNORE`). Used as `InsertNode.orAction: InsertOrAction?`. |
+| `SqlOrAction` | Enum: `.replace`, `.ignore`, `.abort`, `.fail`, `.rollback` (SQLite conflict-algorithm keywords), `.mysqlIgnore` (MySQL `INSERT IGNORE`). The `orAction` of `InsertNode`, `UpdateNode` and `DeleteNode`. |
 | `StatementListNode` | CST root node. `children: [Statement]`, `range: SourceRange`. `ParseResult.statements` returns children of this node for convenience. |
 | `EmptyStatementNode` | Represents a bare `;` with no statement. `range: SourceRange`. |
-| `TruncateTableNode` | `tableName: String`, `range: SourceRange`. Produced by `TRUNCATE TABLE`. |
-| `CallNode` | `procedureName: String`, `arguments: [Expression]`, `range: SourceRange`. Produced by `CALL` (or `EXEC`/`EXECUTE` in SQL Server). |
-| `ReturningClauseNode` | `columns: [Expression]`, `range: SourceRange`. Child of `InsertNode`, `UpdateNode`, or `DeleteNode` for `RETURNING` clause (PostgreSQL, Oracle 12c+, MariaDB). |
+| `CreateTableNode` | `ifNotExists`, `isTemporary`, `name`, `columns: [SqlColumnDefinition]`, `constraints: [TableConstraint]`, `likeTables: [String]`, `query: Statement?`, `range` |
+| `ColumnConstraint` | Enum: `.primaryKey`, `.notNull`, `.unique`, `.defaultValue`, `.references(table, column, onDelete, onUpdate)`, `.check`, `.autoIncrement`, `.generated`, `.collate`, `.comment` |
+| `TableConstraint` | Enum: `.primaryKey`, `.unique`, `.foreignKey(columns, table, columns, onDelete, onUpdate)`, `.check`, `.index(name, columns)`, `.defaultValue(value, column)` (`ADD DEFAULT 1 FOR a` in SQL Server), `.other` (its text: `EXCLUDE ...`) |
+| `SqlReferenceAction` | Enum: `.cascade`, `.restrict`, `.noAction`, `.setNull`, `.setDefault` |
+| `AlterTableNode` | `tableName`, `ifExists`, `actions: [AlterTableAction]`, `range` |
+| `AlterTableAction` | Enum: `.addColumn`, `.addConstraint`, `.dropColumn`, `.dropConstraint`, `.renameColumn`, `.renameTable`, `.modifyColumn`, `.other` (its text) |
+| `CreateViewNode` | `name`, `ifNotExists`, `isTemporary`, `isMaterialized`, `columns: [String]?`, `query: Statement`, `range` |
+| `CreateIndexNode` | `name`, `ifNotExists`, `tableName`, `columns: [String]`, `parts: [OrderByItem]`, `included: [String]`, `isUnique`, `method: String?`, `whereClause`, `range` |
+| `DropTableNode`, `DropViewNode`, `DropIndexNode`, `DropSchemaNode` | `name`, `otherNames: [String]`, `ifExists`, `isCascade`, `range`. An index also has a `tableName` if it is named |
+| `TruncateTableNode` | `tableName: String`, `otherTables: [String]`, `range: SourceRange`. Produced by `TRUNCATE TABLE`. |
+| `SetNode` | `scope: String?` (`GLOBAL`), `variable: String`, `op: String` (`=`, `:=`, `+=`), `value: Expression`, `others: [SetNode]` (the settings behind the first one), `range: SourceRange` |
+| `CallNode` | `procedureName: String`, `arguments: [Expression]`, `into: Expression?`, `range: SourceRange`. An argument with `OUTPUT` is a unary expression |
+| `GrantNode`, `DenyNode` | `privileges: [String]`, `objectType: String?`, `onObject: String?`, `otherObjects: [String]`, `toGrantee: String`, `otherGrantees: [String]`, `range`. A `GrantNode` has `isGrantable`, a `DenyNode` has `isCascade` |
+| `RevokeNode` | The same with `fromGrantee` in the place of `toGrantee`, `isOptionOnly` (`GRANT OPTION FOR`) and `isCascade` |
+| `ExplainNode` | `isAnalyze: Bool`, `options: [String]`, `statement: Statement`, `range` |
+| `ShowNode` | `objectType: String` (`FULL COLUMNS`), `rest: String?` (`FROM a`), `range` |
+| `DescribeNode` | `tableName: String`, `column: String?`, `range` |
+| `VacuumNode` | `options: [String]`, `tableName: String?`, `otherTables: [String]`, `into: Expression?`, `range` |
+| `ReturningClauseNode` | `columns: [Expression]` (one with a name is `aliased`), `into: [Expression]`, `intoColumns: [String]?`, `range: SourceRange`. Child of `InsertNode`, `UpdateNode`, `DeleteNode` and `MergeNode`. |
 | `ExecuteImmediateNode` | `dynamicSql: Expression`, `intoVariables: [Expression]?`, `usingArguments: [Expression]?`, `range: SourceRange`. Top-level only; inside `BEGIN...END` blocks, handled as raw tokens per `RawBodyNode`. |
 | `RawBodyNode` | `tokens: [Token]`, `range: SourceRange`. Stores opaque procedural body content (`BEGIN...END`, `AS...`). NOT an `ErrorNode` — indicates intentionally unparsed content. Referenced by AC-GAP-008. |
 | `SetOperation` | `kind: SetOperationKind`, `all: Bool`, `right: SelectNode`, `range: SourceRange`. It is at the query that stands before it. |
@@ -534,9 +605,9 @@ public struct ExpressionResult: Sendable {
 | `JoinCondition` | Enum: `.on(Expression)`, `.using([String])`, `.natural`. The parser rejects `NATURAL JOIN ... USING(...)` with an error diagnostic. |
 | `DataType` | Enum with standard SQL types plus `case unknown(name: String)` fallback for unrecognized types (e.g., SQLite "BLOB SUB_TYPE TEXT"). |
 
-**GO Batch Separator (SQL Server):**
+**Batch Separators:**
 
-`GO` is NOT a SQL statement. It is a client-tool batch boundary directive. The lexer emits a `.batchSeparator` token kind. The parser treats it as a statement boundary that terminates the current `StatementListNode` and starts a new one. `ParseResult` for SQL Server scripts returns a `[StatementListNode]` array (one per batch) via the `batches` field rather than a single `StatementListNode`.
+`GO` (SQL Server) and `/` (Oracle) are NOT SQL statements. They say to the program that runs the script where a batch ends. The lexer emits a `.batchSeparator` token kind, and the parser treats it as a statement boundary. `ParseResult.batches` has a `StatementListNode` for each batch with at least one statement. `ParseResult.statements` has the statements of all batches.
 
 ---
 
@@ -747,9 +818,9 @@ SQL Server requires `OFFSET N ROWS FETCH NEXT M ROWS ONLY` — `FETCH` cannot ap
 ### 5. Resolved Questions
 
 **RQ-1: Should `INSERT OR REPLACE` / `INSERT IGNORE` be distinct CST nodes or variants on `InsertNode`?**
-**Decision:** Single `InsertNode` with `orAction: InsertOrAction?` enum. Cases: `.replace`, `.ignore`, `.abort`, `.fail`, `.rollback` (covering all five SQLite conflict-algorithm keywords) and `.mysqlIgnore` for MySQL's syntactically distinct `INSERT IGNORE` form. Follows the established "single polymorphic node with optional dialect-specific fields" pattern from Section 3.
+**Decision:** Single `InsertNode` with `orAction: SqlOrAction?` enum. Cases: `.replace`, `.ignore`, `.abort`, `.fail`, `.rollback` (covering all five SQLite conflict-algorithm keywords) and `.mysqlIgnore` for MySQL's syntactically distinct `INSERT IGNORE` form. Follows the established "single polymorphic node with optional dialect-specific fields" pattern from Section 3.
 
-*(Integrated into Section 15 `InsertOrAction` entry.)*
+*(Integrated into Section 15 `SqlOrAction` entry.)*
 
 **RQ-2: Should `SELECT FOR UPDATE` / `FOR SHARE` locking clauses be in P1?**
 **Decision:** No. Defer to P2 alongside CTEs and window functions. Multi-dialect locking syntax doesn't belong in P1's ANSI-only scope. The parser emits `ErrorNode` if encountered in P1, which is acceptable for IDE tooling. Add a note to AC 2.1 marking `FOR UPDATE` / `FOR SHARE` / `FOR NO KEY UPDATE` / `FOR KEY SHARE` as P2.

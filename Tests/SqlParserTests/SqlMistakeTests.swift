@@ -10,20 +10,19 @@ struct SqlMistakeTests {
   @Test("AC 3.1: what cannot be read is one error, up to the next statement", arguments: [
     ("SELEC 1; SELECT 2", "ERROR(SELEC 1); SELECT 2", "1:1 Unexpected 'SELEC'"),
     ("SELEC 1 SELECT 2", "ERROR(SELEC 1); SELECT 2", "1:1 Unexpected 'SELEC'"),
-    ("DROP SEQUENCE a\nDROP TABLE b", "ERROR(DROP SEQUENCE a); DROP TABLE b", "1:6 Unexpected 'SEQUENCE'"),
-    ("CREATE ROLE a; SELECT 1", "ERROR(CREATE ROLE a); SELECT 1", "1:8 Unexpected 'ROLE'"),
-    ("ALTER VIEW a RENAME TO b; SELECT 1", "ERROR(ALTER VIEW a RENAME TO b); SELECT 1", "1:7 Unexpected 'VIEW'"),
+    ("DROP SEQUENC a\nDROP TABLE b", "ERROR(DROP SEQUENC a); DROP TABLE b", "1:6 Unexpected 'SEQUENC'"),
+    ("CREATE TABEL a; SELECT 1", "ERROR(CREATE TABEL a); SELECT 1", "1:8 Unexpected 'TABEL'"),
+    ("ALTER VIEV a RENAME TO b; SELECT 1", "ERROR(ALTER VIEV a RENAME TO b); SELECT 1", "1:7 Unexpected 'VIEV'"),
     ("EXPLAIN SELEC 1; SELECT 2", "ERROR(EXPLAIN SELEC 1); SELECT 2", "1:9 Expected a statement before 'SELEC'"),
     ("CREATE VIEW v AS x; SELECT 2", "ERROR(CREATE VIEW v AS x); SELECT 2", "1:18 Expected a query before 'x'"),
     ("SELECT a FROM t u v w; SELECT 1", "SELECT a FROM t AS u; ERROR(v w); SELECT 1", "1:19 Unexpected 'v'"),
-    ("COMMIT AND CHAIN\nSELECT 1", "COMMIT; ERROR(AND CHAIN); SELECT 1", "1:8 Unexpected 'AND'"),
     ("x (SELECT 1) y SELECT 2", "ERROR(x ( SELECT 1 ) y); SELECT 2", "1:1 Unexpected 'x'"),
     (")", "ERROR())", "1:1 Unexpected ')'"),
     ("SELECT a operator () b", "SELECT a AS operator; ERROR(( ) b)", "1:19 Unexpected '('"),
     ("UPDATE a b c SET d = 1\nSELECT 2", "ERROR(UPDATE a b c SET d = 1); SELECT 2", "1:12 Expected 'SET' before 'c'"),
     ("SELECT a,\nUPDATE t SET b = 1", "SELECT a, ; UPDATE t SET b = 1", "2:1 Expected an expression before 'UPDATE'"),
     ("SELECT a IN FROM t", "SELECT {a IN ()} FROM t", "1:13 Expected '(' before 'FROM'"),
-    ("WITH a AS (SELECT 1) DELETE FROM t", "WITH a AS (SELECT 1) SELECT ; DELETE FROM t", "1:22 Expected 'SELECT' before 'DELETE'"),
+    ("WITH a AS (SELECT 1) DROP TABLE t", "WITH a AS (SELECT 1) SELECT ; DROP TABLE t", "1:22 Expected 'SELECT' before 'DROP'"),
   ])
   func nextStatement(source: String, tree: String, mistake: String) {
     #expect(read(source) == "\(tree) !! \(mistake)")
@@ -102,6 +101,7 @@ struct SqlMistakeTests {
     ("SELECT (1; SELECT 2", "SELECT (1); SELECT 2", "1:10 Expected ')' before ';'"),
     ("SELECT a IN 1 FROM t", "SELECT {a IN (1)} FROM t", "1:13 Expected '(' before '1'"),
     ("CREATE TABLE t a INT, b INT); SELECT 1", "CREATE TABLE t (a INT, b INT); SELECT 1", "1:16 Expected '(' before 'a'"),
+    ("CREATE TABLE t a INT NOT NULL, b INT); SELECT 1", "CREATE TABLE t (a INT NOT NULL, b INT); SELECT 1", "1:16 Expected '(' before 'a'"),
     ("CREATE TABLE t (a INT, b INT; SELECT 1", "CREATE TABLE t (a INT, b INT); SELECT 1", "1:29 Expected ')' before ';'"),
     ("INSERT INTO t VALUES 1, 2) RETURNING a", "INSERT INTO t VALUES (1, 2) RETURNING a", "1:22 Expected '(' before '1'"),
   ])
@@ -119,7 +119,7 @@ struct SqlMistakeTests {
     ("SELECT (a b [1) + 2, c", "SELECT {(a) + 2}, c", "1:11 Expected ')' before 'b'"),
     ("SELECT a FROM t WHERE b IN (SELECT c FROM d e f) AND g", "SELECT a FROM t WHERE {{b IN (SELECT c FROM d AS e)} AND g}", "1:47 Expected ')' before 'f'"),
     ("INSERT INTO t (a b) VALUES (1)", "INSERT INTO t (a) VALUES (1)", "1:18 Expected ')' before 'b'"),
-    ("CREATE TABLE t (a INT x y, b INT) SELECT 1", "CREATE TABLE t (a INT); SELECT 1", "1:23 Expected ')' before 'x'"),
+    ("CREATE TABLE t (a INT x y, b INT) SELECT 1", "CREATE TABLE t (a INT, b INT); SELECT 1", "1:23 Unexpected 'x'"),
   ])
   func misfitsInParentheses(source: String, tree: String, mistake: String) {
     #expect(read(source) == "\(tree) !! \(mistake)")

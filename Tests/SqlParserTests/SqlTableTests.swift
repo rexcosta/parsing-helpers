@@ -134,7 +134,7 @@ struct SqlTableTests {
     (.mysql, "a USE INDEX (b, c) IGNORE INDEX FOR ORDER BY (d) WHERE x", "a WHERE x"),
     (.mysql, "a b FORCE KEY FOR JOIN (c) JOIN d IGNORE INDEX () ON x", "a AS b INNER JOIN d ON x"),
     (.sqlite, "a INDEXED BY b WHERE x", "a WHERE x"), (.sqlite, "a b NOT INDEXED JOIN c INDEXED BY d ON x", "a AS b INNER JOIN c ON x"),
-    (.postgresql, "ONLY a JOIN ONLY (b) ON x", "a INNER JOIN b ON x"), (.ansi, "a AS key", "a AS key"),
+    (.postgresql, "ONLY a JOIN ONLY (b) ON x", "a INNER JOIN b ON x"), (.ansi, "ONLY a JOIN ONLY (b) ON x JOIN only ON y", "a INNER JOIN b ON x INNER JOIN only ON y"), (.ansi, "a only", "a AS only"), (.mysql, "only a", "only AS a"), (.ansi, "a AS key", "a AS key"),
     (.ansi, "a\nWITH b AS (SELECT 1) SELECT 2", "a; WITH b AS (SELECT 1) SELECT 2"),
   ])
   func hints(dialect: SqlDialect, source: String, tree: String) {
@@ -142,7 +142,7 @@ struct SqlTableTests {
   }
 
   @Test("AC 2.6: a word that goes on with the query in one place is a name in another", arguments: [
-    "start", "connect", "use", "force", "ignore", "indexed", "apply", "lateral", "partition", "pivot", "only", "hash", "sample", "table", "ordinality", "option", "window",
+    "start", "connect", "use", "force", "ignore", "indexed", "apply", "lateral", "partition", "pivot", "hash", "sample", "table", "ordinality", "option", "window",
   ])
   func words(word: String) {
     #expect(readTables("(SELECT 1 FROM a \(word)) AS b", .ansi) == "(SELECT 1 FROM a AS \(word)) AS b")
