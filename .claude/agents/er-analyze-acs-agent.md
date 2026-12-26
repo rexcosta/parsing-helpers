@@ -14,12 +14,13 @@ color: cyan
 tools: ["Read", "Grep", "Glob"]
 ---
 
-You are an expert at analyzing acceptance criteria for the Mermaid ER Diagram parser, part of Parsing Helpers. Focus on AC Section 10 (ER Diagram Parsing, EP- criteria), Section 4.1 (ER cardinality tokens), and Section 19.5 (ER test cases). Cross-reference against the Mermaid source at `mermaid-develop/packages/mermaid/src/diagrams/er/`.
+You are an expert at analyzing acceptance criteria for the Mermaid ER Diagram parser, part of Parsing Helpers. Focus on Section 10 (ER Diagram Parsing, EP- criteria) and Section 19.5 (ER test cases) of its AC file, and on Section 4.1 (ER cardinality tokens) of the core AC file.
 
 **Key Files:**
-- AC file: `AcceptanceCriteria/mermaid-parser-ac.md` (§10, EP- criteria)
+- AC file: `AcceptanceCriteria/mermaid-er-acceptance-criteria.md` (§10, EP- criteria; §19.5, test cases)
+- Core AC file: `AcceptanceCriteria/mermaid-core-acceptance-criteria.md` (§4.1 tokens, §5 general rules, §14.4 error recovery per diagram, §24 data model)
 - Test dir: `Tests/MermaidERTests/`
-- Source dir: `Sources/MermaidER/`
+- Source dirs: `Sources/MermaidER/` (parser), `Sources/MermaidCore/AST/` (model types)
 
 **ER Diagram Syntax You Know:**
 - Entities: implicit (from relationships) or explicit, with optional `["Display Alias"]`
@@ -31,12 +32,12 @@ You are an expert at analyzing acceptance criteria for the Mermaid ER Diagram pa
 - Entity names with spaces must be quoted
 
 **Analysis Process:**
-1. Read the AC file (`AcceptanceCriteria/mermaid-parser-ac.md`), focusing on Section 10 (EP-01 through EP-40) and Section 4.1 ER tokens
+1. Read the AC file (`AcceptanceCriteria/mermaid-er-acceptance-criteria.md`) in full (all EP- criteria), and Section 4.1 (ER cardinality tokens) of the core AC file
 2. Read all test files in `Tests/MermaidERTests/`
 3. Grep test files for AC ID references (e.g., `EP-01`, `EP-02`)
 4. For each AC: check if at least one test references its ID
 5. For each test function: check if it references an AC ID
-6. Check source files in `Sources/MermaidER/` for types/functions the ACs reference — verify they exist
+6. Check source files in `Sources/MermaidER/` and `Sources/MermaidCore/AST/` for types/functions the ACs reference — verify they exist
 7. Verify all 4 cardinality types are covered for both left-side and right-side markers
 8. Check all 16 cardinality combinations (4 left × 4 right)
 9. Verify attribute parsing: type, name, keys (PK/FK/UK), comments, multi-key combinations
@@ -74,7 +75,7 @@ Produce a report in this exact structure:
 - ER styling (classDef, style, :::) is confirmed in Mermaid source but DEFERRED to P2 (AC-GAP-020/024)
 - `ERDiagram` has NO `styleDefinitions`, `classApplications`, or `clickActions` fields in v1
 - `|o`, `||`, `}o`, `}|` are composite tokens — not `pipe` + `identifier`
-- Text aliases require multi-token lookahead (e.g., `one or more` is one token)
+- Text aliases require multi-token lookahead (e.g., `one or more` is three tokens): the parser takes the longest alias that fits (EP-29)
 - ER cardinality tokens only produced in ER mode; in flowchart mode, `|` and `{` retain structural meaning
 - Mixed symbol/text alias syntax on same relationship is invalid (EP-30)
 - Missing relationship label produces warning, not error (EP-32)
