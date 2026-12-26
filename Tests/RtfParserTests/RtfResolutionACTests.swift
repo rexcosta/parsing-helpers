@@ -116,6 +116,34 @@ final class RtfResolutionACTests: XCTestCase {
         }
     }
 
+    // AC-MTA-005, AC-MTA-006: The numbers of a date make a text in the form of ISO 8601
+    func test_datesInTheInfo() {
+        let dates = [
+            ("\\yr2026\\mo12\\dy26\\hr13\\min5", "2026-12-26T13:05:00"),
+            ("\\yr2026\\mo1\\dy2\\hr3\\min4\\sec5", "2026-01-02T03:04:05"),
+            ("\n\\yr2026 \\mo12\n\\dy26", "2026-12-26"),
+            ("\\yr2026\\mo12\\dy26\\hr10", "2026-12-26T10:00:00"),
+            ("\\yr2026\\mo12\\dy26\\min5", "2026-12-26T00:05:00"),
+            ("\\hr13\\min5\\dy26\\mo12\\yr2026", "2026-12-26T13:05:00"),
+            ("\\yr2026\\mo12\\dy26\\hr24\\min1", "2026-12-26"),
+            ("\\yr2026\\mo13\\dy26\\hr1\\min1", "2026"),
+            ("\\yr987\\mo2", "0987-02"),
+            (" 26 December 2026", "26 December 2026"),
+            ("\\yr0\\mo0\\dy0\\hr0\\min0", nil),
+            ("", nil),
+        ]
+        for (source, date) in dates {
+            let metadata = parser.parse("{\\rtf1{\\info{\\title T}{\\creatim\(source)}{\\author A}{\\revtim\(source)}}One}").value!.metadata
+            XCTAssertEqual(metadata, RtfDocumentMetadata(title: "T", author: "A", creationDate: date, revisionDate: date), source)
+        }
+    }
+
+    // AC-MTA-008
+    func test_blanksAroundTheInfo() {
+        let metadata = parser.parse("{\\rtf1{\\info{\\title  My title }{\\author\\tab Jane\\par }{\\keywords  }}One}").value!.metadata
+        XCTAssertEqual(metadata, RtfDocumentMetadata(title: "My title", author: "Jane", keywords: ""))
+    }
+
     // AC-MTA-010: The text of nested groups belongs to the field
     func test_groupsInTheInfo() {
         for (field, title) in [

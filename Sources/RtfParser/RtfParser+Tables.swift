@@ -319,7 +319,7 @@ extension RtfParser {
                         openGroups += 1
                         continue
                     }
-                    fields[name] = collectText(&state)
+                    fields[name] = name == "creatim" || name == "revtim" ? collectDate(&state) : collectText(&state)
                     // The collectText loop stops before groupClose; consume it
                     if !state.isAtEnd, case .groupClose = state.currentToken.kind {
                         state.advance()
@@ -341,8 +341,36 @@ extension RtfParser {
         return metadata(fields)
     }
 
+    /// The date of `{\creatim\yr2026\mo12\dy26\hr13\min5}` in the form of ISO 8601: `2026-12-26T13:05:00`.
+    /// A number that is missing or not valid is left out, and so is what would stand behind it. Without a year, the text of the
+    /// group is the date. Does NOT consume the closing `}`.
+    private func collectDate(_ state: inout ParserState) -> String? {
+        var numbers: [String: Int] = [:]
+        for token in state.tokens[state.position...] {
+            if token.kind == .groupClose { break }
+            if case .controlWord(let name, let number?) = token.kind { numbers[name] = number }
+        }
+        let text = collectText(&state).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        func number(_ name: String, _ valid: ClosedRange<Int>, ifMissing: Int? = nil) -> Int? {
+            (numbers[name] ?? ifMissing).flatMap { valid.contains($0) ? $0 : nil }
+        }
+        guard let year = number("yr", 1...9999) else { return text.isEmpty ? nil : text }
+        var date = String(format: "%04d", year)
+        guard let month = number("mo", 1...12) else { return date }
+        date += String(format: "-%02d", month)
+        guard let day = number("dy", 1...31) else { return date }
+        date += String(format: "-%02d", day)
+        // 10:00 is often only `\hr10`
+        guard ["hr", "min", "sec"].contains(where: { numbers[$0] != nil }), let hour = number("hr", 0...23, ifMissing: 0),
+              let minute = number("min", 0...59, ifMissing: 0), let second = number("sec", 0...59, ifMissing: 0)
+        else { return date }
+        return date + String(format: "T%02d:%02d:%02d", hour, minute, second)
+    }
+
     private func metadata(_ fields: [String: String]) -> RtfDocumentMetadata {
-        RtfDocumentMetadata(
+        let fields = fields.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return RtfDocumentMetadata(
             title: fields["title"], author: fields["author"], subject: fields["subject"],
             keywords: fields["keywords"], creationDate: fields["creatim"], revisionDate: fields["revtim"]
         )

@@ -274,8 +274,8 @@
 | AC-MTA-002 | `{\\info{\\author Jane Doe}}` sets `metadata.author` to `"Jane Doe"` |
 | AC-MTA-003 | `{\\info{\\subject ...}}` sets `metadata.subject` |
 | AC-MTA-004 | `{\\info{\\keywords ...}}` sets `metadata.keywords` |
-| AC-MTA-005 | `{\\info{\\creatim ...}}` sets `metadata.creationDate` |
-| AC-MTA-006 | `{\\info{\\revtim ...}}` sets `metadata.revisionDate` |
+| AC-MTA-005 | `{\\info{\\creatim\\yr2026\\mo12\\dy26\\hr13\\min5}}` sets `metadata.creationDate` to `"2026-12-26T13:05:00"`, the form of ISO 8601 without a time zone. A number that is missing or not valid is left out, and so is what would stand behind it: `"2026-12-26"` without a time. In a time, a missing number is 0, so `\\hr10` is `10:00:00`. Without a year, the text of the group is the date. Without a text there is none |
+| AC-MTA-006 | `{\\info{\\revtim ...}}` sets `metadata.revisionDate` in the same form |
 | AC-MTA-007 | A document with no `{\\info}` group has `metadata == nil` |
 | AC-MTA-008 | Metadata fields are trimmed of leading/trailing whitespace |
 | AC-MTA-009 | Metadata fields are written in the code page of the document. Where a field is there twice, `{\\upr{\\title ?}{\\*\\ud{\\title \\u1055 }}}`, the one in `\\ud` counts |
