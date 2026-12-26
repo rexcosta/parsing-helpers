@@ -5,28 +5,10 @@
 enum MRTreeAlgorithm {
 
   static func layout(_ graph: LayoutGraph) -> LayoutResult {
-    guard !graph.nodes.isEmpty else {
-      return LayoutResult(nodes: [], edges: [], size: Size(width: 0, height: 0))
-    }
-    let nodes = place(graph)
-    let places = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    let edges = graph.edges.map { edge -> PositionedEdge in
-      guard let source = places[edge.source], let target = places[edge.target] else {
-        return PositionedEdge(id: edge.id, source: edge.source, target: edge.target, points: [], label: nil)
-      }
-      let points = EdgeRouter.routeOrthogonal(
-        source: Point(x: source.x + source.width / 2, y: source.y + source.height / 2),
-        target: Point(x: target.x + target.width / 2, y: target.y + target.height / 2),
-        direction: graph.options.direction
-      )
-      let label = edge.label.map { EdgeRouter.positionLabel(along: points, labelSize: $0) }
-      return PositionedEdge(id: edge.id, source: edge.source, target: edge.target, points: points, label: label)
-    }
-    let size = Size(width: nodes.map { $0.x + $0.width }.max()!, height: nodes.map { $0.y + $0.height }.max()!)
-    return LayoutResult(nodes: nodes, edges: edges, size: size)
+    GroupedLayout.layout(graph, isTree: true, places: places)
   }
 
-  private static func place(_ graph: LayoutGraph) -> [PositionedNode] {
+  private static func places(of graph: LayoutGraph) -> [Point] {
     let nodes = graph.nodes, spacing = graph.options.spacing, direction = graph.options.direction
     let forest = Forest(graph)
     let breadths = nodes.map { direction.isVertical ? $0.width : $0.height }
@@ -57,16 +39,10 @@ enum MRTreeAlgorithm {
     }
 
     let isReversed = direction == .bottomToTop || direction == .rightToLeft
-    let corners = nodes.indices.map { node in
+    return nodes.indices.map { node in
       let across = across[node] + (rooms[node] - breadths[node]) / 2
       let along = isReversed ? -along[node] - depths[node] : along[node]
       return direction.isVertical ? Point(x: across, y: along) : Point(x: along, y: across)
-    }
-    let left = corners.map(\.x).min()!, top = corners.map(\.y).min()!
-    return zip(nodes, corners).map { node, corner in
-      PositionedNode(
-        id: node.id, x: corner.x - left, y: corner.y - top, width: node.width, height: node.height, shape: node.shape, children: []
-      )
     }
   }
 

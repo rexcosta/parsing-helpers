@@ -12,15 +12,16 @@ enum EdgeRouter {
     [source, target]
   }
 
+  /// - Parameter turn: how far down the flow the line turns. Without it, that is in the middle.
   static func routeOrthogonal(
-    source: Point, target: Point, direction: LayoutFlowDirection
+    source: Point, target: Point, direction: LayoutFlowDirection, turn: Double? = nil
   ) -> [Point] {
     if abs(source.x - target.x) < 1e-6 || abs(source.y - target.y) < 1e-6 { return [source, target] }
     if direction.isVertical {
-      let midY = (source.y + target.y) / 2
+      let midY = turn ?? (source.y + target.y) / 2
       return [source, Point(x: source.x, y: midY), Point(x: target.x, y: midY), target]
     } else {
-      let midX = (source.x + target.x) / 2
+      let midX = turn ?? (source.x + target.x) / 2
       return [source, Point(x: midX, y: source.y), Point(x: midX, y: target.y), target]
     }
   }

@@ -39,10 +39,19 @@ public struct LayoutOptions: Sendable, Equatable, Hashable, Codable {
   public static let `default` = LayoutOptions()
 }
 
+/// Says where boxes stand, also those inside of groups.
+///
+/// Only the layered layout looks for a way past the boxes and makes room for texts. In the others the lines run from box to
+/// box, whatever lies between them, and the content of a group stands like a graph of its own.
 public enum LayoutAlgorithm: String, Sendable, Equatable, Hashable, Codable {
+  /// Boxes stand in layers along the flow.
   case layered
+  /// The distance between two boxes follows the number of edges on the way from one to the other. Large boxes can overlap,
+  /// see `PostProcessor.sporeOverlap`. In a graph with groups there is always `SpacingOptions.nodeSpacing` between them.
   case stress
+  /// Boxes push each other away, and edges pull them together. Large boxes can overlap as in `stress`.
   case force
+  /// Trees along the flow. A box stands in the middle above its children.
   case mrtree
 }
 

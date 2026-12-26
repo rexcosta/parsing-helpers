@@ -37,6 +37,18 @@ public struct LayoutGraph: Sendable, Equatable, Hashable, Codable {
   }
 }
 
+extension LayoutGraph {
+  /// The edges of the graph, and then those of its nodes, in the order of the picture. A result has its edges in this order.
+  var allEdges: [LayoutEdge] {
+    var found = edges, open = Array(nodes.reversed())
+    while let node = open.popLast() {
+      found += node.edges
+      open += node.children.reversed()
+    }
+    return found
+  }
+}
+
 /// A node with caller-provided size. Nodes with non-empty `children` are groups (subgraphs). Only texts at the ends of its
 /// edges can make a node larger, see `LayoutEdge.sourceLabel`.
 public struct LayoutNode: Sendable, Equatable, Hashable, Codable {
@@ -67,6 +79,15 @@ public struct LayoutNode: Sendable, Equatable, Hashable, Codable {
     self.children = children
     self.edges = edges
     self.options = options
+  }
+}
+
+extension LayoutNode {
+  /// The size of a group with this content, and where the content begins in it. The title stands above the content.
+  func frame(around content: Size, padding: Double) -> (size: Size, inset: Point) {
+    let title = label ?? LabelSize(width: 0, height: 0)
+    let size = Size(width: max(content.width, title.width) + 2 * padding, height: content.height + 2 * padding + title.height)
+    return (size, Point(x: (size.width - content.width) / 2, y: padding + title.height))
   }
 }
 

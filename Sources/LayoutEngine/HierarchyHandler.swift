@@ -198,11 +198,7 @@ struct HierarchyHandler {
     let size = direction.size(content.extent)
     items[group].content = content
     if group > 0 {
-      let padding = options.spacing.groupPadding
-      items[group].size = Size(
-        width: max(size.width, title?.width ?? 0) + 2 * padding, height: size.height + 2 * padding + (title?.height ?? 0)
-      )
-      items[group].inset = Point(x: (items[group].size.width - size.width) / 2, y: padding + (title?.height ?? 0))
+      (items[group].size, items[group].inset) = items[group].node.frame(around: size, padding: options.spacing.groupPadding)
     } else {
       items[group].size = size
     }

@@ -11,6 +11,43 @@ public struct LayoutResult: Sendable, Equatable, Hashable, Codable {
   }
 }
 
+extension LayoutResult {
+  /// Makes the picture larger if a text stands beyond its border.
+  mutating func makeRoomForTexts() {
+    let texts = edges.flatMap { [$0.label, $0.sourceLabel, $0.targetLabel] }.compactMap { $0 }
+    let left = texts.map { $0.x - $0.width / 2 }.reduce(0, min), top = texts.map { $0.y - $0.height / 2 }.reduce(0, min)
+    let right = texts.map { $0.x + $0.width / 2 }.reduce(size.width, max), bottom = texts.map { $0.y + $0.height / 2 }.reduce(size.height, max)
+    size = Size(width: right - left, height: bottom - top)
+    guard left < 0 || top < 0 else { return }
+
+    // Not with a function that calls itself, because groups can be nested deeply. Every box comes after the group around it.
+    var boxes = nodes.map { (node: $0, group: Int?.none) }, number = 0
+    while number < boxes.count {
+      boxes += boxes[number].node.children.map { ($0, number) }
+      boxes[number].node.children = []
+      boxes[number].node.x -= left
+      boxes[number].node.y -= top
+      number += 1
+    }
+    nodes = []
+    for number in boxes.indices.reversed() {
+      boxes[number].node.children.reverse()
+      if let group = boxes[number].group { boxes[group].node.children.append(boxes[number].node) } else { nodes.append(boxes[number].node) }
+    }
+    nodes.reverse()
+
+    func moved(_ label: PositionedLabel?) -> PositionedLabel? {
+      label.map { PositionedLabel(x: $0.x - left, y: $0.y - top, width: $0.width, height: $0.height) }
+    }
+    for number in edges.indices {
+      edges[number].points = edges[number].points.map { Point(x: $0.x - left, y: $0.y - top) }
+      edges[number].label = moved(edges[number].label)
+      edges[number].sourceLabel = moved(edges[number].sourceLabel)
+      edges[number].targetLabel = moved(edges[number].targetLabel)
+    }
+  }
+}
+
 /// A node with its computed position after layout.
 public struct PositionedNode: Sendable, Equatable, Hashable, Codable {
   public var id: String

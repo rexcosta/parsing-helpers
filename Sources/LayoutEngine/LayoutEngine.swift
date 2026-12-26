@@ -45,11 +45,13 @@ public struct LayoutEngine: LayoutEngineProtocol, Sendable {
     // 4. Only the layered layout makes room for the texts at the ends of edges. In the others they just stand there.
     if graph.options.algorithm != .layered {
       // Without a node they return no edges.
-      for (number, edge) in zip(result.edges.indices, graph.edges) {
+      for (number, edge) in zip(result.edges.indices, graph.allEdges) {
         let points = result.edges[number].points
         result.edges[number].sourceLabel = edge.sourceLabel.flatMap { EdgeRouter.positionLabel(atStartOf: points, labelSize: $0) }
         result.edges[number].targetLabel = edge.targetLabel.flatMap { EdgeRouter.positionLabel(atStartOf: points.reversed(), labelSize: $0) }
       }
+      // A graph without groups has a picture as large as its boxes, and a wide text stands out of it.
+      if graph.nodes.contains(where: { !$0.children.isEmpty }) { result.makeRoomForTexts() }
     }
     return result
   }

@@ -103,6 +103,10 @@ struct Picture {
         overlaps + lostLines + slantedLines + crossings + lostTexts + hiddenTexts + strayTexts + sharedLines + outside
     }
 
+    /// What is wrong with a picture whose lines run straight from box to box. They can run through boxes and cross each
+    /// other there, and nothing makes room for texts between the boxes.
+    var roughProblems: [String] { overlaps + lostLines + lostTexts + outside }
+
     /// Boxes on top of each other, and boxes that stick out of their group.
     private var overlaps: [String] {
         var found: [String] = []

@@ -4,10 +4,10 @@ import Foundation
 enum StressAlgorithm {
 
   static func layout(_ graph: LayoutGraph) -> LayoutResult {
-    guard !graph.nodes.isEmpty else {
-      return LayoutResult(nodes: [], edges: [], size: Size(width: 0, height: 0))
-    }
+    GroupedLayout.layout(graph, places: places)
+  }
 
+  private static func places(of graph: LayoutGraph) -> [Point] {
     let opts = graph.options.stressOptions ?? .default
     let nodeIDs = graph.nodes.map(\.id)
     let n = nodeIDs.count
@@ -65,7 +65,7 @@ enum StressAlgorithm {
       if totalStress < opts.convergenceTolerance { break }
     }
 
-    return buildResult(graph: graph, nodeIDs: nodeIDs, positions: positions)
+    return positions.map { Point(x: $0.0, y: $0.1) }
   }
 
   private static func allPairsShortestPaths(adj: [[Int]], n: Int) -> [[Int]] {
@@ -94,40 +94,5 @@ enum StressAlgorithm {
     }
 
     return dist
-  }
-
-  static func buildResult(
-    graph: LayoutGraph, nodeIDs: [String], positions: [(Double, Double)]
-  ) -> LayoutResult {
-    let minX = positions.map(\.0).min() ?? 0
-    let minY = positions.map(\.1).min() ?? 0
-
-    let nodeMap = Dictionary(uniqueKeysWithValues: graph.nodes.map { ($0.id, $0) })
-    let positionedNodes = nodeIDs.enumerated().map { (i, id) -> PositionedNode in
-      let node = nodeMap[id]!
-      return PositionedNode(
-        id: id, x: positions[i].0 - minX, y: positions[i].1 - minY,
-        width: node.width, height: node.height, shape: node.shape, children: []
-      )
-    }
-
-    let posMap = Dictionary(uniqueKeysWithValues: positionedNodes.map { ($0.id, $0) })
-    let positionedEdges = graph.edges.map { edge -> PositionedEdge in
-      let src = posMap[edge.source]
-      let tgt = posMap[edge.target]
-      guard let src, let tgt else {
-        return PositionedEdge(id: edge.id, source: edge.source, target: edge.target, points: [], label: nil)
-      }
-      let srcCenter = Point(x: src.x + src.width / 2, y: src.y + src.height / 2)
-      let tgtCenter = Point(x: tgt.x + tgt.width / 2, y: tgt.y + tgt.height / 2)
-      let points = EdgeRouter.routePolyline(source: srcCenter, target: tgtCenter)
-      let label = edge.label.map { EdgeRouter.positionLabel(along: points, labelSize: $0) }
-      return PositionedEdge(id: edge.id, source: edge.source, target: edge.target, points: points, label: label)
-    }
-
-    let maxX = positionedNodes.map { $0.x + $0.width }.max() ?? 0
-    let maxY = positionedNodes.map { $0.y + $0.height }.max() ?? 0
-
-    return LayoutResult(nodes: positionedNodes, edges: positionedEdges, size: Size(width: maxX, height: maxY))
   }
 }
