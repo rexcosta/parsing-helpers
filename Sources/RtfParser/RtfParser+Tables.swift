@@ -114,12 +114,14 @@ extension RtfParser {
     /// Parses `{\colortbl;\red255\green0\blue0;\red0\green255\blue0;}`.
     /// The `\colortbl` control word has already been consumed. Semicolons delimit entries.
     /// A bare `;` (no preceding \red\green\blue) produces a nil entry (auto color).
+    /// A group inside of the table is read like the rest, but `{\*…}` is left out.
     func parseColorTable(_ state: inout ParserState) -> [RtfColor?] {
         var colors: [RtfColor?] = []
         var red: UInt8? = nil
         var green: UInt8? = nil
         var blue: UInt8? = nil
         var hasComponents = false
+        var depth = 0
 
         while !state.isAtEnd {
             let token = state.currentToken
@@ -161,15 +163,47 @@ extension RtfParser {
                     }
                 }
 
+            case .groupOpen:
+                state.advance()
+                depth += 1
+                if state.currentToken.kind == .controlSymbol("*") { skipGroupContent(&state) }
+
             case .groupClose:
                 // End of color table group — don't consume, caller handles
-                return colors
+                guard depth > 0, colorTableGoesOn(state) else {
+                    for _ in 0..<depth {
+                        state.diagnostics.append(.error(
+                            "Unclosed group in the color table",
+                            at: token.range,
+                            code: RtfDiagnosticCode.unclosedGroup.rawValue
+                        ))
+                    }
+                    return colors
+                }
+                depth -= 1
+                state.advance()
 
             default:
                 state.advance()
             }
         }
         return colors
+    }
+
+    /// Whether another color or the end of the table follows the brace at this place, which closes a group inside of the table.
+    /// Otherwise the brace was meant for the table, and the one for the group is missing.
+    private func colorTableGoesOn(_ state: ParserState) -> Bool {
+        for token in state.tokens[(state.position + 1)...] {
+            switch token.kind {
+            case .groupClose:                return true
+            case .controlWord(let name, _):  return ["red", "green", "blue"].contains(name)
+            case .text(let text):
+                if let sign = text.first(where: { $0 != " " }) { return sign == ";" }
+            case .groupOpen, .newline:       continue
+            default:                         return false
+            }
+        }
+        return false
     }
 
     // MARK: - Stylesheet

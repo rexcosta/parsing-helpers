@@ -76,4 +76,43 @@ final class RtfResolutionACTests: XCTestCase {
             XCTAssertEqual(paragraph.runs.map(\.formatIndices.foregroundColorIndex), [empty, empty])
         }
     }
+
+    // AC-REC-008: A group inside of the color table does not end it
+    func test_groupsInTheColorTable() {
+        let gray = RtfColor(red: 9, green: 9, blue: 9), last = RtfColor(red: 1, green: 2, blue: 3)
+        for (entries, colors) in [
+            ("{\\red9\\green9\\blue9;}", [nil, gray, last]),
+            ("{\\red9\\green9\\blue9};", [nil, gray, last]),
+            ("\\red9{\\green9}\\blue9;", [nil, gray, last]),
+            ("{{\\red9\\green9\\blue9;}{}}", [nil, gray, last]),
+            ("{\\red9\\green9\\blue9;", [nil, gray, last]), // The closing brace is behind the last color.
+            ("{;}", [nil, nil, last]),
+            ("{}", [nil, last]),
+            ("{\\*\\unknown a;{b;}}", [nil, last]),
+        ] as [(String, [RtfColor?])] {
+            let isClosed = entries.filter { $0 == "{" }.count == entries.filter { $0 == "}" }.count
+            let source = "{\\rtf1{\\colortbl;\(entries)\\red1\\green2\\blue3;}\(isClosed ? "" : "}")\\cf\(colors.count - 1) One\\par Two}"
+            let result = parser.parse(source)
+            XCTAssertEqual(result.value?.colorTable.colors, colors, entries)
+            XCTAssertEqual(result.diagnostics.all, [], entries)
+            guard case .paragraph(let paragraph)? = result.value?.body.first else { XCTFail("no paragraph: \(entries)"); continue }
+            XCTAssertEqual(paragraph.runs.map(\.text), ["One"], entries)
+            XCTAssertEqual(paragraph.runs.first?.format.foregroundColor, last, entries)
+            XCTAssertEqual(result.value?.body.count, 2, entries)
+        }
+    }
+
+    // AC-REC-008: If a closing brace is missing in the color table, the content behind it is still read
+    func test_unclosedGroupInTheColorTable() {
+        for entries in ["{\\red9\\green9\\blue9;", "\\red9{\\green9\\blue9;", "{{\\red9\\green9\\blue9;", "{\\*\\unknown;"] {
+            for behind in ["{\\stylesheet{\\s1 Name;}}", "{\\*\\generator x;}", "\n{\\info{\\title T}}\n", "\\pard ", ""] {
+                let source = "{\\rtf1{\\colortbl;\\red1\\green2\\blue3;\(entries)}\(behind)\\cf1 One\\par Two}"
+                let result = parser.parse(source)
+                let runs = (result.value?.body ?? []).flatMap { if case .paragraph(let paragraph) = $0 { paragraph.runs } else { [RtfTextRun]() } }
+                XCTAssertEqual(runs.map(\.text), ["One", "Two"], source)
+                XCTAssertEqual(runs.first?.format.foregroundColor, RtfColor(red: 1, green: 2, blue: 3), source)
+                XCTAssertEqual(Set(result.diagnostics.errors.map(\.code)), [RtfDiagnosticCode.unclosedGroup.rawValue], source)
+            }
+        }
+    }
 }

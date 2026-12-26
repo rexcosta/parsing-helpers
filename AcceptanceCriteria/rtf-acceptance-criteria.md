@@ -369,7 +369,7 @@
 | AC-REC-005 | Multiple errors in a single document are all collected — the parser does not stop at the first error |
 | AC-REC-006 | A truncated document (e.g., `{\\rtf1 Hello{`) produces partial results with appropriate diagnostics |
 | AC-REC-007 | Malformed font table entries do not prevent parsing of subsequent document content |
-| AC-REC-008 | Malformed color table entries do not prevent parsing of subsequent document content |
+| AC-REC-008 | Malformed color table entries do not prevent parsing of subsequent document content. A group inside of the table does not end it: its colors count like the others, and a group that begins with `\\*` is left out. If no color follows a closing brace, it ends the table; each group that is still open there gives an `unclosedGroup` error |
 
 ---
 
