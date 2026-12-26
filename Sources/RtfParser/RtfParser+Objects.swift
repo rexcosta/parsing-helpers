@@ -146,16 +146,11 @@ extension RtfParser {
 
         while !state.isAtEnd {
             let token = state.currentToken
+            if let text = state.readText() {
+                if !text.isEmpty { runs.append(RtfTextRun(text: text, format: charFormat, formatIndices: charFormatIndices)) }
+                continue
+            }
             switch token.kind {
-            case .text(let text):
-                state.advance()
-                runs.append(RtfTextRun(text: text, format: charFormat, formatIndices: charFormatIndices))
-
-            case .hexByte(let value):
-                state.advance()
-                let ch = String(UnicodeScalar(value))
-                runs.append(RtfTextRun(text: ch, format: charFormat, formatIndices: charFormatIndices))
-
             case .controlWord(let name, let param):
                 state.advance()
                 switch name {
@@ -179,15 +174,6 @@ extension RtfParser {
                     runs.append(RtfTextRun(text: "\n", format: charFormat, formatIndices: charFormatIndices))
                 default:
                     break
-                }
-
-            case .controlSymbol(let ch):
-                state.advance()
-                switch ch {
-                case "{": runs.append(RtfTextRun(text: "{", format: charFormat, formatIndices: charFormatIndices))
-                case "}": runs.append(RtfTextRun(text: "}", format: charFormat, formatIndices: charFormatIndices))
-                case "\\": runs.append(RtfTextRun(text: "\\", format: charFormat, formatIndices: charFormatIndices))
-                default: break
                 }
 
             case .groupOpen:
@@ -228,16 +214,11 @@ extension RtfParser {
 
         while !state.isAtEnd {
             let token = state.currentToken
+            if let text = state.readText() {
+                if !text.isEmpty { runs.append(RtfTextRun(text: text, format: charFormat, formatIndices: charFormatIndices)) }
+                continue
+            }
             switch token.kind {
-            case .text(let text):
-                state.advance()
-                runs.append(RtfTextRun(text: text, format: charFormat, formatIndices: charFormatIndices))
-
-            case .hexByte(let value):
-                state.advance()
-                let ch = String(UnicodeScalar(value))
-                runs.append(RtfTextRun(text: ch, format: charFormat, formatIndices: charFormatIndices))
-
             case .controlWord(let name, _):
                 state.advance()
                 switch name {
@@ -247,15 +228,6 @@ extension RtfParser {
                     runs.append(RtfTextRun(text: "\n", format: charFormat, formatIndices: charFormatIndices))
                 default:
                     break
-                }
-
-            case .controlSymbol(let ch):
-                state.advance()
-                switch ch {
-                case "{": runs.append(RtfTextRun(text: "{", format: charFormat, formatIndices: charFormatIndices))
-                case "}": runs.append(RtfTextRun(text: "}", format: charFormat, formatIndices: charFormatIndices))
-                case "\\": runs.append(RtfTextRun(text: "\\", format: charFormat, formatIndices: charFormatIndices))
-                default: break
                 }
 
             case .groupOpen:

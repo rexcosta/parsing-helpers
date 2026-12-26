@@ -56,6 +56,25 @@ extension RtfParser {
 
         while !state.isAtEnd {
             let token = state.currentToken
+
+            if let text = state.readText() {
+                if let kind = astKind(ofText: token) {
+                    astChildren.append(makeASTNode(kind: kind, range: token.range))
+                }
+                guard !text.isEmpty else { continue }
+                let run = RtfTextRun(
+                    text: text,
+                    format: currentFormat.charFormat,
+                    formatIndices: currentFormat.charFormatIndices
+                )
+                if inTable {
+                    currentCellRuns.append(run)
+                } else {
+                    runs.append(run)
+                }
+                continue
+            }
+
             switch token.kind {
             case .groupOpen:
                 state.advance()
@@ -273,47 +292,9 @@ extension RtfParser {
                 state.advance()
                 let astNode = makeASTNode(kind: .controlSymbol(ch), range: token.range)
                 astChildren.append(astNode)
-                handleControlSymbol(
-                    ch: ch,
-                    token: token,
-                    currentFormat: &currentFormat,
-                    runs: &runs
-                )
 
-            case .text(let text):
-                state.advance()
-                if currentFormat.destination.isBody {
-                    let run = RtfTextRun(
-                        text: text,
-                        format: currentFormat.charFormat,
-                        formatIndices: currentFormat.charFormatIndices
-                    )
-                    if inTable {
-                        currentCellRuns.append(run)
-                    } else {
-                        runs.append(run)
-                    }
-                    let astNode = makeASTNode(kind: .text, range: token.range)
-                    astChildren.append(astNode)
-                }
-
-            case .hexByte(let value):
-                state.advance()
-                if currentFormat.destination.isBody {
-                    let ch = String(UnicodeScalar(value))
-                    let run = RtfTextRun(
-                        text: ch,
-                        format: currentFormat.charFormat,
-                        formatIndices: currentFormat.charFormatIndices
-                    )
-                    if inTable {
-                        currentCellRuns.append(run)
-                    } else {
-                        runs.append(run)
-                    }
-                    let astNode = makeASTNode(kind: .hexByte, range: token.range)
-                    astChildren.append(astNode)
-                }
+            case .text, .hexByte:
+                state.advance() // `readText` has read them
 
             case .binaryData:
                 state.advance()
@@ -639,29 +620,9 @@ extension RtfParser {
         case "rtf":
             break
 
-        // ANSI code page — just skip
+        // Character sets — `RtfTextDecoder` reads them
         case "ansi", "mac", "pc", "pca":
             break
-
-        // Unicode
-        case "uc":
-            // Unicode skip count — will be handled more fully later
-            break
-        case "u":
-            // Unicode character
-            if let p = param, currentFormat.destination.isBody {
-                let scalar = unicodeScalar(p) ?? "\u{FFFD}"
-                let run = RtfTextRun(
-                    text: String(scalar),
-                    format: currentFormat.charFormat,
-                    formatIndices: currentFormat.charFormatIndices
-                )
-                if inTable {
-                    currentCellRuns.append(run)
-                } else {
-                    runs.append(run)
-                }
-            }
 
         default:
             if !RtfKnownControlWords.all.contains(name) {
@@ -671,37 +632,6 @@ extension RtfParser {
                     code: RtfDiagnosticCode.unknownControlWord.rawValue
                 ))
             }
-        }
-    }
-
-    // MARK: - Control Symbol Handling
-
-    private func handleControlSymbol(
-        ch: Character,
-        token: RtfToken,
-        currentFormat: inout RtfFormatState,
-        runs: inout [RtfTextRun]
-    ) {
-        guard currentFormat.destination.isBody else { return }
-
-        let text: String?
-        switch ch {
-        case "~":   text = "\u{00A0}" // Non-breaking space
-        case "-":   text = "\u{00AD}" // Optional hyphen (soft hyphen)
-        case "_":   text = "\u{2011}" // Non-breaking hyphen
-        case "{":   text = "{"
-        case "}":   text = "}"
-        case "\\":  text = "\\"
-        default:     text = nil
-        }
-
-        if let text {
-            let run = RtfTextRun(
-                text: text,
-                format: currentFormat.charFormat,
-                formatIndices: currentFormat.charFormatIndices
-            )
-            runs.append(run)
         }
     }
 
@@ -799,6 +729,17 @@ extension RtfParser {
     }
 
     // MARK: - AST Helper
+
+    /// The kind of node for a token that is a text.
+    private func astKind(ofText token: RtfToken) -> RtfASTNodeKind? {
+        switch token.kind {
+        case .text: .text
+        case .hexByte: .hexByte
+        case .controlWord(let name, let param): .controlWord(name, param)
+        case .controlSymbol(let ch): .controlSymbol(ch)
+        default: nil
+        }
+    }
 
     func makeASTNode(kind: RtfASTNodeKind, range: SourceRange, children: [RtfASTNode] = []) -> RtfASTNode {
         RtfASTNode(kind: kind, range: range, children: children)

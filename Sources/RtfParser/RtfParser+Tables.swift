@@ -7,13 +7,57 @@ extension RtfParser {
 
     // MARK: - Font Table
 
-    /// Parses `{\fonttbl{\f0 Times New Roman;}{\f1\fswiss Helvetica;}}`.
-    /// The opening `{\fonttbl` has already been consumed. We parse sub-groups until the
-    /// closing `}` of the font table group.
+    /// What is known about a font while its entry is read.
+    private struct FontEntry {
+        var index: Int?
+        var family: String?
+        var charset: Int?
+        var name = ""
+
+        mutating func read(_ word: String, _ param: Int?) {
+            switch word {
+            case "f":        index = param
+            case "fswiss":   family = "swiss"
+            case "froman":   family = "roman"
+            case "fmodern":  family = "modern"
+            case "fscript":  family = "script"
+            case "fdecor":   family = "decorative"
+            case "ftech":    family = "technical"
+            case "fbidi":    family = "bidi"
+            case "fnil":     family = "nil"
+            case "fcharset": charset = param
+            default:         break
+            }
+        }
+
+        /// The finished entry, without the semicolons and spaces at the end of the name. `nil`: it has no index.
+        var result: RtfFontTableEntry? {
+            guard let index else { return nil }
+            var name = name
+            while name.hasSuffix(";") { name.removeLast() }
+            return RtfFontTableEntry(index: index, name: name.trimmingCharacters(in: .whitespaces), family: family, charset: charset)
+        }
+    }
+
+    /// Parses `{\fonttbl{\f0 Times New Roman;}{\f1\fswiss Helvetica;}}`, also without braces around the entries.
+    /// The opening `{\fonttbl` has already been consumed. We parse until the closing `}` of the font table group.
     func parseFontTable(_ state: inout ParserState) -> [RtfFontTableEntry] {
         var entries: [RtfFontTableEntry] = []
+        var open = FontEntry() // An entry without braces. Only a semicolon ends it
+
         while !state.isAtEnd {
             let token = state.currentToken
+            if let text = state.readText() {
+                for character in text {
+                    if character == ";" {
+                        if let entry = open.result { entries.append(entry) }
+                        open = FontEntry()
+                    } else {
+                        open.name.append(character)
+                    }
+                }
+                continue
+            }
             switch token.kind {
             case .groupOpen:
                 state.advance()
@@ -23,8 +67,10 @@ extension RtfParser {
             case .groupClose:
                 // End of font table group — don't consume here, caller handles it
                 return entries
+            case .controlWord(let name, let param):
+                state.advance()
+                open.read(name, param)
             default:
-                // Skip stray tokens (e.g. semicolons between entries)
                 state.advance()
             }
         }
@@ -34,66 +80,27 @@ extension RtfParser {
     /// Parses one font entry sub-group: `{\f0\fswiss Helvetica;}`.
     /// The opening `{` has already been consumed.
     func parseFontEntry(_ state: inout ParserState) -> RtfFontTableEntry? {
-        var fontIndex: Int? = nil
-        var family: String? = nil
-        var charset: Int? = nil
-        var nameText = ""
+        var entry = FontEntry()
 
         while !state.isAtEnd {
             let token = state.currentToken
+            if let text = state.readText() {
+                entry.name += text
+                continue
+            }
             switch token.kind {
             case .controlWord(let name, let param):
                 state.advance()
-                switch name {
-                case "f":
-                    fontIndex = param
-                case "fswiss":
-                    family = "swiss"
-                case "froman":
-                    family = "roman"
-                case "fmodern":
-                    family = "modern"
-                case "fscript":
-                    family = "script"
-                case "fdecor":
-                    family = "decorative"
-                case "ftech":
-                    family = "technical"
-                case "fbidi":
-                    family = "bidi"
-                case "fnil":
-                    family = "nil"
-                case "fcharset":
-                    charset = param
-                case "fprq":
-                    break // pitch — ignore
-                default:
-                    break
-                }
-
-            case .text(let text):
-                state.advance()
-                nameText += text
-
-            case .controlSymbol:
-                state.advance()
+                entry.read(name, param)
 
             case .groupClose:
                 state.advance() // consume closing `}`
-                guard let idx = fontIndex else { return nil }
-                // Strip trailing semicolons and whitespace from the name
-                var fontName = nameText
-                while fontName.hasSuffix(";") {
-                    fontName = String(fontName.dropLast())
-                }
-                fontName = fontName.trimmingCharacters(in: .whitespaces)
-                return RtfFontTableEntry(index: idx, name: fontName, family: family, charset: charset)
+                return entry.result
 
             case .groupOpen:
                 // Nested group within font entry (e.g. {\*\fname ...}) — skip
                 state.advance()
                 skipToGroupClose(&state)
-                continue
 
             default:
                 state.advance()
@@ -199,6 +206,10 @@ extension RtfParser {
 
         while !state.isAtEnd {
             let token = state.currentToken
+            if let text = state.readText() {
+                nameText += text
+                continue
+            }
             switch token.kind {
             case .controlWord(let name, let param):
                 state.advance()
@@ -224,10 +235,6 @@ extension RtfParser {
                 default:
                     break
                 }
-
-            case .text(let text):
-                state.advance()
-                nameText += text
 
             case .groupClose:
                 state.advance()
@@ -260,38 +267,25 @@ extension RtfParser {
     /// Parses `{\info{\title My Title}{\author Jane}}`.
     /// The `\info` control word has already been consumed.
     func parseInfo(_ state: inout ParserState) -> RtfDocumentMetadata {
-        var title: String? = nil
-        var author: String? = nil
-        var subject: String? = nil
-        var keywords: String? = nil
-        var creationDate: String? = nil
-        var revisionDate: String? = nil
+        var fields: [String: String] = [:]
+        // `{\upr{\title ?}{\*\ud{\title …}}}` holds a field for old readers and once more as Unicode, which counts.
+        // The fields are read as if these groups were not there.
+        var openGroups = 0
 
         while !state.isAtEnd {
             let token = state.currentToken
             switch token.kind {
             case .groupOpen:
                 state.advance()
+                if case .controlSymbol("*") = state.currentToken.kind { state.advance() }
                 // Expect a control word identifying the info field
-                if !state.isAtEnd, case .controlWord(let name, _) = state.currentToken.kind {
+                if case .controlWord(let name, _) = state.currentToken.kind {
                     state.advance()
-                    let text = collectText(&state)
-                    switch name {
-                    case "title":
-                        title = text
-                    case "author":
-                        author = text
-                    case "subject":
-                        subject = text
-                    case "keywords":
-                        keywords = text
-                    case "creatim":
-                        creationDate = text
-                    case "revtim":
-                        revisionDate = text
-                    default:
-                        break
+                    if name == "upr" || name == "ud" {
+                        openGroups += 1
+                        continue
                     }
+                    fields[name] = collectText(&state)
                     // The collectText loop stops before groupClose; consume it
                     if !state.isAtEnd, case .groupClose = state.currentToken.kind {
                         state.advance()
@@ -302,42 +296,37 @@ extension RtfParser {
 
             case .groupClose:
                 // End of info group — don't consume, caller handles
-                return RtfDocumentMetadata(
-                    title: title, author: author, subject: subject,
-                    keywords: keywords, creationDate: creationDate, revisionDate: revisionDate
-                )
+                guard openGroups > 0 else { return metadata(fields) }
+                openGroups -= 1
+                state.advance()
 
             default:
                 state.advance()
             }
         }
-        return RtfDocumentMetadata(
-            title: title, author: author, subject: subject,
-            keywords: keywords, creationDate: creationDate, revisionDate: revisionDate
+        return metadata(fields)
+    }
+
+    private func metadata(_ fields: [String: String]) -> RtfDocumentMetadata {
+        RtfDocumentMetadata(
+            title: fields["title"], author: fields["author"], subject: fields["subject"],
+            keywords: fields["keywords"], creationDate: fields["creatim"], revisionDate: fields["revtim"]
         )
     }
 
     // MARK: - Helpers
-
-    /// The character that `\uN` stands for, or `nil` when N stands for none. Negative numbers are signed 16-bit values.
-    func unicodeScalar(_ number: Int) -> Unicode.Scalar? {
-        guard number < 0 else { return Unicode.Scalar(number) }
-        return Int16(exactly: number).flatMap { Unicode.Scalar(UInt16(bitPattern: $0)) }
-    }
 
     /// Collects text tokens until a group close is reached. Does NOT consume the closing `}`.
     func collectText(_ state: inout ParserState) -> String {
         var result = ""
         while !state.isAtEnd {
             let token = state.currentToken
-            switch token.kind {
-            case .text(let text):
+            if let text = state.readText() {
                 result += text
-                state.advance()
-            case .hexByte(let value):
-                result += String(UnicodeScalar(value))
-                state.advance()
-            case .controlWord(let name, let param):
+                continue
+            }
+            switch token.kind {
+            case .controlWord(let name, _):
                 // Some control words produce text (e.g. \par -> newline)
                 state.advance()
                 switch name {
@@ -345,20 +334,8 @@ extension RtfParser {
                     result += "\n"
                 case "tab":
                     result += "\t"
-                case "u":
-                    if let p = param, let scalar = unicodeScalar(p) {
-                        result += String(scalar)
-                    }
                 default:
                     break
-                }
-            case .controlSymbol(let ch):
-                state.advance()
-                switch ch {
-                case "{": result += "{"
-                case "}": result += "}"
-                case "\\": result += "\\"
-                default: break
                 }
             case .groupClose:
                 return result
@@ -366,8 +343,6 @@ extension RtfParser {
                 // Skip nested groups within text collection
                 state.advance()
                 skipToGroupClose(&state)
-            case .newline:
-                state.advance()
             default:
                 state.advance()
             }

@@ -186,6 +186,8 @@
 | AC-FNT-007 | `\\f99` referencing a non-existent font index sets `formatIndices.fontIndex` to 99 but `format.fontName` remains nil; a warning diagnostic with code `unresolvedFontIndex` is produced |
 | AC-FNT-008 | Font table entries with duplicate indices produce a warning diagnostic with code `duplicateFontTableEntry` |
 | AC-FNT-009 | An empty font table `{\\fonttbl}` produces a font table with zero entries and no errors |
+| AC-FNT-010 | A font name is written in the code page of its own font (AC-SYM-012): `{\\f0\\fcharset128 \\'82\\'6c\\'82\\'72 \\'96\\'be\\'92\\'a9;}` is "ＭＳ 明朝" |
+| AC-FNT-011 | The entries need no braces: `{\\fonttbl\\f0\\fswiss Helvetica;\\f1\\fnil Menlo;}`, as macOS writes it, has 2 entries |
 
 ---
 
@@ -215,6 +217,7 @@
 | AC-STY-003 | Formatting control words inside a style entry (e.g., `\\b`, `\\fs28`, `\\qc`) are captured in the style's `characterFormat` and `paragraphFormat` |
 | AC-STY-004 | The trailing semicolon in style names is stripped |
 | AC-STY-005 | An empty stylesheet `{\\stylesheet}` produces a stylesheet with zero styles |
+| AC-STY-006 | A style name is written in the code page of the document. The font of the style (`\\fN`) does not change that |
 
 ---
 
@@ -264,6 +267,7 @@
 | AC-MTA-006 | `{\\info{\\revtim ...}}` sets `metadata.revisionDate` |
 | AC-MTA-007 | A document with no `{\\info}` group has `metadata == nil` |
 | AC-MTA-008 | Metadata fields are trimmed of leading/trailing whitespace |
+| AC-MTA-009 | Metadata fields are written in the code page of the document. Where a field is there twice, `{\\upr{\\title ?}{\\*\\ud{\\title \\u1055 }}}`, the one in `\\ud` counts |
 
 ---
 
@@ -283,7 +287,7 @@
 
 ---
 
-## 17. Parser — Control Symbols in Body Text
+## 17. Parser — Characters and Control Symbols in Body Text
 
 | ID | Expected Behavior |
 |----|-------------------|
@@ -295,7 +299,17 @@
 | AC-SYM-006 | `\\\\` in body text produces a text run containing literal `\` |
 | AC-SYM-007 | `\\'41` in body text produces a text run containing `A` (character from hex byte 0x41) |
 | AC-SYM-008 | Control symbols inside non-body destinations do not produce body text runs |
-| AC-SYM-009 | `\\uN` in body text produces the Unicode character N; a negative N is a signed 16-bit value. A number that stands for no character produces U+FFFD |
+| AC-SYM-009 | `\\uN` in body text produces the Unicode character N; a negative N is a signed 16-bit value. A number that stands for no character, such as half of a pair (AC-SYM-016), leaves the text for old readers behind it, or U+FFFD if there is none. A warning with code `undecodableCharacter` says so |
+| AC-SYM-010 | `\\'hh` is a byte in the code page of the current font, or else of the document. From 0x80 on it is not the character with that number: `{\\rtf1\\ansi\\ansicpg1252 It\\'92s 5 \\'80 \\'96 x}` gives "It’s 5 € – x", and `{\\rtf1\\ansi\\ansicpg1251 \\'cf\\'f0\\'e8}` gives "При" |
+| AC-SYM-011 | The code page of the document is the N of `\\ansicpgN`. If that is missing or 0, it is 1252 for `\\ansi`, 10000 for `\\mac`, 437 for `\\pc`, 850 for `\\pca`, and 1252 without any of them |
+| AC-SYM-012 | The code page of a font comes from its `\\fcharsetN`. If that is missing or 1 (default), it is the N of `\\cpgN`, or else the one of the document. `\\fN` holds for its group, and `\\plain` goes back to the font of `\\deffN`. In front of the first of them the code page of the document counts |
+| AC-SYM-013 | In the code pages 932, 936, 949 and 950 two bytes can make one character. The second may be written as a plain character or a symbol: with 932, `\\'83\\'41`, `\\'83A` and `\\'83\\\\` are "ア", "ア" and "ソ". The run is at the first byte. In 65001 (UTF-8) up to four `\\'hh` make one character |
+| AC-SYM-014 | In a font with `\\fcharset2` each byte, also as a plain character, is a sign and not a letter. For the font Symbol it is a Unicode character: `m` is "μ" and `\\'b7` is "•". For other fonts, such as Wingdings, it is U+F000 + the byte, the place where these fonts have it. `\\uN` and spaces stay as they are |
+| AC-SYM-015 | Behind `\\uN` stands a text for old readers, which is skipped. `\\ucN` gives its length for its group; without one it is 1. Each plain character, `\\'hh`, symbol of AC-SYM-001 to 006 and word of AC-SYM-017 counts as one. A brace and every other word end it, so nothing but text gets lost |
+| AC-SYM-016 | A character beyond U+FFFF is a pair of numbers: `\\u-10179?\\u-8704?` is one run "😀". Between them may stand words and braces, but no text |
+| AC-SYM-017 | These words produce a character: `\\lquote` ‘, `\\rquote` ’, `\\ldblquote` “, `\\rdblquote` ”, `\\endash` –, `\\emdash` —, `\\bullet` •, `\\enspace` U+2002, `\\emspace` U+2003, `\\qmspace` U+2005, `\\zwbo` U+200B, `\\zwnj` U+200C, `\\zwj` U+200D, `\\ltrmark` U+200E, `\\rtlmark` U+200F, `\\zwnbo` U+2060 |
+| AC-SYM-018 | A byte that stands for no character produces U+FFFD and a warning with code `undecodableCharacter`. A code page that is not supported (708 to 711, 720, 1361) counts as missing; one warning with code `unsupportedCodePage` says so if a byte needs it |
+| AC-SYM-019 | AC-SYM-001 to 018 hold in table cells, headers, footers, footnotes and metadata, and in the names of fonts and styles, too |
 
 ---
 
@@ -369,6 +383,8 @@
 | `unresolvedStyleIndex` | warning | `\\s` references index not in stylesheet |
 | `duplicateFontTableEntry` | warning | AC-FNT-008 |
 | `duplicateColorTableEntry` | warning | Same color index defined twice |
+| `undecodableCharacter` | warning | AC-SYM-009, AC-SYM-018 |
+| `unsupportedCodePage` | warning | AC-SYM-018 |
 | `skippedUnknownDestination` | info | AC-DST-009 |
 | `ignoredControlWord` | info | Known but unsupported in current context |
 

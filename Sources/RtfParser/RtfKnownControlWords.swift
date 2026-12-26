@@ -112,7 +112,7 @@ struct RtfKnownControlWords: Sendable {
 
         // Special characters
         "bullet", "endash", "emdash", "lquote", "rquote", "ldblquote",
-        "rdblquote", "enspace", "emspace", "zwj", "zwnj",
+        "rdblquote", "enspace", "emspace", "qmspace", "zwj", "zwnj", "zwbo", "zwnbo",
         "ltrmark", "rtlmark",
 
         // Binary data
