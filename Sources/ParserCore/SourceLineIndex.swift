@@ -48,6 +48,20 @@ public struct SourceLineIndex: Sendable, Equatable, Codable {
     self.sourceLength = utf8.count
   }
 
+  /// Refuses what is not the lines of a text. `position(at:)` and `lineRange(for:)` would stop the process with it.
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    lineStarts = try container.decode([Int].self, forKey: .lineStarts)
+    terminatorLengths = try container.decode([Int].self, forKey: .terminatorLengths)
+    sourceLength = try container.decode(Int.self, forKey: .sourceLength)
+    let lines = zip(lineStarts, lineStarts.dropFirst() + [sourceLength])
+    guard lineStarts.first == 0, terminatorLengths.count >= lineStarts.count,
+      zip(lines, terminatorLengths).allSatisfy({ line, terminator in line.0 <= line.1 && (0...line.1 - line.0).contains(terminator) })
+    else {
+      throw DecodingError.dataCorruptedError(forKey: .lineStarts, in: container, debugDescription: "These are not the lines of a text")
+    }
+  }
+
   public var lineCount: Int {
     lineStarts.count
   }

@@ -193,6 +193,7 @@ ParserCore provides the common infrastructure that every parser in this workspac
 | AC-UTL-006 | `lineCount: Int` returns the total number of lines in the source |
 | AC-UTL-007 | `lineRange(for line: Int) -> Range<Int>` returns the byte offset range for a given 0-based line number |
 | AC-UTL-008 | `SourceLineIndex` conforms to `Sendable`, `Equatable`, and `Codable` |
+| AC-UTL-009 | Decoding a `SourceLineIndex` throws a `DecodingError` unless there is a line, the first one starts at 0, none starts before the one in front of it or behind the end of the text, and each has a terminator that is not longer than the line. So no decoded content can stop the process in `position(at:)` or `lineRange(for:)` |
 
 ---
 
