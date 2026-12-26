@@ -88,6 +88,8 @@ final class RtfResolutionACTests: XCTestCase {
             ("{\\red9\\green9\\blue9;", [nil, gray, last]), // The closing brace is behind the last color.
             ("{;}", [nil, nil, last]),
             ("{}", [nil, last]),
+            ("\n{\\red9\\green9\\blue9;}\r\n", [nil, gray, last]),
+            ("{\\red9\\green9\\blue9} ;", [nil, gray, last]),
             ("{\\*\\unknown a;{b;}}", [nil, last]),
         ] as [(String, [RtfColor?])] {
             let isClosed = entries.filter { $0 == "{" }.count == entries.filter { $0 == "}" }.count
@@ -114,6 +116,35 @@ final class RtfResolutionACTests: XCTestCase {
                 XCTAssertEqual(Set(result.diagnostics.errors.map(\.code)), [RtfDiagnosticCode.unclosedGroup.rawValue], source)
             }
         }
+        // A text that is no `;` cannot be a part of the table
+        let result = parser.parse("{\\rtf1{\\colortbl;{\\red9\\green9\\blue9;} One}")
+        guard case .paragraph(let paragraph)? = result.value?.body.first else { return XCTFail("no paragraph") }
+        XCTAssertEqual(paragraph.runs.map(\.text), [" One"])
+        XCTAssertEqual(result.diagnostics.errors.map(\.code), [RtfDiagnosticCode.unclosedGroup.rawValue])
+    }
+
+    // AC-REC-008: The color table can be the last group of the document
+    func test_colorTableAtTheEnd() {
+        let result = parser.parse("{\\rtf1 One{\\colortbl;\\red1\\green2\\blue3;}}")
+        XCTAssertEqual(result.value?.colorTable.colors, [nil, RtfColor(red: 1, green: 2, blue: 3)])
+        XCTAssertEqual(result.diagnostics.all, [])
+    }
+
+    // AC-CLR-008, AC-CLR-011: Without a color table, only the automatic color is known
+    func test_colorWithoutATable() {
+        for (index, codes) in [(0, []), (1, [RtfDiagnosticCode.unresolvedColorIndex.rawValue])] {
+            XCTAssertEqual(parser.parse("{\\rtf1\\cf\(index) One}").diagnostics.map(\.code), codes)
+        }
+    }
+
+    // AC-FNT-003: The families of the fonts
+    func test_familiesOfFonts() {
+        let words = ["fnil", "froman", "fswiss", "fmodern", "fscript", "fdecor", "ftech", "fbidi"]
+        for (start, end) in [("{", ";}"), ("", ";")] { // with and without braces around each font
+            let fonts = words.enumerated().map { "\(start)\\f\($0)\\\($1) A\(end)" }.joined()
+            let entries = parser.parse("{\\rtf1{\\fonttbl\(fonts)}}").value!.fontTable.entries
+            XCTAssertEqual(entries.map(\.family), ["nil", "roman", "swiss", "modern", "script", "decorative", "technical", "bidi"])
+        }
     }
 
     // AC-MTA-005, AC-MTA-006: The numbers of a date make a text in the form of ISO 8601
@@ -136,12 +167,16 @@ final class RtfResolutionACTests: XCTestCase {
             let metadata = parser.parse("{\\rtf1{\\info{\\title T}{\\creatim\(source)}{\\author A}{\\revtim\(source)}}One}").value!.metadata
             XCTAssertEqual(metadata, RtfDocumentMetadata(title: "T", author: "A", creationDate: date, revisionDate: date), source)
         }
+        let metadata = parser.parse("{\\rtf1{\\info{\\creatim\\yr2026}{\\revtim\\yr2027\\mo1\\dy2}}One}").value!.metadata
+        XCTAssertEqual(metadata, RtfDocumentMetadata(creationDate: "2026", revisionDate: "2027-01-02")) // each has its own numbers
     }
 
     // AC-MTA-008
     func test_blanksAroundTheInfo() {
         let metadata = parser.parse("{\\rtf1{\\info{\\title  My title }{\\author\\tab Jane\\par }{\\keywords  }}One}").value!.metadata
         XCTAssertEqual(metadata, RtfDocumentMetadata(title: "My title", author: "Jane", keywords: ""))
+        let lines = parser.parse("{\\rtf1{\\info{\\title One\\par two\\line three\\tab four}}}").value!.metadata
+        XCTAssertEqual(lines?.title, "One\ntwo\nthree\tfour")
     }
 
     // AC-STY-004, AC-FNT-005: Many semicolons behind a name do not take long

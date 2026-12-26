@@ -764,11 +764,38 @@ final class MermaidTimelineACTests: XCTestCase {
 
     // MARK: - What Stands Alone in Its Line (TL-09, TL-16, TL-32, TL-37)
 
+    /// TL-16: Without an event, a period ends with its name or its colon, and not with the line.
+    func test_TL16_rangeOfAPeriodWithoutEvents() {
+        for (lines, length) in [("2020", 4), ("2020\n2021 : a", 4), ("2020:", 5), ("2020:\n2021 : a", 5)] {
+            let period = parse("timeline\n\(lines)").0?.sections.first?.periods.first
+            XCTAssertEqual(period?.name, "2020", lines)
+            XCTAssertEqual(period?.range.end, SourcePosition(offset: 9 + length, line: 1, column: length), lines)
+        }
+    }
+
+    /// TL-09: A `title` without a text sets none.
+    func test_TL09_titleWithoutText() {
+        let (diagram, diag) = parse("timeline\ntitle\n2020 : a")
+        XCTAssertNotNil(diagram)
+        XCTAssertNil(diagram?.title)
+        XCTAssertEqual(diag.map(\.message), ["Empty title"])
+        XCTAssertEqual(diag.map(\.range.start), [SourcePosition(offset: 9, line: 1, column: 0)])
+        XCTAssertEqual(outline(diagram), ["[2020: a]"])
+    }
+
     /// TL-32: A line that begins with `#` is a comment.
     func test_TL32_hashComment() {
         let (diagram, diag) = parse("timeline\n# a : b\n2020 : c #1\n#added later : d\n  #2\n: e\n#")
         XCTAssertEqual(outline(diagram), ["[2020: c #1, e]"])
         XCTAssertTrue(diag.isEmpty)
+    }
+
+    /// TL-37: A no-break space alone is no name for a period. The next line is read again.
+    func test_TL37_lineWithoutAName() {
+        let (diagram, diag) = parse("timeline\n\u{A0}\nsection A\n\u{A0}\n2020 : a")
+        XCTAssertEqual(outline(diagram), ["A[2020: a]"])
+        XCTAssertEqual(diag.map(\.message), ["Unrecognized timeline content", "Unrecognized timeline content in section"])
+        XCTAssertEqual(diag.map(\.range.start.line), [1, 3])
     }
 
     // MARK: - Colons (TL-20 to TL-26, TL-30, TL-41)
@@ -800,6 +827,7 @@ final class MermaidTimelineACTests: XCTestCase {
             ("\"2004 : a\" : \"b : c:d\"", "\"2004: a\", \"b, c:d\""),
             ("2004 : \"a b\" : \"http://x.y\"", "2004: \"a b\", \"http://x.y\""),
             ("2004 : \"`a : b`\"", "2004: \"`a, b`\""),
+            ("\"2004: a: b\"", "\"2004: a, b\""),
         ] {
             let source = "timeline\n\(line)"
             let (diagram, diag) = parse(source)
@@ -808,6 +836,7 @@ final class MermaidTimelineACTests: XCTestCase {
             for event in diagram?.sections[0].periods[0].events ?? [] {
                 let text = String(source.utf8.dropFirst(event.range.start.offset).prefix(event.range.end.offset - event.range.start.offset))!
                 XCTAssertEqual(text.trimmingCharacters(in: .whitespaces), event.text, line)
+                XCTAssertNotEqual(text.first, " ", line)
                 let before = String(source.utf8.dropFirst(9).prefix(event.range.start.offset - 9))!
                 XCTAssertEqual(event.range.start.column, before.unicodeScalars.count, line)
             }

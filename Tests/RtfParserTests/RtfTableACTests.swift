@@ -44,7 +44,18 @@ final class RtfTableACTests: XCTestCase {
 
     // AC-TBL-010: a row without a definition of its own
     func test_rowWithoutDefinition() {
-        XCTAssertEqual(body(row + "a\\cell b\\cell\\row\\pard\\intbl c\\cell d\\cell\\row\\pard after"), ["[a|b\nc|d]", "after"])
+        let content = row + "\\trrh400 a\\cell b\\cell\\row\\pard\\intbl c\\cell d\\cell\\row\\pard after"
+        XCTAssertEqual(body(content), ["[a|b\nc|d]", "after"])
+        XCTAssertEqual(table(content)?.rows.map { $0.cells.map(\.width) }, [[150, 100], [nil, nil]])
+        XCTAssertEqual(table(content)?.rows.map(\.height), [20, nil])
+    }
+
+    // AC-TBL-001: a definition begins with nothing of the one before it
+    func test_definitionWithoutARow() {
+        let found = table("\\trowd\\trrh400\\lastrow\\cellx9000" + row + "a\\cell b\\cell\\row" + row + "c\\cell d\\cell\\row")
+        XCTAssertEqual(found?.rows.map { $0.cells.map(\.width) }, [[150, 100], [150, 100]])
+        XCTAssertEqual(found?.rows.map(\.height), [nil, nil])
+        XCTAssertEqual(body(row), []) // and is no table
     }
 
     // AC-TBL-010: as Word writes a table, with each definition in front of the cells and once more behind them
@@ -74,6 +85,9 @@ final class RtfTableACTests: XCTestCase {
         XCTAssertEqual(body(first + "{\\pict\\pngblip 8950}" + second), ["[a|b]", "", "[c|d]"])
         XCTAssertEqual(body(first + "{\\footnote n}" + second), ["[a|b]", "footnote n", "[c|d]"])
         XCTAssertEqual(body(row + "a\\cell b\\cell\\lastrow\\row\n" + second), ["[a|b]", "[c|d]"])
+        // But not in the middle of a row
+        XCTAssertEqual(body(row + "a\\cell b{\\footnote n}c\\cell\\row"), ["footnote n", "[a|bc]"])
+        XCTAssertEqual(body(row + "a\\cell b\\sect c\\cell\\row"), ["[a|bc]"])
     }
 
     // AC-TBL-011: a text without a \par in front of a row belongs to its first cell, as macOS reads it
@@ -101,6 +115,9 @@ final class RtfTableACTests: XCTestCase {
             XCTAssertEqual(table(source)?.rows.map { $0.cells.map(\.width) }, [[150, 100]])
             XCTAssertEqual(table(source)?.rows.map(\.height), [nil])
         }
+        // The \pard behind the inner table is enough for the next definition to count, and an inner one never does
+        let short = row + "a\\cell\\pard\\intbl\\itap2 n\\nestcell\\cellx9000\\pard\\intbl b\\cell c\\cell\\row" + row + "d\\cell e\\cell\\row"
+        XCTAssertEqual(table(short)?.rows.map { $0.cells.map(\.width) }, [[150, 100, nil], [150, 100]])
     }
 
     // AC-TBL-014: a table without its end keeps all texts
@@ -110,11 +127,15 @@ final class RtfTableACTests: XCTestCase {
         XCTAssertEqual(body(row + "a\\cell b\\cell\\row" + row + "c"), ["[a|b\nc]"])
         XCTAssertEqual(body(row + "a\\cell b\\cell\\pard x\\par y"), ["[a|b]", "x", "y"])
         XCTAssertEqual(body("\\pard\\intbl a"), ["a"])
+        XCTAssertEqual(body("\\pard\\intbl a\\cell b"), ["[a|b]"])
+        XCTAssertEqual(body("a\\cell b"), ["[a]", "b"]) // no word says that b is in a table
     }
 
     // AC-TBL-014: without any \intbl, a \pard says nothing about the table
     func test_tableWithoutIntbl() {
-        XCTAssertEqual(body("\\trowd\\cellx3000\\cellx5000\\pard a\\par b\\cell\\pard c\\cell\\row d"), ["[a\nb|c]", "d"])
+        let content = "\\trowd\\cellx3000\\cellx5000\\pard a\\par b\\cell\\pard c\\cell\\row d"
+        XCTAssertEqual(body(content), ["[a\nb|c]", "d"])
+        XCTAssertEqual(body(row + "x\\cell y\\cell\\row\\pard z\\par " + content), ["[x|y]", "z", "[a\nb|c]", "d"]) // each table for itself
     }
 
     // AC-EMB-013: a picture in a cell

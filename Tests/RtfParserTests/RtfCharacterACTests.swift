@@ -56,6 +56,8 @@ final class RtfCharacterACTests: XCTestCase {
         check("\\pca \\'82\\'9b", "éø")
         check("\\mac\\ansicpg1253 \\'e1", "α")
         check("\\ansi\\ansicpg65001 \\'d0\\'9f\\'e2\\'82\\'ac\\'f0\\'9f\\'98\\'80", "П€😀")
+        check("\\ansi\\ansicpg819 \\'80\\'e9", "€é") // in RTF, 819 is another name of 1252
+        check("\\mac\\ansi \\'92\\'e9", "’é")
     }
 
     // AC-SYM-010: ASCII and the letters from U+00A0 on are the same as before
@@ -74,6 +76,24 @@ final class RtfCharacterACTests: XCTestCase {
         check(head + "\\f7 \\'e1", "α")
         check(head + "\\f8 \\'cf", "П") // \fcharset counts more than \cpg
         check(head + "\\f9 \\'e1", "α") // \fcharset1 says nothing
+    }
+
+    // AC-SYM-012: every \fcharsetN of the RTF specification that has a code page. The one of the document has other characters there
+    func test_characterSetsOfFonts() {
+        for (charset, source, expected) in [
+            (0, "\\'e4", "ä"), (77, "\\'8a", "ä"), (78, "\\'82\\'a0", "あ"), (79, "\\'b0\\'a1", "가"), (80, "\\'b0\\'a1", "啊"), (81, "\\'a4@", "一"), (83, "\\'e0", "א"),
+            (84, "\\'c7", "ا"), (85, "\\'e1", "α"), (86, "\\'dd", "ı"), (87, "\\'a1", "ก"), (88, "\\'8b", "č"), (89, "\\'80", "А"), (128, "\\'82\\'a0", "あ"), (129, "\\'b0\\'a1", "가"),
+            (134, "\\'b0\\'a1", "啊"), (136, "\\'a4@", "一"), (161, "\\'e1", "α"), (162, "\\'fd", "ı"), (163, "\\'f5", "ơ"), (177, "\\'e0", "א"), (178, "\\'c7", "ا"), (186, "\\'e8", "č"),
+            (204, "\\'c0", "А"), (222, "\\'a1", "ก"), (238, "\\'e8", "č"), (254, "\\'9b", "¢"), (255, "\\'9b", "ø"),
+        ] {
+            check("\\ansi\\ansicpg737{\\fonttbl{\\f1\\fcharset\(charset) A;}}\\f1 \(source)", expected)
+            XCTAssertNotEqual(text(of: parser.parse("{\\rtf1\\ansi\\ansicpg737 \(source)}").value!), expected, "\(charset)")
+        }
+    }
+
+    // AC-SYM-012: these words say something about a font only in the font table
+    func test_characterSetOutsideOfTheFontTable() {
+        XCTAssertEqual(text(of: parser.parse("{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f1 A;}}\\f1\\fcharset204 \\'cf\\cpg1251 \\'cf}").value!), "ÏÏ")
     }
 
     // AC-SYM-012: a font without a code page has the one of the document
@@ -108,6 +128,8 @@ final class RtfCharacterACTests: XCTestCase {
         let result = parser.parse("{\\rtf1\\ansicpg932 \\'83Ab}")
         guard case .paragraph(let paragraph) = result.value!.body.first else { return XCTFail("Expected paragraph") }
         XCTAssertEqual(paragraph.runs.map(\.text), ["ア", "b"])
+        guard case .paragraph(let short) = parser.parse("{\\rtf1\\ansicpg932 \\'b1b}").value!.body.first else { return XCTFail("Expected paragraph") }
+        XCTAssertEqual(short.runs.map(\.text), ["ｱ", "b"]) // this one has a single byte
         XCTAssertEqual(result.tokens.map(\.literal), ["{", "\\rtf1", "\\ansicpg932", "\\'83", "Ab", "}", ""])
     }
 
@@ -118,6 +140,7 @@ final class RtfCharacterACTests: XCTestCase {
         check(head + "5 {\\f3 m}m", "5 μm")
         check(head + "{\\f4 \\'a7 l\\'fc}l", "\u{F0A7} \u{F06C}\u{F0FC}l") // no table: as Word shows them
         check(head + "{\\f3\\u-3913 ?}", "\u{F0B7}")
+        check(head + "{\\f4 Symbol}", "\u{F053}\u{F079}\u{F06D}\u{F062}\u{F06F}\u{F06C}") // a word of the text, and not the name of the font
         XCTAssertEqual(parser.parse("{\\rtf1" + head + "}").value?.fontTable.fontName(at: 3), "Symbol")
         XCTAssertEqual(parser.parse("{\\rtf1" + head + "{\\stylesheet{\\s1\\f3 Signs;}}}").value?.stylesheet.styles.first?.name, "Signs")
     }
@@ -127,6 +150,8 @@ final class RtfCharacterACTests: XCTestCase {
         check("\\ansi a\\'81b", "a\u{FFFD}b", codes: [.undecodableCharacter])
         check("\\ansi\\ansicpg932 \\'83 x\\'83", "\u{FFFD} x\u{FFFD}", codes: [.undecodableCharacter, .undecodableCharacter])
         check("\\ansi\\ansicpg65001 \\'d0x", "\u{FFFD}x", codes: [.undecodableCharacter])
+        check("\\ansi\\ansicpg936 \\'ba你", "\u{FFFD}你", codes: [.undecodableCharacter]) // a second byte is a letter of ASCII
+        check("\\ansi\\ansicpg932 \\'83\\~", "\u{FFFD}\u{A0}", codes: [.undecodableCharacter]) // or one of the signs \, { and }
         // Not in a part that the parser leaves out
         XCTAssertEqual(parser.parse("{\\rtf1{\\*\\other \\'81} a}").diagnostics.map(\.code), [RtfDiagnosticCode.skippedUnknownDestination.rawValue])
     }
@@ -136,7 +161,11 @@ final class RtfCharacterACTests: XCTestCase {
         check("\\ansi\\ansicpg708 \\'e9\\'e8", "éè", codes: [.unsupportedCodePage])
         check("\\mac\\ansicpg708 \\'8e", "é", codes: [.unsupportedCodePage])
         check("\\ansi\\ansicpg1251{\\fonttbl{\\f0\\cpg710 A;}}\\f0 \\'cf\\'cf", "ПП", codes: [.unsupportedCodePage])
-        check("\\ansi\\ansicpg708 e", "e")
+        check("\\ansi\\ansicpg1251{\\fonttbl{\\f0\\fcharset130 A;}}\\f0 \\'cf", "П", codes: [.unsupportedCodePage]) // Johab
+        for codePage in [37, 1361, 65000, 99999] { // EBCDIC, Johab, UTF-7, and none at all
+            check("\\ansi\\ansicpg\(codePage) \\'e9", "é", codes: [.unsupportedCodePage])
+        }
+        check("\\ansi\\ansicpg708 e\\'5f", "e_")
         check("\\ansi\\ansicpg0 \\'e9", "é") // 0: the usual one
         let source = "{\\rtf1\\ansicpg708 \\'e9}"
         assertRangeSubstring(parser.parse(source).diagnostics.all.first?.range ?? .empty, in: source, equals: "\\ansicpg708 ")
@@ -149,6 +178,7 @@ final class RtfCharacterACTests: XCTestCase {
         check("\\ansi It\\u8217\\'92s", "It’s")
         check("\\ansi It\\u8217?s", "It’s")
         check("\\ansi It\\u8217 s!", "It’!") // the space ends the word, so the s is for old readers
+        check("\\ansi It\\u8217\\'92\\'e9", "It’é")
         check("\\ansi \\u233\\\\\\u233\\{\\u233\\~a", "éééa")
         check("\\ansi \\u8212\\emdash\\u8217\\rquote a", "—’a")
         check("\\ansi \\u233\n?a", "éa")
@@ -168,6 +198,7 @@ final class RtfCharacterACTests: XCTestCase {
         check("\\ansi \\uc2 {\\u233 a}bc", "ébc")
         check("\\ansi \\uc2 \\u233{a}b", "éab")
         check("\\ansi \\u233\\par a", "é\na")
+        check("\\ansi \\u233\\\na", "é\na") // a backslash at the end of the line is a \par too
         check("\\ansi \\u233\\b ab\\b0", "éab")
         check("\\ansi \\u233\\u232 ab", "éèb")
     }
@@ -178,6 +209,7 @@ final class RtfCharacterACTests: XCTestCase {
         check("\\ansi\\uc0 \\u55357 \\u56832 !", "😀!")
         check("\\ansi \\u-10179\\'5f\n\\u-8704\\'5f\\u-10180?\\u-8439?", "😀🌉")
         check("\\ansi {\\u-10179?}\\b{\\uc2\\u-8704??}!", "😀!") // also with a word or a brace between them
+        check("\\ansi {\\u-10179?}\\b\n{\n\\u-8704?}!", "😀!")
         check("\\ansi \\u128512?!", "😀!")
         guard case .paragraph(let paragraph) = parser.parse("{\\rtf1 \\u-10179?\\u-8704?}").value!.body.first else { return XCTFail("Expected paragraph") }
         XCTAssertEqual(paragraph.runs.map(\.text), ["😀"])
@@ -189,6 +221,10 @@ final class RtfCharacterACTests: XCTestCase {
         check("\\ansi a\\u1114112{b}", "a\u{FFFD}b", codes: [.undecodableCharacter])
         check("\\ansi a\\u-10179?b", "a?b", codes: [.undecodableCharacter]) // half of a pair
         check("\\ansi a\\u-8704?\\u-10179?b", "a??b", codes: [.undecodableCharacter, .undecodableCharacter])
+        check("\\ansi a\\u-8704?\\u-8704?b", "a??b", codes: [.undecodableCharacter, .undecodableCharacter])
+        check("\\ansi a\\u-10179?\\u-99999?b", "a??b", codes: [.undecodableCharacter, .undecodableCharacter])
+        check("\\ansi a\\u-10179?\\u233?b", "a?éb", codes: [.undecodableCharacter])
+        check("\\ansi a\\u-10179?\\bullet\\u-8704?b", "a?•?b", codes: [.undecodableCharacter, .undecodableCharacter])
         check("\\ansi\\uc0 a\\u-10179 b\\u-8704 c", "a\u{FFFD}b\u{FFFD}c", codes: [.undecodableCharacter, .undecodableCharacter])
     }
 
@@ -199,6 +235,13 @@ final class RtfCharacterACTests: XCTestCase {
         check("\\ansi \\ldblquote It\\rquote s\\rdblquote \\endash \\lquote a\\rquote\\emdash\\bullet", "“It’s”–‘a’—•")
         check("\\ansi a\\enspace b\\emspace c\\qmspace d", "a\u{2002}b\u{2003}c\u{2005}d")
         check("\\ansi a\\zwj b\\zwnj c\\zwbo d\\zwnbo e\\ltrmark f\\rtlmark g", "a\u{200D}b\u{200C}c\u{200B}d\u{2060}e\u{200E}f\u{200F}g")
+    }
+
+    // AC-SYM-017: a tab and a line break stay in the paragraph
+    func test_tabAndLine() {
+        let document = parser.parse("{\\rtf1 a\\tab b\\line c\\|d}").value!
+        XCTAssertEqual(document.body.count, 1)
+        XCTAssertEqual(text(of: document), "a\tb\ncd")
     }
 
     // MARK: - Everywhere
@@ -216,6 +259,18 @@ final class RtfCharacterACTests: XCTestCase {
         XCTAssertEqual(document.headers.first?.paragraphs.first?.runs.map(\.text).joined(), expected)
         XCTAssertEqual(document.footers.first?.paragraphs.first?.runs.map(\.text).joined(), expected)
         XCTAssertEqual(text(of: document), expected)
+    }
+
+    // AC-HDF-011, AC-SYM-012: the font of the body does not go on in a header, a footer or a footnote
+    func test_fontAroundAHeader() {
+        for word in ["header", "headerf", "headerl", "headerr", "footer", "footerf", "footerl", "footerr", "footnote"] {
+            let document = parser.parse("{\\rtf1\\ansi\\ansicpg1252" + Self.fonts + "\\f1 \\'cf{\\\(word) \\'cf}\\'cf}").value!
+            var paragraphs = (document.headers + document.footers).flatMap(\.paragraphs)
+            if case .footnote(let paragraph)? = document.body.first { paragraphs.append(paragraph) }
+            XCTAssertEqual(paragraphs.map { $0.runs.map(\.text).joined() }, ["Ï"], word)
+            guard case .paragraph(let body)? = document.body.last else { XCTFail("no paragraph: \(word)"); continue }
+            XCTAssertEqual(body.runs.map(\.text), ["П", "П"], word)
+        }
     }
 
     // AC-SYM-019, AC-FNT-010: the name of a font is in its own code page
@@ -236,13 +291,16 @@ final class RtfCharacterACTests: XCTestCase {
         let metadata = parser.parse("{\\rtf1\\ansi\\ansicpg1251{\\info{\\title \\'cf\\'f0\\'e8\\~\\u-10179?\\u-8704?}{\\author \\u1071?\\rquote}}}").value!.metadata
         XCTAssertEqual(metadata?.title, "При\u{A0}😀")
         XCTAssertEqual(metadata?.author, "Я’")
+        let other = parser.parse("{\\rtf1\\ansi\\ansicpg1252" + Self.fonts + "\\f1{\\info{\\title \\'cf}}}").value!.metadata
+        XCTAssertEqual(other?.title, "Ï") // and not in that of the current font
     }
 
     // AC-MTA-009: \upr holds a text twice, for old readers and as Unicode
     func test_metadataInUnicode() {
-        let metadata = parser.parse("{\\rtf1\\ansi{\\info{\\upr{\\title ???}{\\*\\ud\\uc0{\\title \\u1055 \\u1088 \\u1080 }}}{\\author Jane}}Body}").value!.metadata
-        XCTAssertEqual(metadata?.title, "При")
-        XCTAssertEqual(metadata?.author, "Jane")
+        let document = parser.parse("{\\rtf1\\ansi{\\info{\\upr{\\title ???}{\\*\\ud\\uc0{\\title \\u1055 \\u1088 \\u1080 }}}{\\author Jane}}Body}").value!
+        XCTAssertEqual(document.metadata?.title, "При")
+        XCTAssertEqual(document.metadata?.author, "Jane")
+        XCTAssertEqual(text(of: document), "Body")
     }
 
     // AC-FNT-011: a font table without braces around each font

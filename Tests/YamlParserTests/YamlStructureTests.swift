@@ -111,8 +111,10 @@ struct YamlStructureTests {
   @Test("P-36: directives before a document are no part of it", arguments: [
     ("%YAML 1.2\n---\na: 1\n", "{a: 1}"),
     ("%YAML 1.1\n--- a", "a"),
+    ("%YAML 0.9\n--- a", "a"), // only a version above 1.2 gives a message
     ("# note\n\n%YAML 1.2 # note\n%TAG !e! tag:example.com,2000:app/ \n%TAG !! !x\n\n  # note\n--- # note\n- a\n", "[a]"),
     ("%YAML 1.2\r\n---\r\na: 1\r\n", "{a: 1}"),
+    ("%YAML\t1.2\t# note\n%TAG\t!e! \ttag:e,2000:\n--- a", "a"),
     ("a\n...\n%YAML 1.2\n---\nb\n... # note\n%TAG ! !x\n--- c", "a --- b --- c"),
     ("a\n...\n...\n%YAML 1.2\n---\n...\n", "a --- null"),
     ("%YAML 1.2\n---\n%YAML 1.2\nb\n", "%YAML 1.2 b"),
@@ -160,6 +162,7 @@ struct YamlStructureTests {
     ("%TAG !e! !foo bar\n--- a", ["0:0 error invalidDirective"]),
     ("%\n--- a", ["0:0 error invalidDirective"]),
     ("% YAML 1.2\n--- a", ["0:0 error invalidDirective"]),
+    ("%FOO\n\n \t\n# note\n  # note\n\r\n--- a", ["0:0 warning unsupportedDirective"]),
     ("%yaml 1.2\n%YAML1.2\n%a: b\n--- a", ["0:0 warning unsupportedDirective", "1:0 warning unsupportedDirective", "2:0 warning unsupportedDirective"]),
   ])
   func wrongDirectives(source: String, expected: [String]) {
@@ -170,11 +173,13 @@ struct YamlStructureTests {
   @Test("PR-10: directives without a --- behind them", arguments: [
     ("%YAML 1.2\na: 1\n", "{a: 1}", ["1:0 unexpectedToken"]),
     ("%YAML 1.2\n  a\n---\nb", "a --- b", ["1:2 unexpectedToken"]),
+    ("%YAML\t1.2\na", "a", ["1:0 unexpectedToken"]),
     ("%TAG ! !foo # note\n\n", "", ["2:0 unexpectedToken"]),
     ("%YAML 1.2\n...\n---\na\n", "a", ["1:0 unexpectedToken"]),
     ("a\n...\n%YAML 1.2", "a", ["2:9 unexpectedToken"]),
     // Another one is the beginning of a text.
     ("%a\n", "%a", ["0:0 unexpectedCharacter"]),
+    ("  %a\n", "%a", ["0:2 unexpectedCharacter"]),
     ("# note\n\n%a: 1\nb: 2\n---\nc", "{%a: 1, b: 2} --- c", ["2:0 unexpectedCharacter"]),
     ("a\n...\n%b c\n%d\n...\n--- e", "a --- %b c %d --- e", ["2:0 unexpectedCharacter"]),
     ("%YAML 1.2\n%a\nb: 1", "%a --- {b: 1}", ["1:0 unexpectedToken", "2:0 unexpectedToken"]),
