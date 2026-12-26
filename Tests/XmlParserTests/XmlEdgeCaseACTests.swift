@@ -325,6 +325,10 @@ final class XmlEdgeCaseACTests: XCTestCase {
         // Behind the root element, only the text that is really there
         let result = parser.parse(String(repeating: "<a>", count: 600) + "1" + String(repeating: "</a>", count: 600) + "main")
         XCTAssertEqual(result.diagnostics.map(\.code), [XmlDiagnosticCode.depthLimitExceeded.rawValue, XmlDiagnosticCode.trailingContent.rawValue])
+        // Without its closing tags, the deep part goes up to the end of the text
+        let open = parser.parse(String(repeating: "<a>", count: 600))
+        XCTAssertEqual(open.diagnostics.all.first?.code, XmlDiagnosticCode.depthLimitExceeded.rawValue)
+        XCTAssertEqual(open.diagnostics.all.dropFirst().map(\.message), Array(repeating: "Unclosed element '<a>'", count: 512))
     }
 
     private func name(_ value: XmlValue) -> String {

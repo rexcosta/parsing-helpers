@@ -179,7 +179,7 @@ struct XmlFileReaderACTests {
   }
 
   @Test("FR-07: A declared encoding that the file does not have is reported, and the text is still right", arguments: [
-    ("UTF-16", .utf8, []), ("ISO-8859-1", .utf8, []), ("US-ASCII", .utf8, []), ("foo", .utf8, []), ("windows-1252", .utf8, [0xEF, 0xBB, 0xBF]),
+    ("UTF-16", .utf8, []), ("ISO-8859-1", .utf8, []), ("US-ASCII", .utf8, []), ("foo", .utf8, []), ("windows-1252", .utf8, [0xEF, 0xBB, 0xBF]), ("encoding", .utf8, []),
     ("UTF-8", .utf16LittleEndian, [0xFF, 0xFE]), ("UTF-16BE", .utf16LittleEndian, [0xFF, 0xFE]), ("ISO-8859-1", .utf16BigEndian, [0xFE, 0xFF]),
   ] as [(String, String.Encoding, [UInt8])])
   func fr07_otherEncodingThanDeclared(declared: String, encoding: String.Encoding, mark: [UInt8]) throws {
@@ -189,6 +189,13 @@ struct XmlFileReaderACTests {
     #expect(result.diagnostics.all.first?.severity == .warning)
     #expect(result.diagnostics.all.first?.message.contains("'\(declared)'") == true)
     #expect(result.diagnostics.all.first?.range.start.column == "<?xml version='1.0' encoding=".count)
+  }
+
+  @Test("FR-07: A text in ASCII is no UTF-16, although its bytes can be read so", arguments: ["size", "sizes"])
+  func fr07_asciiDeclaredAsUTF16(text: String) throws {
+    let result = try parseFile(declared: "UTF-16", text, .utf8)
+    #expect(rootText(result) == text)
+    #expect(result.diagnostics.map(\.code) == ["encodingMismatch"])
   }
 
   @Test("FR-07: The declared encoding fits to the file", arguments: [

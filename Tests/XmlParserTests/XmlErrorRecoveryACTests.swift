@@ -161,7 +161,7 @@ final class XmlErrorRecoveryACTests: XCTestCase {
             ("<a b = x\n c='2' ></a>", ["b=x", "c=2"], ["x"]), ("<a b=1 c=2 d=3/>", ["b=1", "c=2", "d=3"], ["1", "2", "3"]),
             ("<a b=http://x.org/?c=1&amp;d=2 e='3'/>", ["b=http://x.org/?c=1&d=2", "e=3"], ["http://x.org/?c=1&amp;d=2"]),
             ("<a b=gr\u{f6}\u{df}e\"' c='2'/>", ["b=gr\u{f6}\u{df}e\"'", "c=2"], ["gr\u{f6}\u{df}e\"'"]), ("<a b==/>", ["b=="], ["="]),
-            ("<a b=c=\"2\"/>", ["b=c=\"2\""], ["c=\"2\""]), ("<a b=/x/y/>", ["b=/x/y"], ["/x/y"]),
+            ("<a b=c=\"2\"/>", ["b=c=\"2\""], ["c=\"2\""]), ("<a b=/x/y/>", ["b=/x/y"], ["/x/y"]), ("<a b= 1=2/>", ["b=1=2"], ["1=2"]),
         ]
         for (text, attributes, unquoted) in texts {
             let result = parser.parse(text)
@@ -169,6 +169,15 @@ final class XmlErrorRecoveryACTests: XCTestCase {
             XCTAssertEqual(result.diagnostics.map(\.message), unquoted.map { _ in "Attribute value not quoted" }, text)
             XCTAssertEqual(result.diagnostics.map { $0.range.substring(from: text) }, unquoted, text)
             XCTAssertEqual(result.tokens.map(\.literal).joined(), text)
+        }
+    }
+
+    /// A closing tag and a DOCTYPE have no attributes, so a `=` begins no value there.
+    func test_PR10_noUnquotedValuesElsewhere() {
+        for text in ["<a></a b=c>", "<a/><!DOCTYPE b c=d>", "<?xml version='1.0'?><!DOCTYPE b c=d><b/>"] {
+            let result = parser.parse(text)
+            XCTAssertFalse(result.diagnostics.contains { $0.code == XmlDiagnosticCode.expectedAttributeValue.rawValue }, text)
+            XCTAssertTrue(result.hasErrors, text)
         }
     }
 

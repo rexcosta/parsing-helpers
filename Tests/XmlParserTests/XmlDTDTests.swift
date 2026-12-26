@@ -43,6 +43,14 @@ final class XmlDTDTests: XCTestCase {
         XCTAssertEqual(dtd?.systemId, "root.dtd")
     }
 
+    // MARK: - DTD-03: The identifiers in single quotes
+    func test_DTD03_singleQuotes() {
+        let result = parser.parse("<!DOCTYPE root PUBLIC '-//Example//DTD//EN' 'root.dtd'><root/>")
+        XCTAssertEqual(result.diagnostics.all, [])
+        XCTAssertEqual(extractDTD(result)?.publicId, "-//Example//DTD//EN")
+        XCTAssertEqual(extractDTD(result)?.systemId, "root.dtd")
+    }
+
     // MARK: - DTD-04: DOCTYPE with internal subset
     func test_DTD04_doctypeWithInternalSubset() {
         let result = parser.parse("<!DOCTYPE root [ <!ELEMENT root (#PCDATA)> ]><root/>")

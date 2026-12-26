@@ -797,6 +797,10 @@ final class MermaidSequenceACTests: XCTestCase {
         XCTAssertEqual(diagram?.messages.map(\.to), ["B", "A"])
         XCTAssertEqual(diagram?.messages.map(\.activateTarget), [true, false])
         XCTAssertEqual(diagram?.messages.map(\.deactivateSource), [false, true])
+        // The first of two is the arrow
+        let (first, firstDiag) = parse("sequenceDiagram\n  A=>B=>C: x")
+        XCTAssertEqual(first?.participants.map(\.name), ["A", "B=>C"])
+        XCTAssertEqual(firstDiag.map { $0.range.start.column }, [3])
     }
 
     /// SP-28: These signs belong to a name in Mermaid too, or stand in a text.
@@ -807,11 +811,13 @@ final class MermaidSequenceACTests: XCTestCase {
             XCTAssertEqual(diagram?.participants.map(\.name), names, line)
         }
         // Without a name in front of it or a text behind it, it is no message
-        for line in ["=>B: x", "--->B: x", "A=>: x", "A--->: x", "a, b=>c: x", "if a <= b then", "a = b: x", "a > b: x"] {
-            let (diagram, diag) = parse("sequenceDiagram\n  \(line)")
-            XCTAssertEqual(diagram?.messages.count, 0, line)
-            XCTAssertEqual(diag.map(\.severity), [.warning], line)
-            XCTAssertEqual(diag.map { $0.message.contains("'\(line)'") }, [true], line)
+        for line in ["=>B: x", "--->B: x", "A=>: x", "A--->: x", "A=>B", "A->>-<<->>B: x", "a, b=>c: x", "if a <= b then", "a = b: x", "a > b: x"] {
+            for end in ["\n", ";"] {
+                let (diagram, diag) = parse("sequenceDiagram\n  \(line)\(end)C->>D: y")
+                XCTAssertEqual(diagram?.messages.map(\.text), ["y"], line)
+                XCTAssertEqual(diag.map(\.severity), [.warning], line)
+                XCTAssertEqual(diag.map { $0.message.contains("'\(line)'") }, [true], line)
+            }
         }
     }
 

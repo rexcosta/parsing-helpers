@@ -685,7 +685,7 @@ extension XmlLexer {
     }
 
     let isTerminated = !isAtEnd
-    if isQuoted && isTerminated { advanceSimple() } // consume closing quote
+    if isQuoted { advanceSimple() } // consume closing quote
     let range = makeRange(start: start, end: currentPosition())
     let lit = range.substring(from: source)
     if !isQuoted {
