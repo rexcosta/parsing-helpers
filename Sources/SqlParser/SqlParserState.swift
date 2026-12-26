@@ -367,12 +367,20 @@ struct SqlParserState {
     guard isStatementWord() else { return false }
     let previous = position > 1 ? items[position - 2].word : ""
     if leadingWords.contains(last.word == "ALL" ? previous : last.word) { return false } // `UNION ALL`, but `CHECK CONSTRAINT ALL`
+    if endsLock(at: 0) { return false }
     if last.word == "ON" && !(isFirst && isTransact) // `SET a ON`
       && ["COMMIT", "DELETE", "INSERT", "SELECT", "TRUNCATE", "UPDATE"].contains(word) { return false }
     if !isFirst && ambiguousWords.contains(word) { return false }
     if !isFirst && reservedWords.contains(word) && !((needsNoEnd ?? (dialect == .sqlServer)) && isReserved) { return false }
-    if word == "SET", let first { return (last.word != "UPDATE" || previous == "FOR") && !lacksSet(from: first) }
+    if word == "SET", let first { return (last.word != "UPDATE" || endsLock(at: -1)) && !lacksSet(from: first) }
     return true
+  }
+
+  /// Whether the word there is the `UPDATE` of `FOR UPDATE` or `FOR NO KEY UPDATE`, which begins no statement.
+  func endsLock(at offset: Int) -> Bool {
+    let place = position + offset
+    guard place > 0 && items[place].word == "UPDATE" else { return false }
+    return items[place - 1].word == "FOR" || place > 2 && items[(place - 3)..<place].map(\.word) == ["FOR", "NO", "KEY"]
   }
 
   /// Whether one of `reservedWords` begins a statement here, also in the middle of a line. The `SET` of an `UPDATE`,

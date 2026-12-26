@@ -95,9 +95,9 @@ struct CsvReader {
   mutating func nextWithMessages() -> CsvRow? {
     guard let row = next() else { return nil }
     if messages.isEmpty { return row }
-    return CsvRow(
-      fields: row.fields, range: row.range, index: row.index, sourceLineNumber: row.sourceLineNumber,
-      diagnostics: takeMessages() + row.diagnostics, columnNames: row.columnNames)
+    var first = row
+    first.diagnostics = takeMessages() + row.diagnostics
+    return first
   }
 
   /// Adds at least as many bytes as there are already. So a long record is not read again too often.
@@ -172,7 +172,7 @@ struct CsvReader {
 
   private mutating func readRow() -> CsvRow {
     let start = position
-    var fields: [CsvField] = []
+    var fields: ContiguousArray<CsvField> = []
     fields.reserveCapacity(columnCount ?? 0)
     problems = []
     valueProblems = []
@@ -182,16 +182,13 @@ struct CsvReader {
     if fields.count != expected {
       let message = "Row \(rowCount) has \(fields.count) fields, expected \(expected) (\(fields.count < expected ? "too few" : "too many"))"
       report(message, .inconsistentFieldCount, from: start, severity: countSeverity)
-      while fields.count < expected {
-        let end = SourceRange(start: range.end, end: range.end)
-        fields.append(CsvField(value: "", range: end, wasQuoted: false, columnIndex: fields.count, typedValue: .null))
-      }
     }
     columnCount = expected
     defer { rowCount += 1 }
-    let messages = problems + valueProblems + (checker?.problems(in: fields, row: rowCount) ?? [])
+    let content = CsvRowFields(consume fields, count: expected, end: range.end)
+    let messages = problems + valueProblems + (checker?.problems(in: content, row: rowCount) ?? [])
     return CsvRow(
-      fields: fields, range: range, index: rowCount, sourceLineNumber: start.line, diagnostics: messages, columnNames: columnNames)
+      content: content, range: range, index: rowCount, sourceLineNumber: start.line, diagnostics: messages, columnNames: columnNames)
   }
 
   // MARK: - Fields

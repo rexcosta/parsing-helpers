@@ -289,12 +289,14 @@ public struct SelectNode: Sendable, Equatable, Codable {
   /// `FETCH FIRST 5 ROWS WITH TIES`: with all rows that are equal to the last one
   public internal(set) var isLimitWithTies = false
   public internal(set) var offset: SqlExpression?
+  /// `FOR UPDATE`, `FOR SHARE` and the like, in the order of the text. Nil if the query locks nothing.
+  public internal(set) var locks: [SqlRowLock]?
   /// What stands behind `FOR` in SQL Server: `XML PATH('a')`, `JSON AUTO`
   public internal(set) var format: String?
   /// The rows of `VALUES (1, 2), (3, 4)`, which is a query too. Then there are no columns.
   public internal(set) var values: [[SqlExpression]] = []
-  /// The query in the parentheses of `(SELECT a ORDER BY b) LIMIT 1`. Then there are no columns, and the order and the limit
-  /// of this node are those behind the parentheses.
+  /// The query in the parentheses of `(SELECT a ORDER BY b) LIMIT 1`. Then there are no columns, and the order, the limit and the
+  /// locks of this node are those behind the parentheses.
   public internal(set) var nested: Box<SelectNode>?
   /// What goes on with this query. All of them are in the order of the text, whichever binds more.
   public internal(set) var setOperation: Box<SetOperation>?
@@ -312,6 +314,7 @@ public struct SelectNode: Sendable, Equatable, Codable {
     orderBy: [OrderByItem]? = nil,
     limit: SqlExpression? = nil,
     offset: SqlExpression? = nil,
+    locks: [SqlRowLock]? = nil,
     setOperation: SetOperation? = nil,
     range: SourceRange
   ) {
@@ -326,6 +329,7 @@ public struct SelectNode: Sendable, Equatable, Codable {
     self.orderBy = orderBy
     self.limit = limit
     self.offset = offset
+    self.locks = locks
     self.setOperation = setOperation.map { Box($0) }
     self.range = range
   }
@@ -443,6 +447,41 @@ public enum SqlNullsOrder: String, Sendable, Equatable, Codable {
 public enum SortDirection: String, Sendable, Equatable, Codable {
   case asc = "ASC"
   case desc = "DESC"
+}
+
+/// `FOR UPDATE OF a, b SKIP LOCKED`: the query locks the rows that it finds.
+public struct SqlRowLock: Sendable, Equatable, Codable {
+  public let strength: SqlLockStrength
+  /// The names behind `OF`: tables, or columns in Oracle. Empty without it, so the lock is for all tables of the query.
+  public let names: [String]
+  /// What to do with rows that are locked already. Nil if nothing is said, so the query waits for them.
+  public let wait: SqlLockWait?
+  public let range: SourceRange
+
+  public init(strength: SqlLockStrength, names: [String] = [], wait: SqlLockWait? = nil, range: SourceRange) {
+    self.strength = strength
+    self.names = names
+    self.wait = wait
+    self.range = range
+  }
+}
+
+public enum SqlLockStrength: String, Sendable, Equatable, Codable {
+  case update = "UPDATE"
+  case noKeyUpdate = "NO KEY UPDATE"
+  /// `FOR SHARE`, or `LOCK IN SHARE MODE` in MySQL
+  case share = "SHARE"
+  case keyShare = "KEY SHARE"
+}
+
+public enum SqlLockWait: Sendable, Equatable, Codable {
+  /// `NOWAIT`: the query fails.
+  case noWait
+  /// `SKIP LOCKED`: the query leaves them out.
+  case skipLocked
+  /// `WAIT 5` in Oracle and MariaDB: the query fails after this time. The unit in `WAIT 5 MILLISECONDS` is in capital letters. Without
+  /// one, these are seconds.
+  case wait(SqlExpression, unit: String?)
 }
 
 public struct SetOperation: Sendable, Equatable, Codable {

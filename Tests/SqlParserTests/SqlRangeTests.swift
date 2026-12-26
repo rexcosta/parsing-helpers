@@ -73,6 +73,8 @@ struct SqlRangeTests {
     (SqlDialect.sqlServer, "SELECT DISTINCT TOP (5) PERCENT WITH TIES a = b, c INTO #d FROM e ORDER BY f OFFSET 1 ROWS FETCH NEXT ROW ONLY OPTION (MAXDOP 1)"),
     (.postgresql, "WITH a(b) AS (VALUES (1), (2)), c AS (DELETE FROM d RETURNING *) (SELECT DISTINCT ON (e) f LIMIT 1) UNION (SELECT g) ORDER BY h"),
     (.oracle, "SELECT a FROM b START WITH c CONNECT BY NOCYCLE PRIOR d = e ORDER SIBLINGS BY f"), (.mysql, "SELECT a FROM b LIMIT 1, 2 INTO @c"),
+    (.postgresql, "(SELECT a FROM b FOR UPDATE OF b, c SKIP LOCKED LIMIT 1) UNION SELECT d FOR SHARE FOR KEY SHARE NOWAIT"), (.oracle, "SELECT a FROM b, (SELECT c FOR UPDATE WAIT 5 SECONDS) FOR UPDATE OF b.a WAIT :d"),
+    (.mysql, "SELECT a FROM b WHERE c LOCK IN SHARE MODE INTO @d"),
   ])
   func queries(dialect: SqlDialect, source: String) {
     #expect(Self.mistakes(source, dialect, atLeast: 8) == [])
@@ -168,6 +170,7 @@ struct SqlRangeTests {
     "SELECT SUM(a) OVER (ORDER BY  ROWS  )", "SELECT f(a ORDER BY  )", "SELECT f(a) FILTER (WHERE  )", "SELECT f(a AS  )", "SELECT (a).  ", "SELECT INTERVAL '1' + ",
     "SELECT a FROM t JOIN  ON  ", "SELECT a FROM t,  , (  ) JOIN  ", "SELECT a FROM f(  ) b(  ), LATERAL  (  )", "SELECT a FROM (t JOIN  ) JOIN  ON  ON  ",
     "SELECT TOP 5  INTO  FROM a START WITH  CONNECT BY  ", "SELECT a FETCH FIRST  ROWS  ", "(  )", "(SELECT a) LIMIT  ,  ", "WITH a AS (  ) (  ) UNION  ", "SELECT a FROM t ORDER BY  , b LIMIT  ", "SELECT a FROM t ORDER BY  DESC, b  ", "SELECT a UNION  ", "WITH  AS (  ) SELECT  ", "UPDATE t SET a =  WHERE  ",
+    "SELECT a FOR  ", "SELECT a FOR UPDATE OF  ", "SELECT a FOR UPDATE OF b,  NOWAIT", "SELECT a FOR UPDATE WAIT  ", "SELECT a FOR NO  ", "SELECT a FOR UPDATE NOWAIT SKIP  ", "(SELECT a FOR  ) FOR KEY  ",
     "SELECT a UNION ORDER BY b", "WITH a AS | (SELECT 1) SELECT 2", "WITH , b(c) AS (SELECT 1) SELECT 2", "SELECT (SELECT a UNION / b)",
     "UPDATE t SET  = 1", "UPDATE t SET a = 1, / 2", "INSERT INTO t VALUES (1,  ), (  )", "DELETE FROM t WHERE  ", "  ", "CREATE TABLE t (a INT DEFAULT  , b  )", "SELECT NEXT VALUE FOR  ", "a  ",
   ])

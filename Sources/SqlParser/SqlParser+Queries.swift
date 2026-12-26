@@ -19,12 +19,12 @@ func parseSelect(_ state: inout SqlParserState) -> Box<SelectNode> {
     return link(queries, operators)
   }
   if hasWith { queries[0].withClause = parseWithClause(&state) }
-  var hasEnd = parseSingleQuery(&state, into: &queries[0])
+  var end = parseSingleQuery(&state, into: &queries[0])
   if hasWith { queries[0].range = state.range(from: first) }
-  while let next = readSetOperator(&state, hasEnd) { // In a loop, so the length of a chain costs no stack
+  while let next = readSetOperator(&state, behind: end) { // In a loop, so the length of a chain costs no stack
     operators.append(next)
     addQuery(state, to: &queries)
-    hasEnd = parseSingleQuery(&state, into: &queries[operators.count])
+    end = parseSingleQuery(&state, into: &queries[operators.count])
   }
   state.depth = outerDepth
   state.height += operators.count * 3 / 2
@@ -48,8 +48,8 @@ extension SqlParserState {
       return isName(at: offset + 1)
     case "VALUES": return dialect == .mysql ? isWord("ROW", at: offset + 1) : kind(at: offset + 1) == .leftParen // In MySQL a function too
     default:
-      let length = groupLength(at: offset)
-      return length > 0 && wordsBehindQuery.contains(word(at: offset + length)) && isNestedQuery(at: offset)
+      let length = groupLength(at: offset), next = offset + length
+      return length > 0 && (wordsBehindQuery.contains(word(at: next)) || isLock(at: next)) && isNestedQuery(at: offset)
     }
   }
 
@@ -61,7 +61,7 @@ extension SqlParserState {
   }
 }
 
-/// Words that go on with a query in parentheses, and never with an expression or a table.
+/// Words that go on with a query in parentheses, and never with an expression or a table. A lock does too.
 private let wordsBehindQuery: Set = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER", "LIMIT", "OFFSET", "FETCH"]
 
 // MARK: - WITH
@@ -101,14 +101,14 @@ private let maxSetOperations = 1_000
 
 /// Reads `UNION ALL` and the like. Nil if there is none.
 ///
-/// - Parameter hasEnd: Whether an order or a limit stands before it.
-private func readSetOperator(_ state: inout SqlParserState, _ hasEnd: Bool) -> SetOperator? {
+/// - Parameter end: What `parseSingleQuery` says about the query before it.
+private func readSetOperator(_ state: inout SqlParserState, behind end: String?) -> SetOperator? {
   guard let kind = SetOperationKind(rawValue: state.word) else { return nil }
   guard state.depth < maxSetOperations else {
     _ = state.skipOverlyDeepNesting()
     return nil
   }
-  if hasEnd { state.report("A query with 'ORDER BY' or a limit needs parentheses before '\(state.word)'", .unexpectedToken) }
+  if let end { state.report("A query with \(end) needs parentheses before '\(state.word)'", .unexpectedToken) }
   state.depth += 1
   let start = state.advance().range.start, isAll = state.skipWord("ALL")
   if !isAll { _ = state.skipWord("DISTINCT") }
@@ -129,8 +129,8 @@ private func link(_ queries: [SelectNode], _ operators: [SetOperator]) -> Box<Se
 
 /// Reads one query up to, but not including, any set operation behind it.
 ///
-/// - Returns: Whether it has an order, a limit or something else that belongs to the query as a whole.
-private func parseSingleQuery(_ state: inout SqlParserState, into node: inout SelectNode) -> Bool {
+/// - Returns: What it has that belongs to the query as a whole, in the words of a message. Nil if there is nothing.
+private func parseSingleQuery(_ state: inout SqlParserState, into node: inout SelectNode) -> String? {
   let first = state.position
   var hasStart = true
   if state.currentKind == .leftParen {
@@ -142,9 +142,9 @@ private func parseSingleQuery(_ state: inout SqlParserState, into node: inout Se
     parseClauses(&state, into: &node)
   }
   let end = state.position
-  parseEnd(&state, into: &node)
+  parseEnd(&state, into: &node, canLock: true)
   node.range = state.range(from: first, hasStart: hasStart)
-  return state.position > end
+  return node.locks != nil ? "a lock" : state.position > end ? "'ORDER BY' or a limit" : nil
 }
 
 private func parseNestedQuery(_ state: inout SqlParserState, into node: inout SelectNode) {
@@ -252,14 +252,19 @@ private func parseStart(_ state: inout SqlParserState) -> SqlExpression? {
 // MARK: - Order and limit
 
 /// Reads what stands behind a query and belongs to it as a whole.
-func parseEnd(_ state: inout SqlParserState, into node: inout SelectNode) {
+///
+/// - Parameter canLock: Whether it can lock rows, and is no change.
+func parseEnd(_ state: inout SqlParserState, into node: inout SelectNode, canLock: Bool = false) {
   if state.skipWord("ORDER") {
     node.ordersSiblings = state.skipWord("SIBLINGS")
     state.expectWord("BY")
     node.orderBy = parseOrderByList(&state)
   }
-  while parseLimit(&state, into: &node) {}
-  if node.into.isEmpty && state.isWord("INTO") { parseInto(&state, into: &node) } // MySQL
+  while parseLimit(&state, into: &node) || canLock && parseLock(&state, into: &node) {} // PostgreSQL has them in any order.
+  if node.into.isEmpty && state.isWord("INTO") { // MySQL has it before or behind the locks.
+    parseInto(&state, into: &node)
+    while canLock && parseLock(&state, into: &node) {}
+  }
   if state.isWord("FOR") && (state.isWord("XML", at: 1) || state.isWord("JSON", at: 1)) { node.format = readFormat(&state) }
   state.skipQueryHints()
 }
@@ -343,6 +348,94 @@ extension SqlParserState {
   mutating func skipQueryHints() {
     if skipWord("OPTION") { skipGroup() }
   }
+}
+
+// MARK: - Locks
+
+extension SqlParserState {
+  /// Whether `FOR UPDATE` or the like stands there, or `LOCK IN SHARE MODE` of MySQL. Otherwise, `LOCK` is a name.
+  func isLock(at offset: Int = 0) -> Bool {
+    switch word(at: offset) {
+    case "FOR": ["KEY", "NO", "SHARE", "UPDATE"].contains(word(at: offset + 1))
+    case "LOCK": isWord("IN", at: offset + 1) && isWord("SHARE", at: offset + 2) && isWord("MODE", at: offset + 3)
+    default: false
+    }
+  }
+}
+
+/// Reads one of `FOR UPDATE OF a, b NOWAIT`, `FOR KEY SHARE SKIP LOCKED` and `LOCK IN SHARE MODE`. False if there is none.
+private func parseLock(_ state: inout SqlParserState, into node: inout SelectNode) -> Bool {
+  guard state.isLock() else { return skipLonelyFor(&state) }
+  let first = state.position, isShareMode = state.isWord("LOCK")
+  state.advance(by: isShareMode ? 4 : 1)
+  let strength = isShareMode ? .share : readLockStrength(&state)
+  let names = !isShareMode && state.skipWord("OF") ? readLockedNames(&state) : [], wait = parseLockWait(&state)
+  while ["NOWAIT", "SKIP", "WAIT"].contains(state.word) {
+    state.report("A lock has only one of 'NOWAIT', 'WAIT' and 'SKIP LOCKED'", .unexpectedToken)
+    _ = parseLockWait(&state)
+  }
+  node.locks = node.locks ?? []
+  node.locks?.append(SqlRowLock(strength: strength, names: names, wait: wait, range: state.range(from: first)))
+  return true
+}
+
+/// Consumes a `FOR` with nothing behind it, with an error. False if there is none.
+private func skipLonelyFor(_ state: inout SqlParserState) -> Bool {
+  guard state.isWord("FOR") && (state.isStatementEnd(at: 1) || state.kind(at: 1) == .rightParen) else { return false }
+  state.advance()
+  let words = switch state.dialect {
+  case .sqlServer: "'XML' or 'JSON'"
+  case .oracle: "'UPDATE'"
+  default: "'UPDATE' or 'SHARE'"
+  }
+  state.reportMissing(words)
+  return true
+}
+
+/// Reads `UPDATE`, `NO KEY UPDATE`, `SHARE` or `KEY SHARE`.
+private func readLockStrength(_ state: inout SqlParserState) -> SqlLockStrength {
+  if state.skipWord("UPDATE") { return .update }
+  if state.skipWord("SHARE") { return .share }
+  let isShare = state.isWord("KEY") && !state.isWord("UPDATE", at: 1) // In `FOR KEY UPDATE`, the `NO` is missing.
+  for word in isShare ? ["KEY", "SHARE"] : ["NO", "KEY", "UPDATE"] { state.expectWord(word) }
+  return isShare ? .keyShare : .noKeyUpdate
+}
+
+/// Reads the names behind `OF`: tables, but columns in Oracle, and in the cursors of SQL Server.
+private func readLockedNames(_ state: inout SqlParserState) -> [String] {
+  let description = [.oracle, .sqlServer].contains(state.dialect) ? "a column name" : "a table name"
+  var names: [String] = []
+  repeat {
+    if isBehindLockedNames(state) {
+      state.reportMissing(description)
+    } else if let name = state.readName(description) {
+      names.append(name)
+    }
+  } while state.skip(.comma)
+  return names
+}
+
+/// Whether something stands here that goes on behind the names, so that one is missing: `FOR UPDATE OF SKIP LOCKED`. Only Oracle
+/// reserves `NOWAIT`.
+private func isBehindLockedNames(_ state: SqlParserState) -> Bool {
+  switch state.word {
+  case "NOWAIT": state.dialect == .oracle
+  case "SKIP": state.isWord("LOCKED", at: 1)
+  case "WAIT": state.isInteger(at: 1)
+  default: state.isLock()
+  }
+}
+
+/// Reads `NOWAIT`, `SKIP LOCKED` or `WAIT 5 SECONDS`. Nil if there is none of them.
+private func parseLockWait(_ state: inout SqlParserState) -> SqlLockWait? {
+  if state.skipWord("NOWAIT") { return .noWait }
+  if state.skipWord("SKIP") {
+    state.expectWord("LOCKED")
+    return .skipLocked
+  }
+  guard state.skipWord("WAIT") else { return nil }
+  let time = parseOperand(&state), hasUnit = ["SECONDS", "MILLISECONDS", "MICROSECONDS"].contains(state.word)
+  return .wait(time, unit: hasUnit ? state.advance().word : nil)
 }
 
 /// Reads `FOR XML PATH('a'), TYPE` or `FOR JSON AUTO`. The result has all but the `FOR`.

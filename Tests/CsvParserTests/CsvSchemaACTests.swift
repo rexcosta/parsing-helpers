@@ -154,6 +154,25 @@ final class CsvSchemaACTests: XCTestCase {
     XCTAssertFalse(nullErrors.isEmpty, "Required null field should produce error")
   }
 
+  func test_AC_SCH_009_requiredColumnsThatShortRowLacks() {
+    let schema = CsvSchema(columns: [
+      ColumnDef(name: "a", type: "int", required: true), ColumnDef(name: "b", type: "int"), ColumnDef(name: "c", type: "int", required: true),
+      ColumnDef(name: "d", type: "int"), ColumnDef(name: "e", type: "int", required: true), ColumnDef(name: "f", type: "int", required: true),
+    ])
+    let missing = CsvDiagnosticCode.nullRequiredField.rawValue
+    // With a header, the columns are found by name. Without one, there are as many as in the first row, so 'f' is none of them.
+    for (hasHeaderRow, csv, names) in [(true, "f,x,e,d,c,b,a\n1\n", ["e", "c", "a"]), (false, "1,2,3,4,5\n1\n", ["c", "e"])] {
+      let doc = CsvParser(configuration: CsvConfiguration(hasHeaderRow: hasHeaderRow, schema: schema)).parse(csv)
+      let row = doc.rows[doc.rowCount - 1], messages = row.diagnostics.filter { $0.code == missing }
+      XCTAssertEqual(messages.map(\.message), names.map { "Row \(row.index): required column '\($0)' is null" })
+      XCTAssertTrue(messages.allSatisfy { $0.range == SourceRange(start: row.range.end, end: row.range.end) })
+      XCTAssertEqual(row.diagnostics.map(\.code), [CsvDiagnosticCode.inconsistentFieldCount.rawValue] + names.map { _ in missing })
+    }
+    // A field without a value that the row has gets its message once, at its own place. The others stand at the end of the row.
+    let row = CsvParser(configuration: CsvConfiguration(schema: schema)).parse("a,b,c,d,e,f\n,1\n").rows[0]
+    XCTAssertEqual(row.diagnostics.filter { $0.code == missing }.map(\.range.start.offset), [12, 15, 15, 15])
+  }
+
   // MARK: - AC-SCH-010: Schema validation runs after type inference
 
   func test_AC_SCH_010_schemaRunsAfterTypeInference() {
