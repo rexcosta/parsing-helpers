@@ -893,6 +893,22 @@ final class MermaidGanttACTests: XCTestCase {
         XCTAssertEqual(diagram?.accessibilityDescription, "Q1 sprint timeline")
     }
 
+    /// GP-42 to GP-44: The lines of an `accDescr { … }` are the description, not tasks. The colon may be missing.
+    func test_GP44_accessibilityStatements() {
+        for (statement, title, description) in [
+            ("accDescr {\n  first line\n\n  section x : y\n}", nil, "first line\nsection x : y"), ("accDescr { one }", nil, "one"),
+            ("accTitle: T\naccDescr : D: d", "T", "D: d"), ("accTitle T\naccDescr D", "T", "D"), ("accTitle\naccDescr", "", ""),
+        ] as [(String, String?, String)] {
+            for source in ["gantt\n\(statement)\nsection S\nTask :a1, 2024-01-01, 5d", "gantt\nsection S\nTask :a1, 2024-01-01, 5d\n\(statement)"] {
+                let (diagram, diag) = parse(source)
+                XCTAssertTrue(diag.isEmpty, "\(source): \(diag)")
+                XCTAssertEqual(diagram?.accessibilityTitle, title, source)
+                XCTAssertEqual(diagram?.accessibilityDescription, description, source)
+                XCTAssertEqual(diagram?.sections.map { "\($0.name): \($0.tasks.map(\.name))" }, ["S: [\"Task\"]"], source)
+            }
+        }
+    }
+
     /// TC-GT-13: Multi-Section with Mixed Dependencies
     func test_TC_GT13_multiSectionMixedDeps() {
         let (diagram, diag) = parse("""

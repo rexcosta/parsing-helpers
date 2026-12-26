@@ -5,14 +5,13 @@ import ParserCore
 package extension ArraySlice where Element == MermaidToken {
   /// The text of an `accTitle: …`, `accDescr: …` or `accDescr { … }` that starts here, and the position after it.
   /// The lines between the braces are text, not statements. Without a `}` they reach to the end, and that is an error.
-  func accessibilityStatement(_ diagnostics: inout DiagnosticCollection) -> (text: String, end: Int)? {
-    guard let keyword = first?.kind, keyword == .kwAccTitle || keyword == .kwAccDescr,
-      let mark = dropFirst().firstIndex(where: \.isContent)
-    else { return nil }
-    switch self[mark].kind {
+  /// - Parameter needsColon: whether a line without the `:` is no such statement. Some diagrams read its text too.
+  func accessibilityStatement(_ diagnostics: inout DiagnosticCollection, needsColon: Bool = true) -> (text: String, end: Int)? {
+    guard let keyword = first?.kind, keyword == .kwAccTitle || keyword == .kwAccDescr else { return nil }
+    let mark = dropFirst().firstIndex(where: \.isContent) ?? endIndex
+    switch mark < endIndex ? self[mark].kind : .eof {
     case .colon:
-      let end = self[mark...].firstIndex { $0.kind == .newline } ?? endIndex
-      return (self[(mark + 1)..<end].map(\.lexeme).joined().trimmingCharacters(in: .whitespaces), end)
+      return restOfLine(from: mark + 1)
     case .braceOpen where keyword == .kwAccDescr:
       let closing = self[mark...].firstIndex { $0.lexeme.contains("}") }
       if closing == nil {
@@ -26,8 +25,13 @@ package extension ArraySlice where Element == MermaidToken {
       let lines = self[(mark + 1)..<end].map(\.lexeme).joined().prefix { $0 != "}" }.split(whereSeparator: \.isNewline)
       return (lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n"), end)
     default:
-      return nil
+      return needsColon ? nil : restOfLine(from: startIndex + 1)
     }
+  }
+
+  private func restOfLine(from start: Int) -> (text: String, end: Int) {
+    let end = self[start...].firstIndex { $0.kind == .newline } ?? endIndex
+    return (self[start..<end].map(\.lexeme).joined().trimmingCharacters(in: .whitespaces), end)
   }
 
   /// What stands behind the name in a `click` line: `"url"`, `href "url"`, `callback` or `call callback()`, each with

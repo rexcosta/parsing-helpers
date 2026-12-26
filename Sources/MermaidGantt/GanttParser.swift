@@ -323,19 +323,8 @@ private struct GanttParserState {
           ))
         }
 
-      case .kwAccTitle:
-        advance()
-        skipTrivia()
-        if case .colon = current.kind { advance() }
-        let (text, _) = consumeRestOfLine()
-        accessibilityTitle = text
-
-      case .kwAccDescr:
-        advance()
-        skipTrivia()
-        if case .colon = current.kind { advance() }
-        let (text, _) = consumeRestOfLine()
-        accessibilityDescription = text
+      case .kwAccTitle, .kwAccDescr:
+        parseAccessibility()
 
       case .kwClick:
         parseClickStatement()
@@ -387,6 +376,15 @@ private struct GanttParserState {
       let range = SourceRange(start: start.start, end: end.end)
       sections.insert(GanttSection(name: "", tasks: implicitTasks, range: range), at: 0)
     }
+  }
+
+  // MARK: - Accessibility Parsing
+
+  /// `accTitle: text`, `accDescr: text` or `accDescr { lines }`. The colon may be missing.
+  mutating func parseAccessibility() {
+    guard let (text, end) = tokens[position...].accessibilityStatement(&diagnostics, needsColon: false) else { return skipToEndOfLine() }
+    if current.kind == .kwAccTitle { accessibilityTitle = text } else { accessibilityDescription = text }
+    position = end
   }
 
   // MARK: - Exclude / Include Parsing

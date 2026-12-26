@@ -247,7 +247,7 @@ struct MermaidErrorACTests {
   // MARK: - EH-10: Block without an end
 
   @Test("EH-10, GP-44: a description without its `}` is reported", arguments: [
-    "flowchart LR", "classDiagram", "stateDiagram-v2", "erDiagram", "sequenceDiagram",
+    "flowchart LR", "classDiagram", "stateDiagram-v2", "erDiagram", "sequenceDiagram", "gitGraph", "timeline", "gantt",
   ])
   func eh10_descriptionWithoutAnEnd(declaration: String) {
     let diagnostics = parser.parse("\(declaration)\n  accDescr {\n  one two\n  three").diagnostics

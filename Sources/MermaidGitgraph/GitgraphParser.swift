@@ -270,12 +270,8 @@ private struct GitParserState {
         parseMerge()
       case .kwCherryPick:
         parseCherryPick()
-      case .kwAccTitle:
-        parseAccTitle()
-      case .kwAccDescr:
-        parseAccDescr()
-      case .kwAccDescrMultiline:
-        parseAccDescrMultiline()
+      case .kwAccTitle, .kwAccDescr:
+        parseAccessibility()
       default:
         // Unrecognized statement
         let tok = current
@@ -295,52 +291,11 @@ private struct GitParserState {
 
   // MARK: - Accessibility Parsing
 
-  mutating func parseAccTitle() {
-    advance() // consume 'accTitle'
-    skipTrivia()
-    if case .colon = current.kind { advance() }
-    skipTrivia()
-    // Collect rest of line as title
-    var title = ""
-    while !isAtEnd {
-      if case .newline = current.kind { break }
-      if current.isEOF { break }
-      title += current.lexeme
-      advance()
-    }
-    accessibilityTitle = title.trimmingCharacters(in: .whitespaces)
-  }
-
-  mutating func parseAccDescr() {
-    advance() // consume 'accDescr'
-    skipTrivia()
-    if case .colon = current.kind { advance() }
-    skipTrivia()
-    // Collect rest of line as description
-    var descr = ""
-    while !isAtEnd {
-      if case .newline = current.kind { break }
-      if current.isEOF { break }
-      descr += current.lexeme
-      advance()
-    }
-    accessibilityDescription = descr.trimmingCharacters(in: .whitespaces)
-  }
-
-  mutating func parseAccDescrMultiline() {
-    advance() // consume 'accDescr {'
-    // Collect until closing brace
-    var descr = ""
-    while !isAtEnd {
-      if case .braceClose = current.kind {
-        advance()
-        break
-      }
-      if current.isEOF { break }
-      descr += current.lexeme
-      advance()
-    }
-    accessibilityDescription = descr.trimmingCharacters(in: .whitespacesAndNewlines)
+  /// `accTitle: text`, `accDescr: text` or `accDescr { lines }`. The colon may be missing.
+  mutating func parseAccessibility() {
+    guard let (text, end) = tokens[position...].accessibilityStatement(&diagnostics, needsColon: false) else { return skipToEndOfLine() }
+    if current.kind == .kwAccTitle { accessibilityTitle = text } else { accessibilityDescription = text }
+    position = end
   }
 
   // MARK: - Commit Parsing
