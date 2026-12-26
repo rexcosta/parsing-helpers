@@ -709,7 +709,6 @@ public struct DbmlParser: ParserProtocol, Sendable {
       return []
     }
     state.advance()
-    state.skipTrivia()
 
     var refs: [RelationshipDefinition] = []
     repeat {
@@ -1329,15 +1328,15 @@ private struct TableBody {
 // MARK: - Names
 
 private extension DbmlTokenKind {
-  /// Whether it is a word without quotes: an identifier or a keyword.
+  /// Whether it is a word without quotes: an identifier or a keyword. `true`, `false` and `null` are values.
   var isWord: Bool {
     switch self {
     case .identifier, .kwProject, .kwTable, .kwEnum, .kwRef, .kwTableGroup, .kwTablePartial,
         .kwNote, .kwIndexes, .kwChecks, .kwRecords,
-        .kwAs, .kwNull, .kwNot, .kwUnique, .kwPk, .kwPrimary, .kwKey,
+        .kwAs, .kwNot, .kwUnique, .kwPk, .kwPrimary, .kwKey,
         .kwIncrement, .kwDefault, .kwRefLower, .kwNoteLower, .kwType, .kwName,
         .kwCascade, .kwRestrict, .kwSet, .kwNo, .kwAction, .kwDelete, .kwUpdate,
-        .kwHeadercolor, .kwColor, .kwTrue, .kwFalse, .kwBtree, .kwHash, .kwCheck:
+        .kwHeadercolor, .kwColor, .kwBtree, .kwHash, .kwCheck:
       return true
     default:
       return false
@@ -1349,8 +1348,9 @@ private extension DbmlTokenKind {
     isWord || self == .quotedIdentifier || self == .boolLiteral || self == .nullLiteral
   }
 
+  /// Whether it only divides the parts. The lexer has no tokens for spaces.
   var isTrivia: Bool {
-    self == .newline || self == .whitespace
+    self == .newline
   }
 }
 
@@ -1454,7 +1454,12 @@ private struct ParserState {
   mutating func reportUnexpected() {
     let line = currentToken.range.start.line
     if line != unexpectedLine && currentToken.kind != .unknown {
-      report("Unexpected token '\(currentToken.literal)'", .unexpectedToken)
+      let token = switch currentToken.kind {
+      case .eof: "end of the text"
+      case .newline: "end of the line"
+      default: "token '\(currentToken.literal)'"
+      }
+      report("Unexpected \(token)", .unexpectedToken)
     }
     unexpectedLine = line
   }
@@ -1585,7 +1590,7 @@ private struct ParserState {
           if !isInList { closings[last] = index }
         }
       case .rightParen:
-        if isInList, let last = open.last, tokens[last].kind == .leftBracket, open.count > 1, tokens[open[open.count - 2]].kind == .leftParen {
+        if let last = open.last, tokens[last].kind == .leftBracket, open.count > 1, tokens[open[open.count - 2]].kind == .leftParen {
           open.removeLast()
           isInList = false
         }
