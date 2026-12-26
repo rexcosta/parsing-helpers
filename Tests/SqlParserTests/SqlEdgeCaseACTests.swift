@@ -32,9 +32,9 @@ struct SqlEdgeCaseACTests {
     let result = parser.parse("   \n\t  -- a comment\n  /* block */  \n")
     #expect(result.statements.count == 0)
     // Trivia should be preserved in tokens
-    let nonEofTokens = result.tokens.filter { !$0.isEOF }
-    // All meaningful content is trivia; there should be no non-EOF tokens with meaningful kinds
+    // All meaningful content is trivia; there should be no non-EOF tokens
     // but trivia is preserved on EOF token
+    #expect(result.tokens.allSatisfy { $0.isEOF })
     let eofToken = result.tokens.first(where: { $0.isEOF })
     #expect(eofToken != nil)
     // Trivia should be non-empty (whitespace/comments attached to EOF)

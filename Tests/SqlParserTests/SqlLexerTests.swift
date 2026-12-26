@@ -462,7 +462,7 @@ final class SqlLexerTests: XCTestCase {
         assertRoundTrip(source)
     }
 
-    private func assertRoundTrip(_ source: String, dialect: SqlDialect = .ansi, file: StaticString = #file, line: UInt = #line) {
+    private func assertRoundTrip(_ source: String, dialect: SqlDialect = .ansi, file: StaticString = #filePath, line: UInt = #line) {
         let tokens = tokenize(source, dialect: dialect)
         let reconstructed = tokens.map { $0.fullText }.joined()
         XCTAssertEqual(reconstructed, source, "Round-trip failed", file: file, line: line)

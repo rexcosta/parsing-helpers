@@ -21,10 +21,38 @@ struct SqlNestingACTests {
     ("SELECT ", "CASE WHEN 1 THEN ", "1", " END"),
     ("SELECT ", "CASE WHEN 1 THEN 1 ELSE ", "1", " END"),
     ("SELECT ", "NOT ", "1", ""),
+    ("SELECT ", "- ", "1", ""),
+    ("SELECT 1", " + 1", "", ""),
+    ("SELECT 1", " IS NULL", "", ""),
+    ("SELECT 1", "::int", "", ""),
+    ("SELECT a", "[1]", "", ""),
+    ("SELECT (a)", ".b", "", ""),
+    ("SELECT ", "a := ", "1", ""),
+    ("SELECT ", "PRIOR ", "a", ""),
+    ("SELECT ", "(1, ", "1", ")"),
+    ("SELECT ", "ROW(", "1", ")"),
+    ("SELECT ", "ARRAY[", "1", "]"),
+    ("SELECT ", "[", "1", "]"),
+    ("SELECT ", "a[", "1", "]"),
+    ("SELECT ", "INTERVAL (", "1", ") DAY"),
+    ("SELECT ", "EXTRACT(DAY FROM ", "1", ")"),
+    ("SELECT ", "ARRAY(SELECT ", "1", ")"),
+    ("SELECT ", "f(1 ORDER BY ", "1", ")"),
+    ("SELECT ", "f(1) FILTER (WHERE ", "1", ")"),
+    ("SELECT ", "f(1) OVER (ORDER BY ", "1", ")"),
     ("SELECT * FROM ", "(SELECT * FROM ", "t", ") x"),
+    ("SELECT * FROM ", "(", "t", ")"),
+    ("SELECT * FROM ", "(t JOIN ", "t", " ON 1)"),
+    ("SELECT * FROM t", " JOIN (t", "", ") ON 1"),
+    ("SELECT * FROM t", " JOIN t", "", " ON 1"),
+    ("SELECT * FROM ", "LATERAL f((SELECT * FROM ", "t", "))"),
     ("SELECT 1 WHERE ", "a IN (SELECT a FROM t WHERE ", "1", ")"),
     ("SELECT 1 WHERE ", "EXISTS (SELECT 1 WHERE ", "1", ")"),
     ("SELECT 1", " UNION SELECT 1", "", ""),
+    ("SELECT 1 UNION ", "(SELECT 1 UNION ", "SELECT 1", ")"),
+    ("", "(", "SELECT 1", ")"),
+    ("", "WITH a AS (", "SELECT 1", ") SELECT 1"),
+    ("SELECT 1 LIMIT ", "(SELECT 1 LIMIT ", "1", ")"),
     ("", "EXPLAIN ", "SELECT 1", ""),
   ]
 
@@ -76,7 +104,7 @@ struct SqlNestingACTests {
 
   // MARK: - Depth
 
-  @Test("15 levels parse completely, also in a debug build", arguments: constructs.filter { $0.1 != "EXPLAIN " })
+  @Test("15 levels parse completely, also in a debug build", arguments: constructs)
   func ordinaryDepth(head: String, open: String, inner: String, close: String) {
     #expect(SqlParser().parse(head + rep(open, 15) + inner + rep(close, 15)).diagnostics.errors.isEmpty)
   }
@@ -105,6 +133,13 @@ struct SqlNestingACTests {
     #expect(SqlParser().parse("SELECT \(group); SELECT \(group)").diagnostics.errors.map(\.code) == [code, code])
   }
 
+  @Test("AC-EDG-007: an expression has a report of its own, whatever stands before it or in it")
+  func edg007_otherMessages() {
+    let chain = rep(" + 1", 5_000), code = SqlDiagnosticCode.depthLimitExceeded.rawValue
+    #expect(SqlParser().parse("SELECT f(1\(chain)), f(1\(chain))").diagnostics.errors.map(\.code) == [code, code])
+    #expect(SqlParser().parse("SELECT f(a = NULL)\(chain)").diagnostics.errors.map(\.code) == [code])
+  }
+
   @Test("AC 6.2: 1,000 nested parentheses parse completely")
   func ac62_parentheses() {
     let result = SqlParser().parse("SELECT " + rep("(", 1_000) + "1" + rep(")", 1_000))
@@ -126,6 +161,7 @@ struct SqlNestingACTests {
     for group in [parentheses, chain] {
       #expect(SqlParser().parse("SELECT \(group), \(group) + \(group)").diagnostics.errors.isEmpty)
     }
+    #expect(SqlParser().parse("SELECT * FROM (a JOIN b)" + rep(", (a JOIN b)", 3_000)).diagnostics.errors.isEmpty)
   }
 
   @Test("AC 6.2: a long chain leaves less room for other nesting, because freeing the chain needs stack too")
@@ -144,6 +180,15 @@ struct SqlNestingACTests {
     }
   }
 
+  /// Before the set operations counted as levels, this crashed when it freed the result.
+  @Test("AC 6.2: a long chain of operators behind a long chain of set operations can be freed")
+  func ac62_operatorsBehindAChain() {
+    var result: SqlParseResult? = SqlParser().parse("SELECT (SELECT 1" + rep(" UNION SELECT 1", 990) + ")" + rep(" + 1", 1_400) + "; SELECT 2")
+    #expect(result?.diagnostics.errors.map(\.code) == [SqlDiagnosticCode.depthLimitExceeded.rawValue])
+    #expect(result?.value?.statements.last.flatMap(firstLiteral) == "2")
+    result = nil
+  }
+
   @Test("A result parsed on the main thread can be freed on a small stack", arguments: ["(", "(SELECT ", "f("])
   @MainActor func freedOnASmallStack(open: String) {
     let source = "SELECT " + rep(open, 5_000) + "1" + rep(")", 5_000)
@@ -153,6 +198,105 @@ struct SqlNestingACTests {
       return result == nil
     }
     #expect(isFreed)
+  }
+
+  // MARK: - Chains
+
+  /// The operands of `expression`, in the order of the text, and how many levels it has.
+  private func operands(of expression: SqlExpression, _ name: String) -> (count: Int, depth: Int) {
+    var open = [(expression, 1)], count = 0, depth = 0
+    while let (next, level) = open.popLast() {
+      depth = max(depth, level)
+      if case .binary(let left, name, let right, _) = next { open += [(right, level + 1), (left, level + 1)] } else { count += 1 }
+    }
+    return (count, depth)
+  }
+
+  @Test("AC 6.2: a chain of AND, OR or || can have any length", arguments: ["AND", "OR", "||"])
+  func ac62_longChain(name: String) {
+    let source = "SELECT a" + rep(" \(name) a", 50_000) + ", b"
+    nonisolated(unsafe) var result: SqlParseResult? = SqlParser().parse(source)
+    #expect(result?.diagnostics.isEmpty == true)
+    #expect(result.flatMap(firstSelect)?.columns.count == 2)
+    if case .expr(let chain, _)? = result.flatMap(firstSelect)?.columns.first {
+      let (count, depth) = operands(of: chain, name)
+      #expect(count == 50_001 && depth < 20)
+      #expect(chain.range.start.offset == 7 && chain.range.end.offset == source.utf8.count - 3)
+    }
+    let isFreed = onSmallStack {
+      result = nil
+      return result == nil
+    }
+    #expect(isFreed)
+  }
+
+  @Test("AC 6.2: up to 100 operands, a chain goes from left to right as any other operator")
+  func ac62_shortChain() {
+    for (count, expected) in [(2, 2), (100, 100), (101, 8)] {
+      guard let chain = SqlParser().parseExpression("a" + rep(" OR a", count - 1)).expression else { continue }
+      #expect(operands(of: chain, "OR") == (count, expected))
+    }
+    #expect(read("SELECT a OR b OR c AND d AND e OR f") == "SELECT {{{a OR b} OR {{c AND d} AND e}} OR f}")
+  }
+
+  @Test("AC 6.2: a chain that is too long does not hide what stands behind its group")
+  func ac62_chainInAGroup() {
+    let result = SqlParser().parse("SELECT f(1" + rep(" + 1", 5_000) + ") + 1 + 2 AS a, b FROM t")
+    #expect(result.diagnostics.errors.map(\.code) == [SqlDiagnosticCode.depthLimitExceeded.rawValue])
+    #expect(result.statements.map(SqlText.statement) == ["SELECT {{F() + 1} + 2} AS a, b FROM t"])
+    let source = "SELECT f(1" + rep(" + 1", 5_000) + ")"
+    guard case .expr(let chain, _)? = firstSelect(SqlParser().parse(source + rep(" + 1", 500)))?.columns.first,
+      case .expr(.functionCall("F", let arguments, _, _), _)? = firstSelect(SqlParser().parse(source))?.columns.first
+    else { Issue.record("wrong tree"); return }
+    #expect(operands(of: chain, "+").count == 501)
+    #expect(arguments.map { [$0.range.start.offset, $0.range.end.offset] } == [[9, source.utf8.count - 1]])
+  }
+
+  /// The longest chain of ` + 1` behind `source` that parses without an error.
+  private func longestChain(behind source: String) -> Int {
+    var fitting = 0, tooLong = 4_000
+    while tooLong - fitting > 1 {
+      let count = (fitting + tooLong) / 2
+      if SqlParser().parse("SELECT " + source + rep(" + 1", count)).diagnostics.hasErrors { tooLong = count } else { fitting = count }
+    }
+    return fitting
+  }
+
+  /// The tree has the levels of both, and freeing it takes stack for each of them.
+  @Test("AC 6.2: a chain of 1,000 operators parses completely, but the levels in its first operand count too", arguments: [
+    ("(", ")", 1), ("f(", ")", 1), ("f(", ", 2)", 1), ("f(1 ORDER BY ", ")", 2),
+  ])
+  func ac62_levelsBeforeAChain(open: String, close: String, levels: Int) {
+    let chain = longestChain(behind: "1")
+    #expect(chain >= 1_000)
+    #expect(longestChain(behind: rep(open, 20) + "1" + rep(close, 20)) <= chain - 20 * levels)
+  }
+
+  @Test("AC 6.2: a chain of OR counts as 99 levels with 100 operands, but as 9 with 200")
+  func ac62_levelsOfAChain() {
+    let chain = longestChain(behind: "(1)")
+    #expect(chain - longestChain(behind: "(1" + rep(" OR 1", 99) + ")") == 99)
+    #expect(chain - longestChain(behind: "(1" + rep(" OR 1", 199) + ")") == 9)
+  }
+
+  @Test("AC 6.2: a long chain of AND, OR or || counts as few levels")
+  func ac62_nestedLongChains() {
+    let source = (0..<40).reduce("1") { inner, _ in "(" + inner + rep(" OR 1", 100) + ")" }
+    #expect(SqlParser().parse("SELECT " + source).diagnostics.errors.isEmpty)
+  }
+
+  /// Both take little stack to read, but the tree has as many levels as both together.
+  @Test("AC 6.2: a chain around deep nesting can be freed", arguments: constructs.filter { $0.0.hasPrefix("SELECT ") && $0.1 != " UNION SELECT 1" })
+  func ac62_chainAroundNesting(head: String, open: String, inner: String, close: String) {
+    for count in [200, 400, 800] {
+      nonisolated(unsafe) var result: SqlParseResult? = SqlParser().parse(
+        head + rep("(", 200) + rep(open, count) + inner + rep(close, count) + rep(" + 1", 2_000) + rep(") + 1", 200) + rep(" + 1", 2_000))
+      let isFreed = onSmallStack {
+        result = nil
+        return result == nil
+      }
+      #expect(isFreed)
+    }
   }
 
   // MARK: - Grouping

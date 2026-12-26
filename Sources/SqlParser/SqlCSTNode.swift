@@ -59,7 +59,8 @@ public struct SqlCSTRootNode: ASTNodeProtocol, Sendable, Equatable, Codable {
 
 // MARK: - Statement
 
-public enum SqlStatement: Sendable, Equatable, Codable {
+/// `indirect` because of the size of the nodes: a value takes 8 bytes where it would take 400, on the stack too.
+public indirect enum SqlStatement: Sendable, Equatable, Codable {
   case select(SelectNode)
   case insert(InsertNode)
   case update(UpdateNode)
@@ -217,20 +218,45 @@ public enum DataType: Sendable, Equatable, Hashable, Codable, CustomStringConver
 
 // MARK: - SELECT
 
+/// The parser fills it clause by clause.
 public struct SelectNode: Sendable, Equatable, Codable {
-  public let withClause: WithClause?
-  public let isDistinct: Bool
-  public let columns: [SelectColumn]
-  public let from: FromClause?
-  public let joins: [JoinClause]
-  public let whereClause: SqlExpression?
-  public let groupBy: [SqlExpression]?
-  public let having: SqlExpression?
-  public let orderBy: [OrderByItem]?
-  public let limit: SqlExpression?
-  public let offset: SqlExpression?
-  public let setOperation: Box<SetOperation>?
-  public let range: SourceRange
+  public internal(set) var withClause: WithClause?
+  public internal(set) var isDistinct: Bool
+  /// `SELECT DISTINCT ON (a, b) c` in PostgreSQL
+  public internal(set) var distinctOn: [SqlExpression] = []
+  public internal(set) var columns: [SelectColumn]
+  /// `SELECT a INTO b FROM c`: a new table, or variables
+  public internal(set) var into: [SqlExpression] = []
+  public internal(set) var from: FromClause?
+  /// What joins the first table. A table behind a comma is a `cross` join.
+  public internal(set) var joins: [JoinClause]
+  public internal(set) var whereClause: SqlExpression?
+  public internal(set) var hierarchy: SqlHierarchy?
+  public internal(set) var groupBy: [SqlExpression]?
+  public internal(set) var having: SqlExpression?
+  /// `WINDOW w AS (…)`
+  public internal(set) var windows: [SqlNamedWindow] = []
+  public internal(set) var orderBy: [OrderByItem]?
+  /// `ORDER SIBLINGS BY a` in Oracle
+  public internal(set) var ordersSiblings = false
+  /// The number in `LIMIT 5`, `TOP 5` or `FETCH FIRST 5 ROWS ONLY`. Without one in `FETCH FIRST ROW ONLY`, it is 1 with an
+  /// empty range.
+  public internal(set) var limit: SqlExpression?
+  /// `TOP 5 PERCENT`
+  public internal(set) var isLimitPercent = false
+  /// `FETCH FIRST 5 ROWS WITH TIES`: with all rows that are equal to the last one
+  public internal(set) var isLimitWithTies = false
+  public internal(set) var offset: SqlExpression?
+  /// What stands behind `FOR` in SQL Server: `XML PATH('a')`, `JSON AUTO`
+  public internal(set) var format: String?
+  /// The rows of `VALUES (1, 2), (3, 4)`, which is a query too. Then there are no columns.
+  public internal(set) var values: [[SqlExpression]] = []
+  /// The query in the parentheses of `(SELECT a ORDER BY b) LIMIT 1`. Then there are no columns, and the order and the limit
+  /// of this node are those behind the parentheses.
+  public internal(set) var nested: Box<SelectNode>?
+  /// What goes on with this query. All of them are in the order of the text, whichever binds more.
+  public internal(set) var setOperation: Box<SetOperation>?
+  public internal(set) var range: SourceRange
 
   public init(
     withClause: WithClause? = nil,
@@ -265,6 +291,14 @@ public struct SelectNode: Sendable, Equatable, Codable {
 
 // MARK: - SELECT Helpers
 
+/// `START WITH a IS NULL CONNECT BY NOCYCLE PRIOR b = a` in Oracle
+public struct SqlHierarchy: Sendable, Equatable, Codable {
+  public let start: SqlExpression?
+  public let condition: SqlExpression
+  public let isNoCycle: Bool
+  public let range: SourceRange
+}
+
 public enum SelectColumn: Sendable, Equatable, Codable {
   case expr(SqlExpression, alias: String?)
   case allColumns(SourceRange)                          // *
@@ -281,9 +315,35 @@ public struct FromClause: Sendable, Equatable, Codable {
   }
 }
 
-public enum TableRef: Sendable, Equatable, Codable {
+/// What stands behind `FROM` or `JOIN`.
+public indirect enum TableRef: Sendable, Equatable, Codable {
   case named(String, alias: String?, SourceRange)
-  case subquery(Box<SqlStatement>, alias: String, SourceRange)
+  case subquery(Box<SqlStatement>, alias: String?, SourceRange)
+  /// `json_each(a) AS b`. If `WITH ORDINALITY` follows, the call is the operand of a unary operator with this name.
+  case function(SqlExpression, alias: String?, SourceRange)
+  /// `LATERAL (SELECT …) AS a`
+  case lateral(TableRef, SourceRange)
+  /// `(a JOIN b ON …)` or `(a, b)`. The same for a table behind a comma that has joins of its own: `x, a JOIN b ON …`.
+  case joined(TableRef, [JoinClause], alias: String?, SourceRange)
+  /// A table with names for its columns: `a AS b (c, d)`
+  case renamed(TableRef, [SqlColumnAlias], SourceRange)
+}
+
+extension TableRef {
+  public var range: SourceRange {
+    switch self {
+    case .named(_, _, let range), .subquery(_, _, let range), .function(_, _, let range), .lateral(_, let range), .joined(_, _, _, let range),
+      .renamed(_, _, let range):
+      range
+    }
+  }
+}
+
+/// A name for a column of a table. Some functions need the type too: `json_to_record(a) AS b (c int, d text)`.
+public struct SqlColumnAlias: Sendable, Equatable, Codable {
+  public let name: String
+  public let type: String?
+  public let range: SourceRange
 }
 
 public struct JoinClause: Sendable, Equatable, Codable {
@@ -306,24 +366,36 @@ public enum JoinType: String, Sendable, Equatable, Codable {
   case right = "RIGHT"
   case full = "FULL"
   case cross = "CROSS"
-  case natural = "NATURAL"
+  /// `CROSS APPLY f(a.b)` in SQL Server and Oracle
+  case crossApply = "CROSS APPLY"
+  case outerApply = "OUTER APPLY"
 }
 
 public enum JoinCondition: Sendable, Equatable, Codable {
   case on(SqlExpression)
   case using([String])
+  /// `NATURAL JOIN`, `NATURAL LEFT JOIN`
+  case natural
 }
 
 public struct OrderByItem: Sendable, Equatable, Codable {
   public let expression: SqlExpression
   public let direction: SortDirection?
+  /// `NULLS FIRST` or `NULLS LAST`
+  public let nulls: SqlNullsOrder?
   public let range: SourceRange
 
-  public init(expression: SqlExpression, direction: SortDirection?, range: SourceRange) {
+  public init(expression: SqlExpression, direction: SortDirection?, nulls: SqlNullsOrder? = nil, range: SourceRange) {
     self.expression = expression
     self.direction = direction
+    self.nulls = nulls
     self.range = range
   }
+}
+
+public enum SqlNullsOrder: String, Sendable, Equatable, Codable {
+  case first = "FIRST"
+  case last = "LAST"
 }
 
 public enum SortDirection: String, Sendable, Equatable, Codable {
@@ -369,10 +441,11 @@ public struct WithClause: Sendable, Equatable, Codable {
 public struct CommonTableExpression: Sendable, Equatable, Codable {
   public let name: String
   public let columns: [String]?
-  public let query: Box<SelectNode>
+  /// A query. In PostgreSQL also a change: `WITH a AS (DELETE FROM b RETURNING *)`.
+  public let query: Box<SqlStatement>
   public let range: SourceRange
 
-  public init(name: String, columns: [String]?, query: SelectNode, range: SourceRange) {
+  public init(name: String, columns: [String]?, query: SqlStatement, range: SourceRange) {
     self.name = name
     self.columns = columns
     self.query = Box(query)
@@ -517,15 +590,18 @@ public struct DropTableNode: Sendable, Equatable, Codable {
 
 // MARK: - Expression
 
+/// Names have no quotes. Where an expression is missing, there is an `identifier` with an empty name and an empty range.
 public indirect enum SqlExpression: Sendable, Equatable, Codable {
   case identifier(String, SourceRange)
-  case qualifiedIdentifier(String, String, SourceRange)       // table.column
+  case qualifiedIdentifier(String, String, SourceRange)       // table.column, schema.table.column
   case stringLiteral(String, SourceRange)
   case integerLiteral(String, SourceRange)
   case decimalLiteral(String, SourceRange)
   case boolLiteral(Bool, SourceRange)
   case nullLiteral(SourceRange)
-  case binary(SqlExpression, String, SqlExpression, SourceRange)    // left op right
+  /// left op right. More than 100 operands with `AND`, `OR` or `||` between them are a balanced tree. Any other chain goes
+  /// from left to right.
+  case binary(SqlExpression, String, SqlExpression, SourceRange)
   case unary(String, SqlExpression, SourceRange)                     // op expr
   case parenthesized(SqlExpression, SourceRange)
   case functionCall(String, [SqlExpression], Bool, SourceRange)  // name, args, isDistinct, range
@@ -542,6 +618,33 @@ public indirect enum SqlExpression: Sendable, Equatable, Codable {
   case exists(Box<SqlStatement>, SourceRange)                     // EXISTS (select)
   case subquery(Box<SqlStatement>, SourceRange)                   // (select)
   case placeholder(String, SourceRange)                           // ?, $1, :name
+  case hexLiteral(String, SourceRange)                            // 0xFF as it stands there, the digits of X'FF'
+  case bitLiteral(String, SourceRange)                            // the same for 0b101 and B'101'
+  case interval(SqlExpression, String?, SourceRange)              // INTERVAL '1' DAY
+  case row([SqlExpression], SourceRange)                          // (a, b), ROW(a, b)
+  case array([SqlExpression], SourceRange)                        // ARRAY[a, b]
+  case element(SqlExpression, SqlExpression, SourceRange)         // a[1]
+  case slice(SqlExpression, SqlExpression?, SqlExpression?, SourceRange)  // a[1:2], a[:2]
+  /// expr [NOT] op pat [ESCAPE e], where op is `ILIKE`, `SIMILAR TO`, `GLOB`, `MATCH`, `REGEXP` or `RLIKE`
+  case pattern(SqlExpression, String, SqlExpression, SqlExpression?, Bool, SourceRange)
+  case call(SqlExpression, SqlCallOptions, SourceRange)           // a function or aggregate with options
+  case aliased(SqlExpression, String, SourceRange)                // expr AS name, as an argument
+}
+
+extension SqlExpression {
+  public var range: SourceRange {
+    switch self {
+    case .identifier(_, let range), .qualifiedIdentifier(_, _, let range), .stringLiteral(_, let range), .integerLiteral(_, let range),
+      .decimalLiteral(_, let range), .boolLiteral(_, let range), .nullLiteral(let range), .binary(_, _, _, let range), .unary(_, _, let range),
+      .parenthesized(_, let range), .functionCall(_, _, _, let range), .aggregate(_, _, _, let range), .star(let range),
+      .qualifiedStar(_, let range), .caseExpr(_, _, _, let range), .cast(_, _, let range), .inList(_, _, _, let range),
+      .inSubquery(_, _, _, let range), .between(_, _, _, _, let range), .like(_, _, _, _, let range), .isNull(_, _, let range),
+      .exists(_, let range), .subquery(_, let range), .placeholder(_, let range), .hexLiteral(_, let range), .bitLiteral(_, let range),
+      .interval(_, _, let range), .row(_, let range), .array(_, let range), .element(_, _, let range), .slice(_, _, _, let range),
+      .pattern(_, _, _, _, _, let range), .call(_, _, let range), .aliased(_, _, let range):
+      range
+    }
+  }
 }
 
 // MARK: - StatementListNode

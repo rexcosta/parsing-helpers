@@ -467,7 +467,6 @@ final class SqlLexerACTests: XCTestCase {
     func test_AC1_7_whitespacePreservedAsTrivia() {
         let source = "SELECT  *"
         let tokens = tokenize(source)
-        let nonEOF = tokens.filter { !$0.isEOF }
         // Whitespace between SELECT and * should be in trivia
         // The full text via trivia should reconstruct original
         let reconstructed = tokens.map(\.fullText).joined()

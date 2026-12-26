@@ -249,7 +249,7 @@ struct SqlAPIProtocolACTests {
 
   @Test("AC 5.3-03: SqlLexer conforms to Sequence — can be iterated with for-in")
   func ac5_3_03_lexerSequence() {
-    var lexer = SqlLexer("SELECT 1")
+    let lexer = SqlLexer("SELECT 1")
     var tokens: [SqlToken] = []
     for token in lexer {
       tokens.append(token)
