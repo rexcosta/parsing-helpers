@@ -327,6 +327,27 @@ final class AllAlgorithmTests: XCTestCase {
             XCTAssertEqual(picture.frame("A").width, 80, "\(algorithm)")
         }
     }
+
+    func test_noLineNoText() {
+        for algorithm in [LayoutAlgorithm.layered, .stress, .force, .mrtree] {
+            let text = LabelSize(width: 60, height: 16), arrows = ["A>unknown", "unknown>B", "x>y"].map { arrow($0, label: text, start: text, end: text) }
+            let picture = draw([box("A"), box("B")], arrows, LayoutOptions(algorithm: algorithm))
+            XCTAssertEqual(picture.result.edges.map(\.points), [[], [], []], "\(algorithm)")
+            XCTAssertTrue(picture.result.edges.allSatisfy { $0.label == nil && $0.sourceLabel == nil && $0.targetLabel == nil }, "\(algorithm)")
+        }
+    }
+
+    /// An arrow from a box to itself has a line without a length in these layouts, but its text has a place.
+    func test_textOfAnArrowToTheSameBox() {
+        for algorithm in [LayoutAlgorithm.stress, .force, .mrtree] {
+            let text = LabelSize(width: 60, height: 16)
+            let picture = draw([box("A"), box("B")], [arrow("A>A", label: text), arrow("A>A", id: "again", label: text)], LayoutOptions(algorithm: algorithm))
+            for id in ["A>A", "again"] {
+                let (label, frame) = (picture.text(id), picture.frame("A"))
+                XCTAssertEqual([label.midX, label.midY], [frame.midX, frame.midY], "\(algorithm)")
+            }
+        }
+    }
 }
 
 // MARK: - Spore Overlap Tests

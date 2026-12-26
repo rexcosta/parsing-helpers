@@ -69,7 +69,7 @@ enum EdgeRouter {
     for i in 0..<(points.count - 1) {
       let segLength = points[i].distance(to: points[i + 1])
       if accumulated + segLength >= halfLength {
-        let t = (halfLength - accumulated) / segLength
+        let t = segLength > 0 ? (halfLength - accumulated) / segLength : 0
         let midX = points[i].x + (points[i + 1].x - points[i].x) * t
         let midY = points[i].y + (points[i + 1].y - points[i].y) * t
         return PositionedLabel(x: midX, y: midY, width: labelSize.width, height: labelSize.height)

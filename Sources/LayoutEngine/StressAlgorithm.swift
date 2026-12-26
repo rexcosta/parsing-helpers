@@ -115,14 +115,12 @@ enum StressAlgorithm {
     let positionedEdges = graph.edges.map { edge -> PositionedEdge in
       let src = posMap[edge.source]
       let tgt = posMap[edge.target]
-      let points: [Point]
-      if let src, let tgt {
-        let srcCenter = Point(x: src.x + src.width / 2, y: src.y + src.height / 2)
-        let tgtCenter = Point(x: tgt.x + tgt.width / 2, y: tgt.y + tgt.height / 2)
-        points = EdgeRouter.routePolyline(source: srcCenter, target: tgtCenter)
-      } else {
-        points = []
+      guard let src, let tgt else {
+        return PositionedEdge(id: edge.id, source: edge.source, target: edge.target, points: [], label: nil)
       }
+      let srcCenter = Point(x: src.x + src.width / 2, y: src.y + src.height / 2)
+      let tgtCenter = Point(x: tgt.x + tgt.width / 2, y: tgt.y + tgt.height / 2)
+      let points = EdgeRouter.routePolyline(source: srcCenter, target: tgtCenter)
       let label = edge.label.map { EdgeRouter.positionLabel(along: points, labelSize: $0) }
       return PositionedEdge(id: edge.id, source: edge.source, target: edge.target, points: points, label: label)
     }
