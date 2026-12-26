@@ -85,7 +85,7 @@
 | AC-QUO-013 | The quote character is configurable via `configuration.quoteCharacter` (e.g., single quote `'`) |
 | AC-QUO-014 | A quoted field that spans multiple lines is correctly reassembled as a single field value |
 | AC-QUO-015 | A quoted field containing only whitespace (spaces, tabs) preserves the whitespace literally |
-| AC-QUO-016 | An unterminated quoted field (AC-QUO-012) has `wasQuoted` set to `true`. The parser attempts re-synchronization at the next record separator (newline outside quotes). Content between the opening quote and the re-sync point is the partial field value. |
+| AC-QUO-016 | An unterminated quoted field (AC-QUO-012) has `wasQuoted` set to `true`. It ends with its line, not with a delimiter in it, and the next record begins on the next line. Content between the opening quote and the end of the line is the partial field value. |
 
 ---
 
@@ -94,7 +94,7 @@
 | ID | Expected Behavior |
 |----|-------------------|
 | AC-DLM-001 | When `configuration.delimiter` is `nil`, the parser auto-detects the delimiter from the input |
-| AC-DLM-002 | Auto-detection inspects the first N rows (configurable, default 10) to determine the delimiter |
+| AC-DLM-002 | Auto-detection inspects the first N rows (configurable, default 10) to determine the delimiter. Empty lines and comments do not count |
 | AC-DLM-003 | Comma (`,`) is detected as the delimiter when it is the most frequent candidate separator |
 | AC-DLM-004 | Tab (`\t`) is detected as the delimiter when it is the most frequent candidate separator |
 | AC-DLM-005 | Semicolon (`;`) is detected as the delimiter when it is the most frequent candidate separator |
@@ -105,7 +105,7 @@
 | AC-DLM-010 | An explicitly configured delimiter overrides auto-detection entirely |
 | AC-DLM-011 | The detected delimiter is accessible on the returned `CsvDocument` |
 | AC-DLM-012 | When auto-detection encounters ambiguous input (equal frequency/consistency among candidates), the parser falls back to priority order: comma > tab > semicolon > pipe |
-| AC-CFG-001 | Setting `delimiter` to the same character as `quoteCharacter` emits an `.error` diagnostic with code `.invalidConfiguration` at parse time (before any rows are processed) and returns a `CsvDocument` with zero rows |
+| AC-CFG-001 | Setting `delimiter` to the same character as `quoteCharacter`, or one of them to a line break, emits an `.error` diagnostic with code `.invalidConfiguration` at parse time (before any rows are processed) and returns a `CsvDocument` with zero rows. A stream has no rows then either. `configuration.problem` gives the diagnostic |
 
 ---
 
@@ -114,14 +114,14 @@
 | ID | Expected Behavior |
 |----|-------------------|
 | AC-ENC-001 | UTF-8 input without BOM is parsed correctly (default encoding) |
-| AC-ENC-002 | UTF-8 BOM (`EF BB BF`) at the start of the file is stripped and does not appear in the first field |
+| AC-ENC-002 | UTF-8 BOM (`EF BB BF`) at the start of the file is stripped and does not appear in the first field. In a string, U+FEFF at the start is left out too, but the ranges count it, so that they fit the string. In a file they do not, as `SourceFileReader` returns the text without it |
 | AC-ENC-003 | UTF-16 LE BOM (`FF FE`) is detected and the file content is transcoded to a string (applies ONLY to file-based APIs: `parseFile`, `parseFileStream`) |
 | AC-ENC-004 | UTF-16 BE BOM (`FE FF`) is detected and the file content is transcoded to a string (applies ONLY to file-based APIs: `parseFile`, `parseFileStream`) |
 | AC-ENC-005 | UTF-32 LE BOM (`FF FE 00 00`) is detected and the file content is transcoded to a string |
 | AC-ENC-006 | UTF-32 BE BOM (`00 00 FE FF`) is detected and the file content is transcoded to a string |
 | AC-ENC-007 | A BOM appearing mid-file (not at byte offset 0) is treated as regular content, not stripped |
-| AC-ENC-008 | Invalid byte sequences in the input produce a replacement character and a warning diagnostic |
-| AC-ENC-009 | A configurable encoding override (`configuration.encoding`) forces a specific decoding, bypassing BOM detection |
+| AC-ENC-008 | Bytes of a file that are no UTF-8 produce a replacement character and a warning diagnostic at the field (`invalidEncoding`) |
+| AC-ENC-009 | A configurable encoding override (`configuration.encoding`) forces a specific decoding, bypassing BOM detection. A file that cannot be read like this throws `SourceFileError.invalidEncoding(URL)` |
 | AC-ENC-010 | A file containing only a BOM and no data produces an empty document with zero rows |
 
 ---
@@ -154,7 +154,7 @@
 
 | ID | Expected Behavior |
 |----|-------------------|
-| AC-TYP-003 | A field matching the pattern `^-?[0-9]+$` (optional leading minus, digits only) is inferred as `int` |
+| AC-TYP-003 | A field matching the pattern `^-?[0-9]+$` (optional leading minus, the digits `0` to `9` only) is inferred as `int`. Digits of other scripts (`٣`) are a `string` |
 | AC-TYP-004 | A field with leading zeros is inferred as `string`, not `int`, to preserve semantics (zip codes, IDs). "Leading zero" means two or more digits where the first is `0` (e.g., `007`, `0123`). The single digit `0` alone is inferred as `int`. |
 | AC-TYP-005 | An integer value exceeding the platform's `Int` range is inferred as `string` with a warning diagnostic |
 
@@ -162,8 +162,8 @@
 
 | ID | Expected Behavior |
 |----|-------------------|
-| AC-TYP-006 | A field matching decimal format (e.g., `3.14`, `-0.5`, `.5`, `10.0`) is inferred as `double` |
-| AC-TYP-007 | A field in scientific notation (e.g., `1.5e10`, `2E-3`, `-3.0e+2`) is inferred as `double` |
+| AC-TYP-006 | A field matching decimal format (e.g., `3.14`, `-0.5`, `.5`, `10.0`) is inferred as `double`. Hexadecimal numbers (`0x1.8`), `inf` and `nan` are a `string` |
+| AC-TYP-007 | A field in scientific notation (e.g., `1.5e10`, `2E-3`, `-3.0e+2`) is inferred as `double`. A number that is too large for a `Double` (`1e400`) is a `string` with a warning diagnostic (`doubleOverflow`) |
 | AC-TYP-008 | Locale-specific decimal separators (e.g., comma as decimal point) are **not** auto-inferred; they require explicit configuration |
 
 ### 7.4 Bool
@@ -178,9 +178,9 @@
 
 | ID | Expected Behavior |
 |----|-------------------|
-| AC-TYP-012 | ISO 8601 date strings (e.g., `2026-03-31`) are inferred as `date` when date inference is enabled |
-| AC-TYP-013 | ISO 8601 datetime strings (e.g., `2026-03-31T14:30:00Z`) are inferred as `date` |
-| AC-TYP-014 | Non-ISO date formats are supported via configurable date format patterns in `configuration.dateFormats` |
+| AC-TYP-012 | ISO 8601 date strings (e.g., `2026-03-31`) are inferred as `date` when date inference is enabled. It is midnight in UTC, on every device. The year needs four digits |
+| AC-TYP-013 | ISO 8601 datetime strings (e.g., `2026-03-31T14:30:00Z`) are inferred as `date`. The zone is `Z`, `+01:00`, `+0100` or `+01` |
+| AC-TYP-014 | Non-ISO date formats are supported via configurable date format patterns in `configuration.dateFormats`. A date without a zone is in UTC |
 
 ### 7.6 Null
 
@@ -233,15 +233,15 @@
 |----|-------------------|
 | AC-STR-001 | `parseStream()` yields rows one at a time as each row is fully parsed |
 | AC-STR-002 | A quoted field spanning multiple lines is buffered internally until the closing quote before the row is yielded |
-| AC-STR-003 | Streaming a large file (100,000+ rows) does not require loading the entire file content into memory |
+| AC-STR-003 | Streaming a large file (100,000+ rows) does not require loading the entire file content into memory. A file in another encoding than UTF-8 is read as a whole |
 | AC-STR-004 | When `hasHeaderRow` is `true`, the header is parsed first and available on each yielded row's context |
-| AC-STR-005 | Cancelling the `AsyncStream` mid-parse stops processing and releases resources |
+| AC-STR-005 | Cancelling the task that reads the `AsyncStream` ends it. Rows are made only when they are asked for, so nothing goes on behind a stream that nobody reads |
 | AC-STR-006 | Streaming handles embedded newlines in quoted fields correctly — the row is not yielded prematurely |
 | AC-STR-007 | When auto-detection is enabled during streaming, the first N rows are sampled, then all rows (including sampled ones) are yielded in order |
-| AC-STR-008 | Diagnostics are accessible during streaming (emitted alongside rows), not only after completion |
-| AC-STR-009 | `parseFileStream()` uses incremental file reads and does not load all bytes up front |
+| AC-STR-008 | Diagnostics are accessible during streaming (emitted alongside rows), not only after completion. Those about the text in front of a row, such as the header or a comment, stand in the `diagnostics` of this row. Those behind the last row are left out |
+| AC-STR-009 | `parseFileStream()` uses incremental file reads and does not load all bytes up front. If the file cannot be read any more, the row that needs the bytes has an `.error` diagnostic (`fileReadFailed`), and the stream ends |
 | AC-STR-010 | Streaming produces identical row data to batch `parse()` for the same input |
-| AC-STR-011 | The auto-detection sample buffer is bounded at `autoDetectSampleSize` effective rows. If `autoDetectSampleSize` exceeds 1000, the parser emits an `.info` diagnostic noting potential memory impact on streaming. |
+| AC-STR-011 | The auto-detection sample buffer is bounded at `autoDetectSampleSize` effective rows. If `autoDetectSampleSize` exceeds 1000, the parser emits an `.info` diagnostic noting potential memory impact on streaming (`largeDetectionSample`). |
 
 ---
 
@@ -305,7 +305,7 @@
 | AC-GAP-005 | **No automatic charset detection beyond BOM** — Encoding is inferred from BOM only; content-based charset sniffing (e.g., detecting Shift-JIS) is not performed | Files without BOM in non-UTF-8 encodings require explicit encoding configuration |
 | AC-GAP-006 | **No CSV writing/serialization** — This is a parser only; no functionality to produce CSV output from structured data | Writing CSV requires a separate serializer |
 | AC-GAP-007 | **No nested/hierarchical data support** — Fields containing structured data (e.g., JSON objects, arrays) are treated as plain strings | Embedded structured data must be parsed separately by the consumer |
-| AC-GAP-008 | **No record-level streaming backpressure** — The `AsyncStream` yields rows as fast as they are parsed; there is no built-in mechanism for the consumer to slow down the producer | High-throughput consumers must manage their own buffering |
+| AC-GAP-008 | **An open quote makes a stream read ahead** — Only the end of the file shows that a quoted field has no closing quote. Up to there, all bytes behind the quote are kept in memory | A broken file can need as much memory as with `parseFile` |
 
 ---
 
@@ -433,7 +433,7 @@
 | AC-FR-006 | A UTF-16 BE file (BOM `FE FF`) is detected via BOM, transcoded to UTF-8, and parsed |
 | AC-FR-007 | A file containing only a BOM and no data produces an empty `CsvDocument` with zero rows |
 | AC-FR-008 | CRLF line endings are preserved for the parser's record-separation logic |
-| AC-FR-009 | When `configuration.encoding` is set explicitly, that encoding is used unconditionally and BOM detection is skipped |
+| AC-FR-009 | When `configuration.encoding` is set explicitly, that encoding is used unconditionally and BOM detection is skipped. Only a BOM of this same encoding is left out |
 | AC-FR-010 | `CsvDocument.sourceURL` is set to the file URL when created via `parseFile(at:)`; `nil` when created via `parse(_ source: String)` |
 
 ---
@@ -510,24 +510,28 @@ Add the following type definitions:
 /// No CSV-specific error type is needed — parse(_:) and parseStream(_:) never throw.
 
 /// Machine-readable diagnostic codes
-public enum CsvDiagnosticCode: String, Sendable, Codable {
+public enum CsvDiagnosticCode: String, Sendable, Equatable, Codable {
     case unterminatedQuotedField
     case invalidCharacterAfterQuote
     case unquotedFieldContainsQuote
     case duplicateColumnName
     case inconsistentFieldCount
     case ambiguousDelimiter
+    case commentLineSkipped
     case invalidConfiguration
-    case schemaTypeMismatch
-    case schemaNullabilityViolation
-    case unknownEncoding
-    case bomDetected
-    case nullByteDetected
-    case fieldSizeExceeded
-    case autoDetectFallback
-    case blankLineAsRow
-    case typeInferenceAmbiguity
+    case typeMismatch
+    case schemaMismatch
+    case missingRequiredColumn
+    case extraColumn
+    case nullRequiredField
+    case fieldSizeLimitExceeded
+    case intOverflow
+    case doubleOverflow
+    case invalidEncoding
+    case largeDetectionSample
+    case fileReadFailed
 }
+// Not built yet: bomDetected (AC-LEX-008), nullByteDetected (AC-EDG-009). No diagnostic uses ambiguousDelimiter.
 
 /// Updated Diagnostic struct — conforms to ParserCore model with CSV convenience fields
 public struct Diagnostic: Sendable, Equatable {
@@ -572,7 +576,7 @@ All position indices are 0-based, matching the ParserCore `SourcePosition` conve
 BOM detection (AC-ENC-003 through AC-ENC-006) applies ONLY to file-based APIs (`parseFile`, `parseFileStream`). String-based APIs receive already-decoded Swift `String` values where encoding is resolved.
 
 **maxFieldSize Exceeded Behavior:**
-When `maxFieldSize` is exceeded, the field is TRUNCATED to the limit, a `.fieldSizeExceeded` diagnostic (severity: `.warning`) is emitted, and parsing continues. The truncated field's `value` contains only the first `maxFieldSize` characters.
+When `maxFieldSize` is exceeded, the field is TRUNCATED to the limit, a `.fieldSizeLimitExceeded` diagnostic (severity: `.warning`) is emitted, and parsing continues. The truncated field's `value` contains only the first `maxFieldSize` characters. A negative limit counts as 0.
 
 **Error Recovery Strategy:**
 The parser uses BEST-EFFORT recovery — it NEVER stops on error-severity diagnostics. `CsvDocument` is always fully populated. The `diagnostics` array on the document contains all issues encountered. Callers should check `diagnostics.contains(where: { $0.severity == .error })` to determine if the result is trustworthy.
@@ -596,9 +600,9 @@ public enum ControlCharacterHandling: Sendable {
 
 ### 4. New Criteria
 
-**AC-CFG-001:** Setting `delimiter` to the same character as `quoteCharacter` emits an `.error` diagnostic with code `.invalidConfiguration` at parse time (before any rows are processed) and returns a `CsvDocument` with zero rows.
+**AC-CFG-001:** Setting `delimiter` to the same character as `quoteCharacter`, or one of them to a line break, emits an `.error` diagnostic with code `.invalidConfiguration` at parse time (before any rows are processed) and returns a `CsvDocument` with zero rows.
 
-**AC-QUO-016:** An unterminated quoted field (AC-QUO-012) has `wasQuoted` set to `true`. The parser attempts re-synchronization at the next record separator (newline outside quotes). Content between the opening quote and the re-sync point is the partial field value.
+**AC-QUO-016:** An unterminated quoted field (AC-QUO-012) has `wasQuoted` set to `true`. It ends with its line, and the next record begins on the next line. Content between the opening quote and the end of the line is the partial field value.
 
 **AC-STR-011:** The auto-detection sample buffer is bounded at `autoDetectSampleSize` effective rows. If `autoDetectSampleSize` exceeds 1000, the parser emits an `.info` diagnostic noting potential memory impact on streaming.
 

@@ -54,12 +54,8 @@ struct JsonLexer: Sendable {
       return scanNumber()
     case UInt8(ascii: "+"):
       return scanLeadingPlus()
-    case UInt8(ascii: "t"), UInt8(ascii: "f"), UInt8(ascii: "n"):
-      return scanKeyword()
-    case UInt8(ascii: "I"), UInt8(ascii: "N"):
-      return scanInvalidLiteral()
     default:
-      return scanUnknown()
+      return isWordByte(char) ? scanWord(from: currentPosition()) : scanUnknown()
     }
   }
 

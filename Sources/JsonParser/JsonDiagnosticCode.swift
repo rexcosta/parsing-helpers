@@ -17,6 +17,7 @@ public enum JsonDiagnosticCode: String, Sendable, Equatable, Codable {
   case trailingContent
   case precisionLoss
   case expectedColon
+  case expectedComma
   case expectedValue
   case expectedClosingBrace
   case expectedClosingBracket

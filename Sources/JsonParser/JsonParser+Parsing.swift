@@ -1,11 +1,90 @@
 import ParserCore
 
+/// Goes through the tokens of a text, and collects its mistakes.
+struct ParserState {
+  private let tokens: [JsonToken]
+  private var position = -1
+  /// Where the signs in front of the current token begin that the lexer could not read. Without any, it is the place of the token.
+  private(set) var first = 0
+  private(set) var diagnostics: DiagnosticCollection
+  /// The last token with a mistake
+  private var lastMistake = -1
+  /// How many of the open brackets are those of objects
+  var openObjects = 0
+
+  init(tokens: [JsonToken], diagnostics: DiagnosticCollection) {
+    self.tokens = tokens
+    self.diagnostics = diagnostics
+    advance()
+  }
+
+  var currentToken: JsonToken { tokens[position] }
+  var currentKind: JsonTokenKind { tokens[position].kind }
+
+  /// Whether something stands in front of the current token that the lexer could not read
+  var hasGap: Bool { first < position }
+
+  /// Whether no item can begin here
+  var isBracketOrEnd: Bool { currentKind == .rightBrace || currentKind == .rightBracket || currentKind == .eof }
+
+  /// Goes on to the next token that the lexer could read.
+  mutating func advance() {
+    guard position < tokens.count - 1 else { return }
+    position += 1
+    first = position
+    while isUnreadable { position += 1 }
+  }
+
+  /// Whether the current token is a mistake in itself: an unknown word or sign, or a number without its digits, as `-` or `3e`.
+  private var isUnreadable: Bool {
+    switch currentKind {
+    case .unknown: return true
+    case .number: return currentToken.literal.utf8.last.map("eE+-".utf8.contains) ?? true
+    default: return false
+    }
+  }
+
+  /// Goes on to the comma behind an item, or to the bracket at the end of the object or array around it.
+  mutating func skipItem() {
+    var depth = 0
+    while currentKind != .eof {
+      switch currentKind {
+      case .comma where depth == 0, .rightBrace where depth == 0, .rightBracket where depth == 0: return
+      case .leftBrace, .leftBracket: depth += 1
+      case .rightBrace, .rightBracket: depth -= 1
+      default: break
+      }
+      advance()
+    }
+  }
+
+  /// The place of an item that begins at `first`, and ends in front of the current token.
+  func range(from first: Int) -> SourceRange {
+    SourceRange(start: tokens[first].range.start, end: tokens[max(first, position - 1)].range.end)
+  }
+
+  /// Reports a mistake at the current token, but only one for each token.
+  mutating func report(_ message: String, _ code: JsonDiagnosticCode) {
+    guard position != lastMistake else { return }
+    lastMistake = position
+    diagnostics.append(.error(message, at: currentToken.range, code: code.rawValue))
+  }
+
+  /// Reports that something else is expected here, unless there is a gap: then this is what the lexer could not read, and has reported.
+  mutating func expected(_ message: String, _ code: JsonDiagnosticCode) {
+    if !hasGap { report(message, code) }
+  }
+
+  /// Reports something that is allowed, but may not be meant.
+  mutating func hint(_ message: String, _ code: JsonDiagnosticCode, at range: SourceRange, severity: Severity = .warning) {
+    diagnostics.append(Diagnostic(severity: severity, message: message, range: range, code: code.rawValue))
+  }
+}
+
 // MARK: - Values, Objects and Arrays
 
 extension JsonParser {
-
-  /// What reading a value yields. Both parts are `nil` when there was no usable value.
-  private typealias Parsed = (value: JsonValue?, node: JsonASTNode?)
+  typealias Parsed = (value: JsonValue, node: JsonASTNode)
 
   /// An object or array whose closing bracket has not been read yet.
   private struct OpenContainer {
@@ -14,287 +93,171 @@ extension JsonParser {
     var elements: [JsonValue] = []
     var members: [(key: String, value: JsonValue)] = []
     var nodes: [JsonASTNode] = []
-    var seenKeys = Set<String>()
-    /// The key of the member whose value comes next.
-    var key: (name: String, start: SourcePosition)?
+    /// The key of the member whose value comes next
+    var key: (name: String, range: SourceRange)?
+    /// Where the last member with each key stands in `members`
+    var places: [String: Int] = [:]
+    /// Where the members stand whose key comes again
+    var replaced: Set<Int> = []
 
-    mutating func add(_ value: consuming JsonValue, _ node: consuming JsonASTNode) {
+    var closingBracket: JsonTokenKind { isObject ? .rightBrace : .rightBracket }
+
+    /// Takes in the value of an item. Returns the key, if there was a member with it before.
+    mutating func add(_ value: consuming JsonValue, _ node: consuming JsonASTNode) -> (name: String, range: SourceRange)? {
       guard let key else {
         elements.append(value)
         nodes.append(node)
-        return
+        return nil
       }
-      if let previous = members.firstIndex(where: { $0.key == key.name }) { // the last one wins
-        members.remove(at: previous)
-        nodes.remove(at: previous)
-      }
-      members.append((key: key.name, value: value))
-      let range = SourceRange(start: key.start, end: node.range.end)
+      let previous = places.updateValue(members.count, forKey: key.name), range = SourceRange(start: key.range.start, end: node.range.end)
+      members.append((key.name, value))
       nodes.append(JsonASTNode(kind: .member(key: key.name), range: range, children: [node]))
+      guard let previous else { return nil }
+      replaced.insert(previous)
+      return key
+    }
+
+    /// The object or array, once its end is known. Of several members with the same key, the last one counts.
+    consuming func finished(at end: SourcePosition) -> Parsed {
+      if !replaced.isEmpty {
+        members = members.indices.filter { !replaced.contains($0) }.map { members[$0] }
+        var place = -1
+        nodes = nodes.filter { node in
+          if node.kind != .error { place += 1 }
+          return node.kind == .error || !replaced.contains(place)
+        }
+      }
+      let node = JsonASTNode(kind: isObject ? .object : .array, range: SourceRange(start: start, end: end), children: nodes)
+      return (isObject ? .object(members) : .array(elements), node)
     }
   }
 
-  /// Parses one value with everything in it. Open containers are kept in an array instead of on the
-  /// call stack, so `maxDepth` levels fit on any thread.
-  func parseValue(_ state: inout ParserState) -> (JsonValue?, JsonASTNode?) {
+  /// Reads one value with everything in it. The objects and arrays that are open stand in a list instead of on the call stack,
+  /// so `maxDepth` levels fit on any thread.
+  func parseValue(_ state: inout ParserState) -> Parsed? {
     var open: [OpenContainer] = []
-    var finished = startValue(&state, &open)
+    var finished = beginValue(&state, &open)
     while true {
-      // Give a finished value to the container around it, which may finish that container too.
       while let (value, node) = consume finished {
-        guard let last = open.indices.last else { return (value, node) }
-        if let value, let node { open[last].add(value, node) }
-        finished = hasNextItem(&state, inObject: open[last].isObject) ? nil : close(open.removeLast(), &state)
+        guard !open.isEmpty else { return (value, node) }
+        if let key = open[open.count - 1].add(value, node) { state.hint("Duplicate key '\(key.name)'", .duplicateKey, at: key.range) }
+        finished = endItem(&state, &open)
       }
+      if open.isEmpty { return nil }
       finished = readItem(&state, &open)
     }
   }
 
-  /// Reads a scalar, or opens a container. Returns `nil` when the container has items to read first.
-  private func startValue(_ state: inout ParserState, _ open: inout [OpenContainer]) -> Parsed? {
-    switch state.currentKind {
-    case .leftBrace, .leftBracket: return openContainer(&state, &open)
-    case .string: return parseString(&state)
-    case .number: return parseNumber(&state)
-    case .boolTrue: return parseBool(&state, value: true)
-    case .boolFalse: return parseBool(&state, value: false)
-    case .null: return parseNull(&state)
-    default: return (nil, nil)
-    }
-  }
-
-  private func openContainer(_ state: inout ParserState, _ open: inout [OpenContainer]) -> Parsed? {
-    let range = state.currentToken.range
-    let container = OpenContainer(start: range.start, isObject: state.currentKind == .leftBrace)
-    state.advance() // consume { or [
-    guard state.depth < JsonParser.maxDepth else {
-      state.diagnostics.append(Diagnostic.error(
-        "Exceeded maximum nesting depth of \(JsonParser.maxDepth)",
-        at: range,
-        code: JsonDiagnosticCode.depthLimitExceeded.rawValue
-      ))
-      return (nil, nil)
-    }
-    state.depth += 1
-    if state.currentKind == (container.isObject ? .rightBrace : .rightBracket) {
-      return close(container, &state)
-    }
-    open.append(container)
+  /// Reads a string, number, `true`, `false` or `null`, or opens an object or array. Returns nil if its items come next, or if there is
+  /// no value here.
+  private func beginValue(_ state: inout ParserState, _ open: inout [OpenContainer]) -> Parsed? {
+    guard state.currentKind == .leftBrace || state.currentKind == .leftBracket else { return scalar(&state) }
+    let isObject = state.currentKind == .leftBrace
+    open.append(OpenContainer(start: state.currentToken.range.start, isObject: isObject))
+    if isObject { state.openObjects += 1 }
+    state.advance()
     return nil
   }
 
-  /// Reads the next item of the innermost container, up to the point where its value starts a container.
+  /// Reads the next item of the innermost object or array. If it has no value, an error node stands for it.
+  ///
+  /// - Returns: The value that ends here: that of the item, or the object or array itself. Nil if another item comes next.
   private func readItem(_ state: inout ParserState, _ open: inout [OpenContainer]) -> Parsed? {
-    let last = open.count - 1
-    let isObject = open[last].isObject
-    if isObject, !readKey(&state, &open[last]) { return (nil, nil) }
-    guard isValueStart(state.currentKind) else {
-      state.diagnostics.append(Diagnostic.error(
-        isObject ? "Expected value after ':'" : "Expected value in array",
-        at: state.currentToken.range,
-        code: JsonDiagnosticCode.expectedValue.rawValue
-      ))
-      return (nil, nil)
+    if state.isBracketOrEnd && !state.hasGap { return close(&state, &open) }
+    let first = state.first, isObject = open[open.count - 1].isObject
+    if !isObject || readKey(&state, &open[open.count - 1]) {
+      switch state.currentKind {
+      case .leftBrace, .leftBracket:
+        if open.count < JsonParser.maxDepth { return beginValue(&state, &open) }
+        state.report("Exceeded maximum nesting depth of \(JsonParser.maxDepth)", .depthLimitExceeded)
+      case .string, .number, .boolTrue, .boolFalse, .null: return scalar(&state)
+      default: state.expected(isObject ? "Expected value after ':'" : "Expected value in array", .expectedValue)
+      }
     }
-    return startValue(&state, &open)
+    state.skipItem()
+    open[open.count - 1].nodes.append(JsonASTNode(kind: .error, range: state.range(from: first)))
+    return endItem(&state, &open)
   }
 
-  /// Consumes the comma before another item. Returns `false` when the container ends here.
-  private func hasNextItem(_ state: inout ParserState, inObject isObject: Bool) -> Bool {
-    guard state.currentKind == .comma else { return false }
-    let comma = state.currentToken
+  /// Goes on behind an item. Returns the object or array if it ends here, and nil if another item comes next.
+  private func endItem(_ state: inout ParserState, _ open: inout [OpenContainer]) -> Parsed? {
+    if state.isBracketOrEnd { return close(&state, &open) }
+    let isObject = open[open.count - 1].isObject
+    guard state.currentKind == .comma else {
+      state.expected(isObject ? "Expected ',' or '}' after object member" : "Expected ',' or ']' after array element", .expectedComma)
+      return nil
+    }
+    let comma = state.currentToken.range
     state.advance()
-    guard state.currentKind == (isObject ? .rightBrace : .rightBracket) else { return true }
-    state.diagnostics.append(Diagnostic.warning(
-      isObject ? "Trailing comma in object" : "Trailing comma in array",
-      at: comma.range,
-      code: JsonDiagnosticCode.trailingComma.rawValue
-    ))
-    return false
+    guard state.currentKind == open[open.count - 1].closingBracket, !state.hasGap else { return nil }
+    state.hint(isObject ? "Trailing comma in object" : "Trailing comma in array", .trailingComma, at: comma)
+    return close(&state, &open)
   }
 
-  private func close(_ container: consuming OpenContainer, _ state: inout ParserState) -> Parsed {
-    let isObject = container.isObject
-    let end: SourcePosition
-    if state.currentKind == (isObject ? .rightBrace : .rightBracket) {
-      end = state.currentToken.range.end
-      state.advance()
-    } else {
-      end = state.currentToken.range.start
-      state.diagnostics.append(Diagnostic.error(
-        isObject ? "Expected '}' to close object" : "Expected ']' to close array",
-        at: state.currentToken.range,
-        code: (isObject ? JsonDiagnosticCode.expectedClosingBrace : .expectedClosingBracket).rawValue
-      ))
+  /// Ends the innermost object or array at a bracket, or at the end of the text.
+  private func close(_ state: inout ParserState, _ open: inout [OpenContainer]) -> Parsed {
+    let container = open.removeLast(), token = state.currentToken
+    if container.isObject { state.openObjects -= 1 }
+    if token.kind != container.closingBracket {
+      if container.isObject {
+        state.report("Expected '}' to close object", .expectedClosingBrace)
+      } else {
+        state.report("Expected ']' to close array", .expectedClosingBracket)
+      }
+      // A wrong bracket is meant for this one, if it does not end an object or array around it
+      let others = container.isObject ? open.count - state.openObjects : state.openObjects
+      if others > 0 { return container.finished(at: token.range.start) }
     }
-    state.depth -= 1
-    let range = SourceRange(start: container.start, end: end)
-    let node = JsonASTNode(kind: isObject ? .object : .array, range: range, children: container.nodes)
-    return (isObject ? .object(container.members) : .array(container.elements), node)
+    state.advance()
+    return container.finished(at: token.range.end)
   }
 
-  // MARK: - Keys
-
-  /// Reads a key and its colon. Returns `false`, after reporting why, when there is no usable key.
-  private func readKey(_ state: inout ParserState, _ container: inout OpenContainer) -> Bool {
-    guard state.currentKind == .string else {
-      handleNonStringKey(&state)
-      return false
-    }
+  /// Reads the key of a member and the colon behind it. Returns false if one of them is missing.
+  private func readKey(_ state: inout ParserState, _ object: inout OpenContainer) -> Bool {
     let key = state.currentToken
-    let name = key.stringValue ?? key.literal
-    state.advance() // consume key string
-
-    if !container.seenKeys.insert(name).inserted {
-      state.diagnostics.append(Diagnostic.warning(
-        "Duplicate key '\(name)'",
-        at: key.range,
-        code: JsonDiagnosticCode.duplicateKey.rawValue
-      ))
-    }
-    guard state.currentKind == .colon else {
-      state.diagnostics.append(Diagnostic.error(
-        "Expected ':' after object key",
-        at: state.currentToken.range,
-        code: JsonDiagnosticCode.expectedColon.rawValue
-      ))
-      skipToRecovery(&state)
+    switch key.kind {
+    case .string: break
+    case .number, .boolTrue, .boolFalse, .null:
+      state.expected("Object key must be a string, found '\(key.literal)'", .nonStringKey)
+      return false
+    default:
+      state.expected("Expected string key in object", .expectedValue)
       return false
     }
-    state.advance() // consume :
-    container.key = (name, key.range.start)
+    state.advance()
+    guard state.currentKind == .colon else {
+      state.expected("Expected ':' after object key", .expectedColon)
+      return false
+    }
+    state.advance()
+    object.key = (key.stringValue ?? key.literal, key.range)
     return true
   }
 
-  private func handleNonStringKey(_ state: inout ParserState) {
-    if state.currentKind == .number || state.currentKind == .boolTrue
-      || state.currentKind == .boolFalse || state.currentKind == .null {
-      state.diagnostics.append(Diagnostic.error(
-        "Object key must be a string, found '\(state.currentToken.literal)'",
-        at: state.currentToken.range,
-        code: JsonDiagnosticCode.nonStringKey.rawValue
-      ))
-      skipToRecovery(&state)
-      return
-    }
-    // Missing value / unexpected token in member position
-    if state.currentKind != .rightBrace && state.currentKind != .eof {
-      state.diagnostics.append(Diagnostic.error(
-        "Expected string key in object",
-        at: state.currentToken.range,
-        code: JsonDiagnosticCode.expectedValue.rawValue
-      ))
-      skipToRecovery(&state)
-    }
-  }
+  // MARK: - Strings, Numbers and Words
 
-  // MARK: - Primitives
-
-  func parseString(
-    _ state: inout ParserState
-  ) -> (JsonValue?, JsonASTNode?) {
-    let token = state.currentToken
+  /// Reads a value that is no object or array. Returns nil if there is none.
+  private func scalar(_ state: inout ParserState) -> Parsed? {
+    let token = state.currentToken, value: JsonValue, kind: JsonASTNodeKind
+    switch token.kind {
+    case .string: (value, kind) = (.string(token.stringValue ?? token.literal), .string)
+    case .number: (value, kind) = (.number(number(token, &state)), .number)
+    case .boolTrue, .boolFalse: (value, kind) = (.bool(token.kind == .boolTrue), .bool)
+    case .null: (value, kind) = (.null, .null)
+    default: return nil
+    }
     state.advance()
-    let value = token.stringValue ?? token.literal
-    let ast = JsonASTNode(kind: .string, range: token.range)
-    return (.string(value), ast)
+    return (value, JsonASTNode(kind: kind, range: token.range))
   }
 
-  func parseNumber(
-    _ state: inout ParserState
-  ) -> (JsonValue?, JsonASTNode?) {
-    let token = state.currentToken
-    state.advance()
-    let literal = token.literal
-    let doubleValue = Double(literal) ?? 0.0
-
-    // Precision loss checks (P-18)
-    checkPrecisionLoss(
-      literal: literal, doubleValue: doubleValue,
-      range: token.range, state: &state
-    )
-
-    let ast = JsonASTNode(kind: .number, range: token.range)
-    return (.number(doubleValue), ast)
-  }
-
-  func parseBool(
-    _ state: inout ParserState, value: Bool
-  ) -> (JsonValue?, JsonASTNode?) {
-    let token = state.currentToken
-    state.advance()
-    let ast = JsonASTNode(kind: .bool, range: token.range)
-    return (.bool(value), ast)
-  }
-
-  func parseNull(
-    _ state: inout ParserState
-  ) -> (JsonValue?, JsonASTNode?) {
-    let token = state.currentToken
-    state.advance()
-    let ast = JsonASTNode(kind: .null, range: token.range)
-    return (.null, ast)
-  }
-
-  // MARK: - Precision Loss
-
-  private func checkPrecisionLoss(
-    literal: String, doubleValue: Double,
-    range: SourceRange, state: inout ParserState
-  ) {
-    // Check overflow
-    if doubleValue == .infinity || doubleValue == -.infinity {
-      state.diagnostics.append(Diagnostic.info(
-        "Number '\(literal)' loses precision when stored as Double (overflow)",
-        at: range,
-        code: JsonDiagnosticCode.precisionLoss.rawValue
-      ))
-      return
+  /// The value of a number. If it is too large or too small for a Double, this is said.
+  private func number(_ token: JsonToken, _ state: inout ParserState) -> Double {
+    let number = Double(token.literal) ?? 0
+    let isTooSmall = number == 0 && token.literal.prefix { $0 != "e" && $0 != "E" }.contains { ("1"..."9").contains($0) }
+    if number.isInfinite || isTooSmall {
+      let reason = isTooSmall ? "underflow" : "overflow"
+      state.hint("Number '\(token.literal)' loses precision when stored as Double (\(reason))", .precisionLoss, at: token.range, severity: .info)
     }
-
-    // Check underflow - result is 0 but literal is not a zero representation
-    if doubleValue == 0.0 && !isZeroLiteral(literal) {
-      state.diagnostics.append(Diagnostic.info(
-        "Number '\(literal)' loses precision when stored as Double (underflow)",
-        at: range,
-        code: JsonDiagnosticCode.precisionLoss.rawValue
-      ))
-    }
-  }
-
-  private func isZeroLiteral(_ literal: String) -> Bool {
-    // Strip leading minus if present
-    var stripped = literal
-    if stripped.hasPrefix("-") {
-      stripped = String(stripped.dropFirst())
-    }
-    // Remove exponent part
-    if let eIndex = stripped.firstIndex(where: { $0 == "e" || $0 == "E" }) {
-      stripped = String(stripped[stripped.startIndex..<eIndex])
-    }
-    // All characters should be '0' or '.'
-    return stripped.allSatisfy { $0 == "0" || $0 == "." }
-      && stripped.contains("0")
-  }
-
-  // MARK: - Helpers
-
-  func isValueStart(_ kind: JsonTokenKind) -> Bool {
-    switch kind {
-    case .leftBrace, .leftBracket, .string, .number,
-      .boolTrue, .boolFalse, .null:
-      return true
-    default:
-      return false
-    }
-  }
-
-  func skipToRecovery(_ state: inout ParserState) {
-    while state.currentKind != .comma
-      && state.currentKind != .rightBrace
-      && state.currentKind != .rightBracket
-      && state.currentKind != .eof {
-      state.advance()
-    }
+    return number
   }
 }

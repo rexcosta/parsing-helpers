@@ -15,45 +15,15 @@ public struct JsonParser: ParserProtocol, Sendable {
     let tokens = lexer.tokenize()
     var state = ParserState(tokens: tokens, diagnostics: lexer.diagnostics)
 
-    // Empty input check
-    if state.currentKind == .eof {
-      state.diagnostics.append(Diagnostic.error(
-        "Empty input",
-        at: state.currentToken.range,
-        code: JsonDiagnosticCode.emptyInput.rawValue
-      ))
-      return JsonParseResult(value: nil, ast: nil, tokens: tokens, diagnostics: state.diagnostics)
+    let parsed = parseValue(&state)
+    if parsed != nil {
+      if state.currentKind != .eof { state.expected("Unexpected content after top-level value", .trailingContent) }
+    } else if state.currentKind == .eof {
+      state.expected("Empty input", .emptyInput)
+    } else {
+      state.expected("Unexpected token '\(state.currentToken.literal)'", .expectedValue)
     }
-
-    // Check for unexpected first token
-    switch state.currentKind {
-    case .rightBrace, .rightBracket, .comma, .colon:
-      state.diagnostics.append(Diagnostic.error(
-        "Unexpected token '\(state.currentToken.literal)'",
-        at: state.currentToken.range,
-        code: JsonDiagnosticCode.expectedValue.rawValue
-      ))
-      return JsonParseResult(
-        value: nil, ast: nil, tokens: tokens, diagnostics: state.diagnostics
-      )
-    default:
-      break
-    }
-
-    let (value, ast) = parseValue(&state)
-
-    // Check for trailing content
-    if state.currentKind != .eof {
-      state.diagnostics.append(Diagnostic.error(
-        "Unexpected content after top-level value",
-        at: state.currentToken.range,
-        code: JsonDiagnosticCode.trailingContent.rawValue
-      ))
-    }
-
-    return JsonParseResult(
-      value: value, ast: ast, tokens: tokens, diagnostics: state.diagnostics
-    )
+    return JsonParseResult(value: parsed?.value, ast: parsed?.node, tokens: tokens, diagnostics: state.diagnostics)
   }
 
   public func tokenize(_ source: String) -> [JsonToken] {
@@ -63,32 +33,8 @@ public struct JsonParser: ParserProtocol, Sendable {
 
   // MARK: - File-based convenience
 
+  /// Reads a file. JSON is always UTF-8 (RFC 8259, 8.1), so a file in UTF-16 or UTF-32 throws `SourceFileError.invalidEncoding`.
   public func parseFile(at url: URL) throws -> JsonParseResult {
-    let reader = SourceFileReader()
-    let source = try reader.read(at: url)
-    return parse(source)
-  }
-}
-
-// MARK: - Parser State
-
-struct ParserState {
-  let tokens: [JsonToken]
-  var position: Int = 0
-  var depth: Int = 0
-  var diagnostics: DiagnosticCollection
-
-  var currentToken: JsonToken {
-    tokens[position]
-  }
-
-  var currentKind: JsonTokenKind {
-    tokens[position].kind
-  }
-
-  mutating func advance() {
-    if position < tokens.count - 1 {
-      position += 1
-    }
+    parse(try SourceFileReader().read(at: url, encoding: .utf8))
   }
 }

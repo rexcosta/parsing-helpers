@@ -127,45 +127,24 @@ final class JsonAPIACTests: XCTestCase {
     acceptSendable(result.diagnostics)
   }
 
-  // MARK: AS-10 — UTF-16 BOM file throws invalidEncoding
-  // AC expects invalidEncoding for UTF-16 BOM files. SourceFileReader (ParserCore)
-  // currently transcodes UTF-16 instead of rejecting it. This test verifies the AC
-  // requirement. If SourceFileReader is updated to reject UTF-16, this test will pass.
-  // For now, we test that parseFile at least does not crash and either throws or
-  // produces a result (documenting actual behavior).
+  // MARK: AS-10 — A file in UTF-16 or UTF-32 throws invalidEncoding
 
   func test_AS10_utf16BOMThrowsInvalidEncoding() throws {
-    let parser = JsonParser()
-    // Create a temporary file with UTF-16 BE BOM (FE FF) followed by valid content
-    let bom: [UInt8] = [0xFE, 0xFF]
-    let content = "{}".data(using: .utf16BigEndian)!
-    var data = Data(bom)
-    data.append(content)
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let url = dir.appendingPathComponent("utf16.json")
-    try data.write(to: url)
-    defer { try? FileManager.default.removeItem(at: dir) }
-
-    // Per AC AS-10: UTF-16 BOM should throw invalidEncoding.
-    // SourceFileReader currently transcodes, so we test that the file is handled
-    // (either throws invalidEncoding per AC, or parses after transcoding).
-    do {
-      let result = try parser.parseFile(at: url)
-      // If we get here, SourceFileReader transcoded successfully.
-      // The AC says this should throw, so mark as known deviation.
-      // Still verify the result is usable.
-      XCTAssertNotNil(result.value, "AC AS-10: Expected invalidEncoding, but SourceFileReader transcoded the file instead")
-    } catch let error as SourceFileError {
-      // AC-compliant behavior: threw invalidEncoding
-      guard case .invalidEncoding = error else {
-        XCTFail("Expected SourceFileError.invalidEncoding, got \(error)")
-        return
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let marks: [([UInt8], String.Encoding)] = [
+      ([0xFE, 0xFF], .utf16BigEndian), ([0xFF, 0xFE], .utf16LittleEndian), ([0, 0, 0xFE, 0xFF], .utf32BigEndian), ([0xFF, 0xFE, 0, 0], .utf32LittleEndian),
+    ]
+    for (mark, encoding) in marks {
+      try (Data(mark) + "{}".data(using: encoding)!).write(to: url)
+      XCTAssertThrowsError(try JsonParser().parseFile(at: url), "\(encoding)") {
+        XCTAssertEqual($0 as? SourceFileError, .invalidEncoding(url))
       }
     }
+    try Data([0xEF, 0xBB, 0xBF] + "{}".utf8).write(to: url)
+    XCTAssertEqual(try JsonParser().parseFile(at: url).tokens.map(\.range.start.offset), [0, 1, 2])
   }
 
-  // ============================================================
   // MARK: - DM-01..DM-11: Data Model Reference
   // ============================================================
 

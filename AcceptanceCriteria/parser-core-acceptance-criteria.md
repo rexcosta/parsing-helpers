@@ -147,9 +147,9 @@ ParserCore provides the common infrastructure that every parser in this workspac
 | ID | Expected Behavior |
 |----|-------------------|
 | AC-FIL-001 | `SourceFileReader` is a struct that reads file content from disk |
-| AC-FIL-002 | `read(at url: URL) throws -> String` reads a file URL and returns its content as a UTF-8 string |
+| AC-FIL-002 | `read(at url: URL, encoding: String.Encoding? = nil) throws -> String` reads a file URL and returns its content. Without an `encoding`, a file without a BOM is read as UTF-8 |
 | AC-FIL-003 | Attempting to read a non-existent file throws `SourceFileError.fileNotFound(URL)` |
-| AC-FIL-004 | Attempting to read a file with invalid UTF-8 encoding throws `SourceFileError.invalidEncoding(URL)` |
+| AC-FIL-004 | Attempting to read a file whose bytes do not fit to the encoding throws `SourceFileError.invalidEncoding(URL)` |
 | AC-FIL-005 | A UTF-8 BOM (`EF BB BF`) at the start of the file is silently stripped before returning the string |
 | AC-FIL-006 | `SourceFileError` is an enum with cases `.fileNotFound(URL)`, `.invalidEncoding(URL)`, and `.permissionDenied(URL)` |
 | AC-FIL-007 | `SourceFileError` conforms to `Error`, `Sendable`, `Equatable`, and `Codable` |
@@ -157,6 +157,8 @@ ParserCore provides the common infrastructure that every parser in this workspac
 | AC-FIL-009 | A file containing only a UTF-8 BOM returns an empty string `""` |
 | AC-FIL-010 | `SourceFileReader` conforms to `Sendable` |
 | AC-FIL-011 | Attempting to read a file without read permission throws `SourceFileError.permissionDenied(URL)` |
+| AC-FIL-012 | Without an `encoding`, a BOM of UTF-16 (`FF FE`, `FE FF`) or UTF-32 (`FF FE 00 00`, `00 00 FE FF`) names the encoding of the file. The BOM is no part of the returned string |
+| AC-FIL-013 | With an `encoding`, the file is read in this encoding, whatever its first bytes are. Only a BOM of this same encoding is left out. A parser whose format allows only UTF-8, such as `JsonParser`, passes `.utf8` |
 
 ---
 
@@ -168,7 +170,7 @@ ParserCore provides the common infrastructure that every parser in this workspac
 | AC-STR-002 | `StreamableParserProtocol` requires `func parseStream(_ source: String) -> AsyncStream<StreamElement>` |
 | AC-STR-003 | `parse(_:)` and `parseStream(_:)` produce the same logical sequence of elements for identical input |
 | AC-STR-004 | `parseStream(_:)` yields each element individually as it is fully parsed, then finishes the stream |
-| AC-STR-005 | Stream implementations call `Task.yield()` at least once per 1,000 yielded elements to cooperate with structured concurrency |
+| AC-STR-005 | Stream implementations make each element only when it is asked for, or call `Task.yield()` at least once per 1,000 yielded elements to cooperate with structured concurrency |
 | AC-STR-006 | Stream cancellation is respected — if the consuming task is cancelled, the stream terminates without completing all work |
 | AC-STR-007 | `StreamableParserProtocol` requires an associated `StreamElement` type that can carry diagnostics alongside parsed data — each yielded element may include diagnostics relevant to that element |
 | AC-STR-008 | Diagnostics encountered before the first element is yielded (e.g., BOM detection, encoding issues) are attached to the first yielded element |
@@ -366,7 +368,7 @@ public enum SourceFileError: Error, Sendable, Equatable, Codable {
 
 public struct SourceFileReader: Sendable {
     public init()
-    public func read(at url: URL) throws -> String
+    public func read(at url: URL, encoding: String.Encoding? = nil) throws -> String
 }
 
 // MARK: - Source Utilities
@@ -415,5 +417,5 @@ Each parser currently defines its own `SourceRange`, `Diagnostic`, `Severity`, `
 | GAP-001 | **No incremental/edit-aware source tracking** — `SourceRange` references static input; no support for mapping ranges after edits | IDE consumers needing incremental updates must manage range translation externally |
 | GAP-002 | **No source-map output** — No API to produce V3 source maps from `SourceRange` data | Downstream source-map generation must be built by consumers |
 | GAP-003 | **No diagnostic formatting** — No built-in pretty-printer for diagnostics with source-line context and carets | Consumers must build their own diagnostic renderer using `SourceLineIndex` |
-| GAP-004 | **No encoding transcoding** — `SourceFileReader` rejects non-UTF-8 files; no transcoding from UTF-16/UTF-32 | Parsers needing broader encoding support (e.g., CsvParser) must handle transcoding at their own layer |
+| GAP-004 | **No guessing of encodings** — Without a BOM and without an `encoding`, `SourceFileReader` takes every file for UTF-8. A UTF-16 file without a BOM throws `invalidEncoding`, or gives a text with null characters | Consumers who know the encoding pass it to `read(at:encoding:)`, or to `CsvConfiguration` |
 | GAP-005 | **No visitor/walker protocol** — AST traversal patterns are left to each parser since AST structures are format-specific | Each parser defines its own visitor pattern independently |

@@ -1,4 +1,5 @@
 import Foundation
+import ParserCore
 
 public struct CsvConfiguration: Sendable, Equatable {
   /// Field separator character. `nil` enables auto-detection with comma as fallback.
@@ -78,6 +79,23 @@ public struct CsvConfiguration: Sendable, Equatable {
     self.encoding = encoding
     self.maxFieldSize = maxFieldSize
     self.schema = schema
+  }
+}
+
+extension CsvConfiguration {
+  /// Why no text can be read like this, or nil if one can. With such a configuration there are no rows. A document has this
+  /// message among its diagnostics, but a stream has no place for it.
+  public var problem: Diagnostic? {
+    let lineBreaks: [Character] = ["\n", "\r", "\r\n"]
+    var message: String?
+    if let delimiter, delimiter == quoteCharacter {
+      message = "Delimiter and quote character cannot be the same character '\(delimiter)'"
+    } else if let delimiter, lineBreaks.contains(delimiter) {
+      message = "A line break cannot be the delimiter"
+    } else if lineBreaks.contains(quoteCharacter) {
+      message = "A line break cannot be the quote character"
+    }
+    return message.map { .error($0, at: .empty, code: CsvDiagnosticCode.invalidConfiguration.rawValue) }
   }
 }
 
