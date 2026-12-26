@@ -161,6 +161,7 @@ ParserCore provides the common infrastructure that every parser in this workspac
 | AC-FIL-013 | With an `encoding`, the file is read in this encoding, whatever its first bytes are. Only a BOM of this same encoding is left out. A parser whose format allows only UTF-8, such as `JsonParser`, passes `.utf8` |
 | AC-FIL-014 | Attempting to read what is there but cannot be read, such as a folder, throws `SourceFileError.readFailed(URL)`. Every `parseFile(at:)` and `parseFileStream(at:)` passes on this error and all the others |
 | AC-FIL-015 | A URL that is no file URL (`https://…`, or one without a scheme) names no file: it throws `SourceFileError.fileNotFound(URL)`, also if there is a file with its path. Nothing is read, neither from disk nor from the network |
+| AC-FIL-016 | The returned string is stored as UTF-8 (`isContiguousUTF8`), whatever the encoding of the file is. Foundation gives some texts stored as UTF-16, where the way to a byte goes through all characters before it |
 
 ---
 

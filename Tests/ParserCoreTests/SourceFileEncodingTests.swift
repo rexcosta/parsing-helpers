@@ -39,6 +39,14 @@ struct SourceFileEncodingTests {
     #expect(try read(bytes, encoding) == text)
   }
 
+  @Test("AC-FIL-016: the text is stored as UTF-8, whatever the encoding of the file is", arguments: marks.map(\.encoding) + [.isoLatin1, .windowsCP1252])
+  func storedAsUTF8(encoding: String.Encoding) throws {
+    let text = String(repeating: "Größe\r\n", count: 100)
+    let read = try read(#require(text.data(using: encoding)), encoding)
+    #expect(read == text)
+    #expect(read.isContiguousUTF8)
+  }
+
   @Test("AC-FIL-004: bytes that do not fit to the encoding cannot be read", arguments: [
     (nil, [0x47, 0xF6]), (.utf8, [0xFF, 0xFE, 0x41, 0]), (.ascii, [0xC3, 0xB6]), (.utf32BigEndian, [1, 2, 3, 4]), (nil, [0xFF, 0xFE, 0, 0xD8]),
   ] as [(String.Encoding?, [UInt8])])

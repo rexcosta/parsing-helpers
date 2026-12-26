@@ -12,13 +12,14 @@ public struct SourceFileReader: Sendable {
   /// Reads a whole file.
   ///
   /// - Parameter encoding: How the bytes are read. Nil means as the byte order mark says, or as UTF-8 without one.
-  /// - Returns: The text without the byte order mark of its encoding.
+  /// - Returns: The text without the byte order mark of its encoding. It is stored as UTF-8, whatever the encoding of the file is.
   public func read(at url: URL, encoding: String.Encoding? = nil) throws -> String {
     try check(url)
     guard let data = try? Data(contentsOf: url) else { throw SourceFileError.readFailed(url) }
     let mark = Self.marks.first { data.starts(with: $0.bytes) && $0.encoding == encoding ?? $0.encoding }
     let bytes = Data(data.dropFirst(mark?.bytes.count ?? 0))
-    guard let text = String(data: bytes, encoding: encoding ?? mark?.encoding ?? .utf8) else { throw SourceFileError.invalidEncoding(url) }
+    guard var text = String(data: bytes, encoding: encoding ?? mark?.encoding ?? .utf8) else { throw SourceFileError.invalidEncoding(url) }
+    text.makeContiguousUTF8() // Foundation stores some as UTF-16, and there the way to a byte is long
     return text
   }
 
