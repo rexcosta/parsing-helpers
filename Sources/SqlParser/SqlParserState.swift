@@ -334,9 +334,8 @@ struct SqlParserState {
     case "START": isWord("TRANSACTION", at: offset + 1)
     case "DROP": !isWord("STORAGE", at: offset + 1)
     case "SAVE": isTransact && (isWord("TRAN", at: offset + 1) || isWord("TRANSACTION", at: offset + 1))
-    case "SET": // but not `ON DELETE SET NULL`, `ALTER COLUMN a SET DEFAULT 1` and `ALTER INDEX a ON b SET (c = 1)`
-      !["NOT", "NULL"].contains(self.word(at: offset + 1)) && kind(at: offset + 1) != .leftParen
-        && (!isWord("DEFAULT", at: offset + 1) || isWord("ROLE", at: offset + 2))
+    case "SET": // but not `ON DELETE SET NULL` and `ALTER COLUMN a SET DEFAULT 1`
+      !["NOT", "NULL"].contains(self.word(at: offset + 1)) && (!isWord("DEFAULT", at: offset + 1) || isWord("ROLE", at: offset + 2))
     case "RELEASE": isName(at: offset + 1)
     case "BEGIN": isTransact || !isBlockWord(at: offset) // In the others, a block is always a part of a program.
     case "ABORT": false

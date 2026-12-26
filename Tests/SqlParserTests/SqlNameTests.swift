@@ -118,7 +118,9 @@ struct SqlNameTests {
   ])
   func reservedWords(source: String, tree: String, mistake: String) {
     #expect(mistakes(source) == [mistake])
-    #expect(read(source) == "\(tree) !! \(mistake)")
+    for dialect in [SqlDialect.ansi, .mysql, .sqlite, .sqlServer, .oracle] { // `SELECT FROM t` is a query in PostgreSQL.
+      #expect(read(source, dialect) == "\(tree) !! \(mistake)", "\(dialect)")
+    }
   }
 
   @Test("AC 3.1: a statement without the name that it needs", arguments: [

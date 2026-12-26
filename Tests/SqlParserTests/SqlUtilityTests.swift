@@ -148,6 +148,8 @@ struct SqlUtilityTests {
     (.mysql, "EXECUTE IMMEDIATE 'x' USING 1", "EXECUTE IMMEDIATE 'x' USING 1"),
     (.postgresql, "EXECUTE p (1, 'a'); EXECUTE p", "CALL p(1, 'a'); CALL p()"),
     (.oracle, "CALL f(1) INTO :x; EXEC :rc := a.f(2)", "CALL f(1) INTO :x; SET :rc := A.F(2)"),
+    (.oracle, "EXECUTE IMMEDIATE 'x' || a INTO b, c USING d, 2; EXECUTE IMMEDIATE a INTO b; EXECUTE IMMEDIATE a",
+      "EXECUTE IMMEDIATE {'x' || a} INTO b, c USING d, 2; EXECUTE IMMEDIATE a INTO b; EXECUTE IMMEDIATE a"),
     (.sqlServer, "EXEC ('a ?', 1) AT b", "EXECUTE IMMEDIATE 'a ?' USING 1"),
     (.sqlServer, "sp_rename 'a.b', 'c'\nGO\nsys.sp_addrolemember @rolename = N'a', @membername = b\nSELECT 1\nGO\nmaster..XP_MSVER\nGO 2\nsp_who2",
       "CALL sp_rename('a.b', 'c'); CALL sys.sp_addrolemember({:rolename = 'a'}, {:membername = b}); SELECT 1; CALL master..XP_MSVER(); CALL sp_who2()"),
