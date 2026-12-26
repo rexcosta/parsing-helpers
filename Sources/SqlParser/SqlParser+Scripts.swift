@@ -275,7 +275,7 @@ extension SqlParserState {
   private func isBlockPlace(at offset: Int) -> Bool {
     guard offset > 0 else { return true }
     if case .otherOperator(let sign) = kind(at: offset - 1) { return sign == ":" || sign == ">>" }
-    if isWord("UPDATE", at: offset - 1) { return offset > 1 && isWord("FOR", at: offset - 2) }
+    if isWord("UPDATE", at: offset - 1) { return endsLock(at: offset - 1) }
     return isStatementEnd(at: offset - 1) || ["ALL", "ON"].contains(word(at: offset - 1)) || isBehindOperand(at: offset)
   }
 

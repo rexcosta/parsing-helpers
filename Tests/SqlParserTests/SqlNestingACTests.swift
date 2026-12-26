@@ -53,6 +53,7 @@ struct SqlNestingACTests {
     ("", "(", "SELECT 1", ")"),
     ("", "WITH a AS (", "SELECT 1", ") SELECT 1"),
     ("SELECT 1 LIMIT ", "(SELECT 1 LIMIT ", "1", ")"),
+    ("SELECT 1 FOR UPDATE WAIT ", "(SELECT 1 FOR UPDATE WAIT ", "1", ")"),
     ("", "EXPLAIN ", "SELECT 1", ""),
   ]
 

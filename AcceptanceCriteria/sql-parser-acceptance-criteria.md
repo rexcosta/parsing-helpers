@@ -111,7 +111,7 @@ The lexer MUST produce tokens of the following categories:
 - Hints to the optimizer are read, but are not in the tree: `WITH (NOLOCK)`, `USE INDEX (a)`, `INDEXED BY a`, `INNER HASH JOIN`, `SQL_NO_CACHE`, `OPTION (RECOMPILE)`, `AS MATERIALIZED (...)`, and `ONLY` in front of a table (ANSI, PG)
 - `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` (with `ASC`/`DESC`/`NULLS FIRST`/`NULLS LAST`)
 - `LIMIT`/`OFFSET` (MySQL, PG, SQLite) in any order, `LIMIT 5, 10` with the offset first, `FETCH FIRST ... ROWS ONLY` (ANSI, Oracle, SQL Server), `TOP`. All of them give the same `limit` and `offset`; `PERCENT` and `WITH TIES` give a flag each
-- `UNION`, `INTERSECT`, `EXCEPT`, `MINUS` (with `ALL`/`DISTINCT`). The operations of a chain are in the order of the text, also where `INTERSECT` binds more. Each part can stand in parentheses: `(SELECT a ORDER BY b LIMIT 1) UNION (SELECT c)`. An order or a limit without them belongs to the whole chain, so before a `UNION` it is an error. In the tree, it is at the last query
+- `UNION`, `INTERSECT`, `EXCEPT`, `MINUS` (with `ALL`/`DISTINCT`). The operations of a chain are in the order of the text, also where `INTERSECT` binds more. Each part can stand in parentheses: `(SELECT a ORDER BY b LIMIT 1) UNION (SELECT c)`. An order, a limit or a lock (AC 2.7) without them belongs to the whole chain, so before a `UNION` it is an error. In the tree, it is at the last query
 - `VALUES (1, 2), (3, 4)` is a query: as a statement, in `FROM`, in `WITH` and in a chain. In MySQL it is `VALUES ROW(1, 2)`, because `VALUES(a)` is a function there
 - `INSERT INTO ...` with `VALUES`, a query, `DEFAULT VALUES`, or `EXEC` (SQL Server). `INSERT INTO a SET b = 1` (MySQL) gives the same tree as `INSERT INTO a (b) VALUES (1)`. MySQL and SQL Server need no `INTO`
 - What to do with a row that is there already: `ON CONFLICT (a) DO UPDATE SET ...` or `DO NOTHING` (PostgreSQL, SQLite) and `ON DUPLICATE KEY UPDATE ...` (MySQL) are the `conflicts` of the `InsertNode`. `INSERT OR IGNORE`, `UPDATE OR REPLACE` (SQLite) and `INSERT IGNORE` (MySQL) are the `orAction` of the node. `REPLACE INTO` is the same as `INSERT OR REPLACE INTO`
@@ -169,7 +169,7 @@ These statements give no error. The tree has each of them as its tokens (`.raw`)
 - A block of Oracle: `DECLARE ... BEGIN ... END;` is one statement
 - In SQL Server, `DECLARE`, `PRINT`, `RAISERROR`, `THROW`, `RETURN`, `GOTO`, `name:`, and each part of the control flow: `IF a = 1`, `ELSE`, `WHILE a = 1`, `BEGIN`, `END`, `BEGIN TRY`. What stands between these is read, and is in the list as all other statements: `IF @a = 1 SELECT 2` has two. In a script of ANSI this is so too
 
-> **Locking clauses (`FOR UPDATE` / `FOR SHARE` / `FOR NO KEY UPDATE` / `FOR KEY SHARE`)** are deferred to P2. The parser emits `ErrorNode` if encountered in P1.
+> **Locking clauses (`FOR UPDATE` / `FOR SHARE` / `FOR NO KEY UPDATE` / `FOR KEY SHARE`)** are the `locks` of a query: AC 2.7. Behind an `UPDATE` or a `DELETE` they give an `ErrorNode`.
 
 ### AC 2.2 — Expression Parsing
 - Binary expressions: arithmetic, comparison, logical, string concat, with correct precedence and associativity
@@ -267,6 +267,23 @@ public enum DataType: Sendable, Equatable {
 - In the place of a table there can also be a variable (`@rows`, SQL Server) or a parameter (`:rows`). The name of a table can lie in another database (`users@remote`, Oracle)
 - Some words have a meaning in one dialect only: `PRIOR` and `CONNECT_BY_ROOT` before a value (Oracle), `BINARY` before a value, `HIGH_PRIORITY` and `SQL_CACHE` behind `SELECT` (MySQL), and `(NOLOCK)` (SQL Server). In ANSI they have it too. In the others they are names
 
+### AC 2.7 — Locking Clauses
+- What locks the rows that a query finds is in the `locks` of its `SelectNode`, in the order of the text. Each `SqlRowLock` has a strength (`FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, `FOR KEY SHARE`), the names behind `OF`, and what to do with rows that are locked already (`NOWAIT`, `SKIP LOCKED`, `WAIT 5`). `LOCK IN SHARE MODE` is the same as `FOR SHARE`. The `locks` of a query that locks nothing are nil, and are not in its JSON
+- Every dialect reads all of them, as it does with a `LIMIT`. This is what the databases know:
+
+| Database | Clauses |
+|---|---|
+| PostgreSQL | All four with `OF table, ...` and `NOWAIT` or `SKIP LOCKED`, more than one in a row, before or behind the limit |
+| MySQL | `FOR UPDATE` and `FOR SHARE` with the same endings, and `LOCK IN SHARE MODE`, before or behind an `INTO`. In MariaDB, `FOR UPDATE` and `LOCK IN SHARE MODE` with `NOWAIT`, `SKIP LOCKED` or `WAIT 5` |
+| Oracle | `FOR UPDATE` with `OF column, ...` and `NOWAIT`, `SKIP LOCKED`, `WAIT 5` or `WAIT 5 MILLISECONDS` |
+| ANSI, SQL Server | `FOR UPDATE OF column, ...` in a `DECLARE CURSOR` only. That statement has no node: AC 2.1 |
+| SQLite | None |
+
+- A query in parentheses, in `FROM`, in `WITH`, behind `INSERT INTO a`, `CREATE TABLE a AS`, `CREATE VIEW a AS` or `EXPLAIN` can have locks too. Behind a chain, a lock belongs to the whole of it and is at the last query, as an order is
+- `FOR XML`, `FOR JSON`, the `FOR` between arguments (`SUBSTRING((SELECT a) FOR share)`), `ON DUPLICATE KEY UPDATE`, and the `FOR UPDATE` of a policy or a trigger are no locks
+- The words of a lock are names wherever they were: `SELECT a share FROM t lock`. Only what begins a lock is no alias without an `AS`: `FROM t FOR UPDATE`, `FROM t LOCK IN SHARE MODE`. Behind `OF`, `nowait` is a name too, but not in Oracle, which reserves it
+- A mistake gives one message and leaves the lock in the tree: a word that is missing (`FOR NO UPDATE`), `OF` without a name, more than one of `NOWAIT`, `WAIT` and `SKIP LOCKED` (the first one counts). `FOR` with nothing behind it is left out. The messages say what the dialect knows: `'UPDATE' or 'SHARE'`, but in Oracle only `'UPDATE'`, and in SQL Server `'XML' or 'JSON'`
+
 ---
 
 ## 4. Error Recovery
@@ -283,7 +300,7 @@ public enum DataType: Sendable, Equatable {
 - The parser MUST continue parsing after encountering an error (statement-level recovery at minimum — skip to next `;` or keyword boundary)
 
 **Statement Boundary Keywords for Error Recovery (panic-mode recovery sync points):**
-Each word that a statement of AC 2.1 can begin with, `;`, the separators of AC 2.5, and EOF. Such a word begins no statement behind a comma, or behind a word that goes with it: `ON DELETE`, `FOR UPDATE`, `UNION ALL SELECT`. (In T-SQL, a line can end with `SET a ON`, so a statement can begin in the next one.) `CALL`, `DESC`, `EXEC`, `EXECUTE`, `RELEASE`, `SET`, `SHOW`, `START`, `USE` and `WITH` often stand inside of other statements. They begin one only at the beginning of a line. Behind a complete statement, this is so for `DESC`, `START` and `WITH` only: `SELECT 1 EXEC a` has two statements. `SET NULL`, `SET NOT NULL`, `SET DEFAULT 1` and `SET (a = 1)` never begin one.
+Each word that a statement of AC 2.1 can begin with, `;`, the separators of AC 2.5, and EOF. Such a word begins no statement behind a comma, or behind a word that goes with it: `ON DELETE`, `FOR UPDATE`, `FOR NO KEY UPDATE`, `UNION ALL SELECT`. (In T-SQL, a line can end with `SET a ON`, so a statement can begin in the next one.) `CALL`, `DESC`, `EXEC`, `EXECUTE`, `RELEASE`, `SET`, `SHOW`, `START`, `USE` and `WITH` often stand inside of other statements. They begin one only at the beginning of a line. Behind a complete statement, this is so for `DESC`, `START` and `WITH` only: `SELECT 1 EXEC a` has two statements. `SET NULL`, `SET NOT NULL`, `SET DEFAULT 1` and `SET (a = 1)` never begin one.
 
 T-SQL needs no `;`, so its statements can follow each other in one line, in ANSI too: `PRINT 'a' SET @b = 1`, `SELECT 1 (SELECT 2)`. Behind one of them, `EXEC`, `EXECUTE`, `SET` and `USE` begin a statement in the middle of a line too, but not the `SET b = 1` of an `UPDATE`, the right `EXECUTE ON a`, and `(EXECUTE AS a)`. All other statements without a node go on to a `;`, or to a line that begins with such a word.
 
@@ -351,11 +368,11 @@ public struct ErrorNode: Sendable, Equatable {
 - Dialect change is allowed ONLY before the first call to `parse()` or `tokenize()`. Once tokenization has begun, the dialect is locked. "Without re-instantiation" means the parser object's `.dialect` property can be mutated between parse calls, not mid-parse.
 
 ### AC 4.2 — Dialect-Specific Syntax Examples
-- **MySQL**: `` `backtick` `` identifiers, `LIMIT ... OFFSET`, `LIMIT 5, 10`, `INSERT ... ON DUPLICATE KEY UPDATE`, `GROUP_CONCAT`, `SHOW TABLES`, `USE database`, `XOR`, `DIV`, `REGEXP`, `MATCH ... AGAINST`, `@a := 1`, `_utf8mb4'text'`, `DELIMITER`, `/*!50001 ... */`, users with a host (`'a'@'localhost'`)
-- **PostgreSQL**: `DISTINCT ON (a)`, `SELECT` without a column (`EXISTS (SELECT FROM t)`), `::` casting, `$$` dollar quoting, `RETURNING`, `ON CONFLICT DO`, `ILIKE`, `SIMILAR TO`, array syntax `'{1,2,3}'`, `ARRAY[1,2,3]`, nested block comments, `E'escape\nstring'`, `COPY ... FROM stdin` with its rows
+- **MySQL**: `` `backtick` `` identifiers, `LIMIT ... OFFSET`, `LIMIT 5, 10`, `INSERT ... ON DUPLICATE KEY UPDATE`, `GROUP_CONCAT`, `SHOW TABLES`, `USE database`, `XOR`, `DIV`, `REGEXP`, `MATCH ... AGAINST`, `@a := 1`, `_utf8mb4'text'`, `LOCK IN SHARE MODE`, `DELIMITER`, `/*!50001 ... */`, users with a host (`'a'@'localhost'`)
+- **PostgreSQL**: `DISTINCT ON (a)`, `SELECT` without a column (`EXISTS (SELECT FROM t)`), `::` casting, `$$` dollar quoting, `RETURNING`, `ON CONFLICT DO`, `ILIKE`, `SIMILAR TO`, array syntax `'{1,2,3}'`, `ARRAY[1,2,3]`, nested block comments, `E'escape\nstring'`, `FOR NO KEY UPDATE`, `FOR KEY SHARE`, `COPY ... FROM stdin` with its rows
 - **SQLite**: `PRAGMA`, loose typing, `INSERT OR REPLACE`, `VACUUM`, `ATTACH`/`DETACH`, `[bracket]` identifiers
 - **SQL Server**: `[bracket]` identifiers, `TOP n`, `SELECT Total = SUM(a)`, `FOR XML`/`FOR JSON` behind a query (its `format`, as a text), `CROSS APPLY`/`OUTER APPLY`, `MERGE`, `DENY`, `@@variables`, `+` for string concat, `IDENTITY`, `GO` batch separator, `IF`, `WHILE`, `BEGIN ... END` and `TRY ... CATCH` outside of a program, `EXEC @a = b @c = 1, @d OUTPUT`. `OFFSET N ROWS FETCH NEXT M ROWS ONLY` — `FETCH` cannot appear without a preceding `OFFSET`; the parser enforces this in SQL Server dialect mode and emits an error if `FETCH` appears without `OFFSET`.
-- **Oracle**: `ROWNUM`, `CONNECT BY`/`START WITH` in any order, `ORDER SIBLINGS BY`, `SELECT UNIQUE`, `Q'[...]'` quoting, `DUAL`, `MINUS` (instead of `EXCEPT`), `NVL`, sequences with `NEXTVAL`/`CURRVAL`, blocks (`DECLARE ... BEGIN ... END;`) with a `/` behind them. The `(+)` outer join syntax is deprecated — the parser accepts it but emits a `SqlDiagnosticCode.deprecatedSyntax` warning with `.warning` severity suggesting ANSI `LEFT OUTER JOIN`.
+- **Oracle**: `ROWNUM`, `CONNECT BY`/`START WITH` in any order, `ORDER SIBLINGS BY`, `SELECT UNIQUE`, `Q'[...]'` quoting, `DUAL`, `MINUS` (instead of `EXCEPT`), `NVL`, sequences with `NEXTVAL`/`CURRVAL`, `FOR UPDATE OF a WAIT 5`, blocks (`DECLARE ... BEGIN ... END;`) with a `/` behind them. The `(+)` outer join syntax is deprecated — the parser accepts it but emits a `SqlDiagnosticCode.deprecatedSyntax` warning with `.warning` severity suggesting ANSI `LEFT OUTER JOIN`.
 
 ---
 
@@ -455,7 +472,7 @@ public struct ExpressionResult: Sendable {
 |-------|-------|
 | **P0** | Lexer with all token types, source positions, ANSI dialect, whitespace preservation |
 | **P1** | CST parser for SELECT, INSERT, UPDATE, DELETE with expressions, ANSI dialect, error recovery |
-| **P2** | DDL (CREATE/ALTER/DROP TABLE/VIEW/INDEX), CTEs, window functions (inline `OVER`, named `WINDOW` clause, `frame_clause` ROWS/RANGE/GROUPS BETWEEN), locking clauses (`FOR UPDATE`/`FOR SHARE`) |
+| **P2** | DDL (CREATE/ALTER/DROP TABLE/VIEW/INDEX), CTEs, window functions (inline `OVER`, named `WINDOW` clause, `frame_clause` ROWS/RANGE/GROUPS BETWEEN), locking clauses (`FOR UPDATE`/`FOR SHARE`: AC 2.7) |
 | **P3** | Multi-dialect support (MySQL, PostgreSQL, SQLite, SQL Server, Oracle) |
 | **P4** | DCL, TCL, utility statements, incremental parsing |
 
@@ -484,7 +501,7 @@ public struct ExpressionResult: Sendable {
 | AC-GAP-002 | **No node for `CREATE SEQUENCE` / `ALTER SEQUENCE` (P1/P2)** — They are `.raw` | Sequence-dependent schemas incomplete |
 | AC-GAP-003 | **No node for `REFRESH MATERIALIZED VIEW` (P1/P2)** — It is `.raw`. `CREATE MATERIALIZED VIEW` has one: AC 2.1 | Materialized view refactoring deferred |
 | AC-GAP-004 | **No `PIVOT`/`UNPIVOT` (unscheduled)** — They give an error, and the next statement is read | Cross-tabulation queries unstructured |
-| AC-GAP-005 | **No `FOR UPDATE` / locking (P1)** — Deferred to P2; `ErrorNode` if encountered | Transaction analysis deferred |
+| AC-GAP-005 | **No `FOR READ ONLY` (PostgreSQL) and `FOR BROWSE` (SQL Server)** — They give an error, and the next statement is read. The clauses that lock rows are read: AC 2.7 | They lock nothing, so a list of locks is complete |
 | AC-GAP-006 | **No node for `GROUPING SETS`/`ROLLUP`/`CUBE` (P1)** — `ROLLUP (a, b)` and `CUBE (a)` are function calls. `GROUPING SETS` gives an error, and the next statement is read | Analytical GROUP BY deferred |
 | AC-GAP-007 | **Rare forms of expressions** — `BETWEEN SYMMETRIC`, `KEEP (DENSE_RANK ...)`, `NTH_VALUE(...) FROM FIRST`, `JSON_OBJECT('a': b)`, `RETURNING` and `ON EMPTY` in JSON functions, `XMLELEMENT(NAME ...)`, `LISTAGG(a, ',' ON OVERFLOW ...)`, `SUBSTRING(a SIMILAR b ESCAPE c)`, `NEXT VALUE FOR a OVER (...)`, `AT LOCAL`, `U&'a' UESCAPE 'b'`, `COLLATION FOR (a)`, `{d '2020-01-01'}` (MySQL, SQL Server) and `a@b` (Oracle) give an error. In SQLite, `a IS NULL + 1` is read as `(a IS NULL) + 1`, and not as `a IS (NULL + 1)` | In the parentheses of a function, only the rest of these is lost. Behind the others, the next statement is read |
 | AC-GAP-008 | **No procedural body parsing** — `BEGIN...END` stored as opaque `RawBodyNode` (a distinct node kind indicating intentionally unparsed content, NOT an `ErrorNode`). Top-level anonymous blocks of Oracle PL/SQL are one `.raw` statement. In those of T-SQL, the statements are read: AC 2.1. | Stored procedure refactoring requires separate parser |
@@ -498,7 +515,7 @@ public struct ExpressionResult: Sendable {
 | `REFRESH MATERIALIZED VIEW` | PostgreSQL, Oracle |
 | `CREATE EXTENSION` | PostgreSQL |
 
-**Queries:** `TABLE a` in the place of `SELECT * FROM a`, `INTO OUTFILE`, `SEARCH` and `CYCLE` behind a table of `WITH`, `GROUP BY a WITH ROLLUP`, `GROUP BY ALL a`, `GROUP BY DISTINCT a`, `ORDER BY a USING <`, `LOCK IN SHARE MODE`, and in Oracle `MODEL` and `WITH FUNCTION` give an error, and the next statement is read.
+**Queries:** `TABLE a` in the place of `SELECT * FROM a`, `INTO OUTFILE`, `SEARCH` and `CYCLE` behind a table of `WITH`, `GROUP BY a WITH ROLLUP`, `GROUP BY ALL a`, `GROUP BY DISTINCT a`, `ORDER BY a USING <`, and in Oracle `MODEL` and `WITH FUNCTION` give an error, and the next statement is read.
 
 **Changes:** The same goes for `DELETE a.* FROM b` (MySQL), `RETURNING WITH (OLD AS a)` (PostgreSQL), `SET a.WRITE(...)` (SQL Server), `WHERE CURRENT OF a`, and in Oracle `INSERT ALL`, `LOG ERRORS`, `BULK COLLECT INTO` and a query in the place of the table: `UPDATE (SELECT ...)`.
 
@@ -561,7 +578,10 @@ public struct ExpressionResult: Sendable {
 | `MergeClause` | `match: SqlMergeMatch` (`.matched`, `.notMatched`, `.notMatchedBySource`), `condition`, `action: SqlMergeAction` (`.update`, `.insert`, `.delete`, `.doNothing`), `range` |
 | `Statement` | Enum: selectStatement, insertStatement, updateStatement, deleteStatement, mergeStatement, createTableStatement, truncateStatement, callStatement, executeImmediateStatement, grantStatement, ... Each has a `range`, from its first to its last token. `.raw(tokens)` is a statement without a node |
 | `Expression` | Enum: binaryExpr, unaryExpr, functionCall, aggregateCall, windowExpr, caseExpr, castExpr, inExpr, betweenExpr, likeExpr, isNullExpr, existsExpr, subquery, ... |
-| `SelectNode` | A query: `withClause`, `isDistinct`, `distinctOn`, `columns`, `into`, `from`, `joins`, `whereClause`, `hierarchy`, `groupBy`, `having`, `windows`, `orderBy`, `ordersSiblings`, `limit`, `isLimitPercent`, `isLimitWithTies`, `offset`, `format`, `setOperation`, `range`. It has no columns if it has `values` (`VALUES (1)`) or `nested` (the query in the parentheses of `(SELECT a) LIMIT 1`) |
+| `SelectNode` | A query: `withClause`, `isDistinct`, `distinctOn`, `columns`, `into`, `from`, `joins`, `whereClause`, `hierarchy`, `groupBy`, `having`, `windows`, `orderBy`, `ordersSiblings`, `limit`, `isLimitPercent`, `isLimitWithTies`, `offset`, `locks: [SqlRowLock]?`, `format`, `setOperation`, `range`. It has no columns if it has `values` (`VALUES (1)`) or `nested` (the query in the parentheses of `(SELECT a) LIMIT 1`) |
+| `SqlRowLock` | `strength: SqlLockStrength`, `names: [String]` (behind `OF`), `wait: SqlLockWait?`, `range: SourceRange` |
+| `SqlLockStrength` | Enum: `.update`, `.noKeyUpdate`, `.share`, `.keyShare` |
+| `SqlLockWait` | Enum: `.noWait`, `.skipLocked`, `.wait(Expression, unit: String?)` |
 | `SqlHierarchy` | `start: Expression?`, `condition: Expression`, `isNoCycle: Bool`, `range: SourceRange`. `START WITH ... CONNECT BY ...` (Oracle) |
 | `CommonTableExpression` | `name: String`, `columns: [String]?`, `query: Statement`, `range: SourceRange`. The query is a `select`, or a change in PostgreSQL |
 | `TableRef` | Enum: `named`, `subquery`, `function`, `lateral`, `joined` (joins in parentheses, or behind a comma), `renamed` (with names for the columns) |
@@ -825,7 +845,7 @@ SQL Server requires `OFFSET N ROWS FETCH NEXT M ROWS ONLY` — `FETCH` cannot ap
 **RQ-2: Should `SELECT FOR UPDATE` / `FOR SHARE` locking clauses be in P1?**
 **Decision:** No. Defer to P2 alongside CTEs and window functions. Multi-dialect locking syntax doesn't belong in P1's ANSI-only scope. The parser emits `ErrorNode` if encountered in P1, which is acceptable for IDE tooling. Add a note to AC 2.1 marking `FOR UPDATE` / `FOR SHARE` / `FOR NO KEY UPDATE` / `FOR KEY SHARE` as P2.
 
-*(Integrated into AC 2.1 note and Section 10 P2 scope.)*
+*(Integrated into AC 2.1 note and Section 10 P2 scope, and since then built: AC 2.7.)*
 
 **RQ-3: Should `GROUPING SETS`, `ROLLUP`, `CUBE` GROUP BY extensions be in P1?**
 **Decision:** No. Defer to P2 alongside window functions (same analytical-SQL feature cluster). Reserve a `groupingKind: GroupingKind` enum field in the `GROUP BY` node now for forward compatibility, but do not implement parsing in P1.

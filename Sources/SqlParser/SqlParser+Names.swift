@@ -60,7 +60,7 @@ extension SqlParserState {
   func isAlias(at offset: Int = 0) -> Bool {
     switch kind(at: offset) {
     case .quotedIdentifier, .stringLiteral: true
-    case .identifier, .keyword: !beginsClause(at: offset)
+    case .identifier, .keyword: !beginsClause(at: offset) && !isLock(at: offset)
     default: false
     }
   }

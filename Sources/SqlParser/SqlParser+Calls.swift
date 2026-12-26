@@ -81,10 +81,11 @@ private func parseNamedArgument(_ state: inout SqlParserState) -> SqlExpression 
   return .binary(name, "=>", value, state.range(from: first))
 }
 
-/// Whether the argument here is a query. In `ARRAY_AGG((SELECT a) ORDER BY b)`, the order is that of the call. `f(VALUES(a))` has
-/// a function of MySQL.
+/// Whether the argument here is a query. In `ARRAY_AGG((SELECT a) ORDER BY b)`, the order is that of the call, and
+/// `SUBSTRING((SELECT a) FOR share)` has no lock. `f(VALUES(a))` has a function of MySQL.
 private func isQuery(_ state: SqlParserState, _ name: String) -> Bool {
-  state.isQuery() && (queryWords.contains(name) || !state.isWord("ORDER", at: state.groupLength(at: 0)) && !state.isWord("VALUES"))
+  state.isQuery()
+    && (queryWords.contains(name) || !["FOR", "ORDER"].contains(state.word(at: state.groupLength(at: 0))) && !state.isWord("VALUES"))
 }
 
 /// Reads a query without parentheses of its own: `ARRAY(SELECT a)`. In `WHERE a (SELECT b)`, there is an `IN` missing.

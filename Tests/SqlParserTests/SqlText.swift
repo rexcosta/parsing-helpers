@@ -168,8 +168,18 @@ enum SqlText {
     if !node.windows.isEmpty { text += " WINDOW \(list(node.windows) { "\($0.name) AS (\(window($0.window)))" })" }
     text += part(node.ordersSiblings ? "ORDER SIBLINGS BY" : "ORDER BY", node.orderBy, order)
     text += part("LIMIT", node.limit) { expression($0) + (node.isLimitPercent ? " PERCENT" : "") + (node.isLimitWithTies ? " WITH TIES" : "") }
-    text += part("OFFSET", node.offset, expression) + part("FOR", node.format) { $0 }
+    text += part("OFFSET", node.offset, expression) + (node.locks ?? []).map(lock).joined() + part("FOR", node.format) { $0 }
     return text + (node.setOperation?.value).map { " \($0.kind.rawValue)\($0.all ? " ALL" : "") \(select($0.right.value))" }.orEmpty
+  }
+
+  private static func lock(_ lock: SqlRowLock) -> String {
+    let wait = switch lock.wait {
+    case .noWait: " NOWAIT"
+    case .skipLocked: " SKIP LOCKED"
+    case .wait(let time, let unit): " WAIT \(expression(time))" + (unit.map { " \($0)" } ?? "")
+    case nil: ""
+    }
+    return " FOR \(lock.strength.rawValue)" + (lock.names.isEmpty ? "" : " OF \(lock.names.joined(separator: ", "))") + wait
   }
 
   // MARK: - Changes

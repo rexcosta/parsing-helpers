@@ -42,12 +42,20 @@ final class SqlModelTypeTests: XCTestCase {
       "SELECT a FROM t UNION SELECT b FROM u",
       "SELECT a FROM (SELECT b FROM (SELECT c FROM t) AS x) AS y WHERE EXISTS (SELECT 1 FROM u)",
       "WITH w AS (SELECT a FROM t) SELECT a FROM w",
+      "SELECT a FROM t FOR UPDATE OF t, u WAIT 5 SECONDS FOR SHARE NOWAIT FOR KEY SHARE SKIP LOCKED",
     ]
     for source in sources {
       let value = try XCTUnwrap(SqlParser().parse(source).value, source)
       let decoded = try JSONDecoder().decode(StatementListNode.self, from: JSONEncoder().encode(value))
       XCTAssertEqual(decoded, value, source)
     }
+  }
+
+  func test_queryWithoutLocks_hasNoneInItsJSON() throws {
+    let value = try XCTUnwrap(SqlParser().parse("SELECT a FROM t LIMIT 1").value)
+    // So a tree that was saved before there were locks can still be read, and looks the same today.
+    XCTAssertFalse(String(decoding: try JSONEncoder().encode(value), as: UTF8.self).contains("locks"))
+    XCTAssertEqual(SelectNode(columns: [], range: .empty).locks, nil)
   }
 
   // MARK: - Names
