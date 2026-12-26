@@ -239,5 +239,7 @@ final class CsvRowACTests: XCTestCase {
     XCTAssertEqual(row, CsvRowFields(fields, count: 5, end: end))
     XCTAssertNotEqual(row, CsvRowFields(fields, count: 6, end: end))
     XCTAssertNotEqual(row, CsvRowFields(fields, count: 5, end: .zero))
+    // The first field that is missing in one row stands in the other one, and is the same.
+    XCTAssertEqual(row, CsvRowFields(fields + [row[1]], count: 5, end: end))
   }
 }

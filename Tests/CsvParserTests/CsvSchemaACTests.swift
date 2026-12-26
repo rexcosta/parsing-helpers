@@ -168,6 +168,9 @@ final class CsvSchemaACTests: XCTestCase {
       XCTAssertTrue(messages.allSatisfy { $0.range == SourceRange(start: row.range.end, end: row.range.end) })
       XCTAssertEqual(row.diagnostics.map(\.code), [CsvDiagnosticCode.inconsistentFieldCount.rawValue] + names.map { _ in missing })
     }
+    // A field without a value that the row has gets its message once, at its own place. The others stand at the end of the row.
+    let row = CsvParser(configuration: CsvConfiguration(schema: schema)).parse("a,b,c,d,e,f\n,1\n").rows[0]
+    XCTAssertEqual(row.diagnostics.filter { $0.code == missing }.map(\.range.start.offset), [12, 15, 15, 15])
   }
 
   // MARK: - AC-SCH-010: Schema validation runs after type inference

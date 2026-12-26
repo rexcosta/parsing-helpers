@@ -267,6 +267,7 @@ struct SqlQueryTests {
     ("SELECT 1 UNION ALL DISTINCT SELECT 2", "SELECT 1 UNION ALL SELECT DISTINCT ; SELECT 2 !! 1:20 Expected 'SELECT' before 'DISTINCT'"),
     ("SELECT a INTO b FROM t INTO c", "SELECT a INTO b FROM t; ERROR(INTO c) !! 1:24 Unexpected 'INTO'"),
     ("UPDATE t SET a = 1 FOR UPDATE", "UPDATE t SET a = 1; ERROR(FOR UPDATE) !! 1:20 Unexpected 'FOR'"),
+    ("UPDATE t SET a = 1 INTO b FOR UPDATE", "UPDATE t SET a = 1; ERROR(FOR UPDATE) !! 1:27 Unexpected 'FOR'"),
     ("SELECT a FROM t FETCH FIRST 5 ROWS WITH b", "SELECT a FROM t LIMIT 5 WITH TIES; ERROR(b) !! 1:41 Expected 'TIES' before 'b'"),
   ])
   func messages(source: String, tree: String) {
@@ -288,6 +289,9 @@ struct SqlQueryTests {
     ("SELECT a FOR UPDATE SKIP; SELECT 1", "SELECT a FOR UPDATE SKIP LOCKED; SELECT 1 !! 1:25 Expected 'LOCKED' before ';'"), ("SELECT a FOR UPDATE WAIT", "SELECT a FOR UPDATE WAIT  !! 1:25 Expected an expression"),
     ("SELECT a FOR UPDATE NOWAIT OF b", "SELECT a FOR UPDATE NOWAIT; ERROR(OF b) !! 1:28 Unexpected 'OF'"), ("SELECT a FOR UPDATE ORDER BY b", "SELECT a FOR UPDATE; ERROR(ORDER BY b) !! 1:21 Unexpected 'ORDER'"),
     ("SELECT a FROM t LOCK IN SHARE", "SELECT a FROM t AS LOCK; ERROR(IN SHARE) !! 1:22 Unexpected 'IN'"),
+    ("SELECT a FROM t LOCK ON SHARE MODE", "SELECT a FROM t AS LOCK; ERROR(ON SHARE MODE) !! 1:22 Unexpected 'ON'"),
+    ("SELECT a FROM t LOCK IN EXCLUSIVE MODE", "SELECT a FROM t AS LOCK; ERROR(IN EXCLUSIVE MODE) !! 1:22 Unexpected 'IN'"),
+    ("SELECT a LOCK IN SHARE MODE OF b", "SELECT a FOR SHARE; ERROR(OF b) !! 1:29 Unexpected 'OF'"), ("SELECT ((a) FOR UPDATE)", "SELECT ((a)) !! 1:13 Expected ')' before 'FOR'"),
   ])
   func messagesInLocks(source: String, tree: String) {
     #expect(read(source) == tree)
