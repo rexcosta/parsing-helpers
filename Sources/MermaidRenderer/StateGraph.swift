@@ -6,7 +6,7 @@ import ParserCore
 extension DrawingGraph {
 
   init(_ diagram: StateDiagram, style: DiagramStyle) {
-    self.init(style: style, direction: LayoutFlowDirection(diagram.direction ?? .topToBottom), title: diagram.frontmatter?.title)
+    self.init(style: style, direction: LayoutFlowDirection(diagram.direction ?? .topToBottom), title: LabelText.plain(diagram.frontmatter?.title ?? ""))
     let states = States(diagram)
     let notes = Dictionary(grouping: diagram.notes.enumerated(), by: \.element.stateId)
 
@@ -16,14 +16,14 @@ extension DrawingGraph {
       for (id, state) in states.lists[list] {
         let inner = state.content.map { content[$0] }
         if state.isRegion, inner?.isEmpty == true { continue }
-        let beside = (notes[id] ?? []).map { (position: $0.element.position, box: note($0.offset, text: $0.element.text)) }
+        let beside = (notes[id] ?? []).map { (position: $0.element.position, box: note($0.offset, text: LabelText.plain($0.element.text))) }
         content[list] += beside.filter { $0.position == .leftOf }.map(\.box)
         content[list].append(node(id, state, content: inner))
         content[list] += beside.filter { $0.position == .rightOf }.map(\.box)
       }
     }
     // A note can also belong to `[*]`, but the text does not say to which one.
-    nodes = content[0] + (notes[States.point] ?? []).map { note($0.offset, text: $0.element.text) }
+    nodes = content[0] + (notes[States.point] ?? []).map { note($0.offset, text: LabelText.plain($0.element.text)) }
 
     for (number, transition) in states.transitions.enumerated() {
       connect(LayoutEdge(id: String(number), source: transition.from, target: transition.to), text: LabelText.plain(transition.label ?? ""))

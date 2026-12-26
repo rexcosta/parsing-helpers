@@ -3,7 +3,7 @@ import LayoutEngine
 
 extension NodeShape {
   /// The size of a box in this shape that has room for a text inside of its outline.
-  func size(around text: Size, fontSize: Double) -> Size {
+  package func size(around text: Size, fontSize: Double) -> Size {
     // The free space beside the text, and above and below it
     let x = fontSize * 8 / 7, y = fontSize * 5 / 7
     let height = text.height + 2 * y

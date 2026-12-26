@@ -43,3 +43,5 @@ public struct MermaidDrawing: Sendable, Equatable {
     self.diagnostics = diagnostics
   }
 }
+
+extension MermaidDrawing: DrawingParts {}

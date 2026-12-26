@@ -26,13 +26,13 @@ public struct MermaidRenderer: Sendable {
     var drawing = MermaidDrawing(layout: nil, style: style, diagnostics: result.diagnostics)
     switch result.diagram {
     case .flowchart(let diagram):
-      return DrawingGraph(diagram, style: style).drawing(diagnostics: result.diagnostics)
+      DrawingGraph(diagram, style: style).fill(&drawing)
     case .state(let diagram):
-      return DrawingGraph(diagram, style: style).drawing(diagnostics: result.diagnostics)
+      DrawingGraph(diagram, style: style).fill(&drawing)
     case .classDiagram(let diagram):
-      return DrawingGraph(diagram, style: style).drawing(diagnostics: result.diagnostics)
+      DrawingGraph(diagram, style: style).fill(&drawing)
     case .erDiagram(let diagram):
-      return DrawingGraph(diagram, style: style).drawing(diagnostics: result.diagnostics)
+      DrawingGraph(diagram, style: style).fill(&drawing)
     case .sequence(let diagram):
       return SequenceLayout(diagram, style: style).drawing(diagnostics: result.diagnostics)
     case nil:

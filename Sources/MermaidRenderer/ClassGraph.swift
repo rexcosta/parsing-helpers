@@ -7,7 +7,7 @@ extension DrawingGraph {
 
   init(_ diagram: ClassDiagramAST, style: DiagramStyle) {
     self.init(
-      style: style, direction: LayoutFlowDirection(diagram.direction ?? .topToBottom), title: diagram.frontmatter?.title, headWidth: 1.5
+      style: style, direction: LayoutFlowDirection(diagram.direction ?? .topToBottom), title: LabelText.plain(diagram.frontmatter?.title ?? ""), headWidth: 1.5
     )
     let namespaces = Namespaces(diagram), notes = Dictionary(grouping: diagram.notes.enumerated(), by: \.element.forClass)
 
@@ -17,11 +17,11 @@ extension DrawingGraph {
     for (place, definition) in diagram.classes.enumerated() {
       places[definition.id] = place
       let list = namespaces.numberOfClass[definition.id] ?? outside
-      content[list] += (notes[definition.id] ?? []).map { (place, note($0.offset, text: $0.element.text)) }
+      content[list] += (notes[definition.id] ?? []).map { (place, note($0.offset, text: LabelText.plain($0.element.text))) }
       content[list].append((place, box(definition.id, table: Self.table(of: definition))))
     }
     for (number, note) in notes[nil] ?? [] {
-      content[namespaces.innermost(around: note.range) ?? outside].append((.max, self.note(number, text: note.text)))
+      content[namespaces.innermost(around: note.range) ?? outside].append((.max, self.note(number, text: LabelText.plain(note.text))))
     }
     func ordered(_ content: [(place: Int, node: LayoutNode)]) -> [LayoutNode] { content.sorted { $0.place < $1.place }.map(\.node) }
     for number in namespaces.fromInside {

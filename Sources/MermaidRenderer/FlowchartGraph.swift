@@ -6,7 +6,7 @@ import ParserCore
 extension DrawingGraph {
 
   init(_ diagram: FlowchartDiagram, style: DiagramStyle) {
-    self.init(style: style, direction: LayoutFlowDirection(diagram.direction), title: diagram.frontmatter?.title)
+    self.init(style: style, direction: LayoutFlowDirection(diagram.direction), title: LabelText.plain(diagram.frontmatter?.title ?? ""))
     let subgraphs = Subgraphs(diagram)
 
     // The boxes and groups in each group, and where the text uses them first. The range of a box is where it got its
