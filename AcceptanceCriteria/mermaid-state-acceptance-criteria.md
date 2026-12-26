@@ -25,6 +25,7 @@
 | STP-02 | `stateDiagram-v2` sets `version: .v2`; `stateDiagram` sets `version: .v1` |
 | STP-03 | All state diagram AST types conform to `Sendable`, `Equatable`, and `Codable` |
 | STP-04 | Every AST node carries a `range` |
+| STP-61 | Parsing time scales linearly (see PP-02) for unusual texts too, such as many notes without a state |
 
 ### 9.2 State Declaration Parsing
 

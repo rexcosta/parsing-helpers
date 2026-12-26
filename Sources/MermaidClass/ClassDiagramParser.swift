@@ -18,10 +18,10 @@ public struct ClassDiagramParser: Sendable {
   ///
   /// - Parameters:
   ///   - tokens: The tokens produced by `MermaidLexer.tokenize(_:)`.
-  ///   - source: The original source text (used for diagnostic ranges).
+  ///   - source: The original source text. The tokens have all that this parser needs.
   /// - Returns: A tuple of the diagram (nil on fatal failure) and diagnostics.
   public func parse(tokens: [MermaidToken], source: String) -> (ClassDiagramAST?, DiagnosticCollection) {
-    var state = ClassParserState(tokens: tokens, source: source)
+    var state = ClassParserState(tokens: tokens)
     let diagram = state.parseDiagram()
     return (diagram, state.diagnostics)
   }
@@ -29,9 +29,9 @@ public struct ClassDiagramParser: Sendable {
 
 // MARK: - Internal Parser State
 
+/// Each level of nested namespaces has several copies of this on the stack. So every property costs nesting depth.
 private struct ClassParserState {
   let tokens: [MermaidToken]
-  let source: String
   var position: Int = 0
   var diagnostics = DiagnosticCollection()
   let stack = StackLimit()
@@ -48,6 +48,9 @@ private struct ClassParserState {
   var annotations: [ClassAnnotation] = []
   /// An annotation on a line of its own, for the class on the next line, and where it starts.
   var pendingAnnotation: (text: String, start: Int)?
+  /// How far a search has failed that goes on behind the `}` at the end of a statement. The next statements in the same
+  /// line would search there again, and fail too.
+  var failedSearches: [Search: Int] = [:]
   var notes: [ClassNote] = []
   var styleDefinitions: [StyleDefinition] = []
   var clickActions: [ClickAction] = []
@@ -55,9 +58,15 @@ private struct ClassParserState {
   var accessibilityTitle: String?
   var accessibilityDescription: String?
 
-  init(tokens: [MermaidToken], source: String) {
+  enum Search {
+    /// The `key:value` of a style, up to the end of the line.
+    case styleProperties
+    /// What follows the type `~T~` in a relation, or in a note. In `a~} b~} c~` all types end at the last `~`.
+    case endOfRelation, textOfNote
+  }
+
+  init(tokens: [MermaidToken]) {
     self.tokens = tokens.endingWithEOF
-    self.source = source
   }
 
   // MARK: - Token Navigation
@@ -127,6 +136,10 @@ private struct ClassParserState {
   mutating func reportSkipped(from start: Int, _ message: String, code: MermaidDiagnosticCode) {
     let range = tokens[start..<position].content?.range ?? current.range
     diagnostics.append(.error(message, at: range, code: code.rawValue))
+  }
+
+  mutating func failSearch(_ search: Search, upTo end: Int) {
+    failedSearches[search] = max(end, failedSearches[search] ?? 0)
   }
 
   /// The source from the token at `start` to here.
@@ -335,9 +348,12 @@ private struct ClassParserState {
     let start = position
     guard let name = consumeName() else { return nil }
     let generic = parseGeneric()
+    let typeEnd = position
     let label = parseLabel()
     let styleClasses = parseStyleClasses()
-    return ClassReference(name: name, generic: generic, label: label, styleClasses: styleClasses, range: range(from: start))
+    return ClassReference(
+      name: name, generic: generic, typeEnd: typeEnd, label: label, styleClasses: styleClasses, range: range(from: start)
+    )
   }
 
   /// Adds the class to the diagram, with what stands beside its name. Only for a statement that is understood.
@@ -379,6 +395,14 @@ private struct ClassParserState {
     let type = tokens[(position + 1)..<end].map(\.lexeme).joined().withAngleBrackets.trimmingCharacters(in: .whitespaces)
     position = end + 1
     return type.isEmpty ? nil : type
+  }
+
+  /// Whether a class is named here whose type ends where `search` has failed already.
+  mutating func hasTypeWithoutEnd(of search: Search) -> Bool {
+    guard let end = failedSearches[search] else { return false }
+    let start = position
+    defer { position = start }
+    return consumeName() != nil && current.kind == .tilde && position + 1 < end
   }
 
   /// `["label"]` after a name.
@@ -656,6 +680,10 @@ private struct ClassParserState {
     if current.kind == .identifier("for") {
       advance()
       skipTrivia()
+      if hasTypeWithoutEnd(of: .textOfNote) {
+        position = start
+        return skipUnrecognized()
+      }
       reference = parseClassReference()
     }
 
@@ -667,6 +695,7 @@ private struct ClassParserState {
       text = consumeRestOfLine(isLabel: true)
     }
     if text.isEmpty {
+      if let reference { failSearch(.textOfNote, upTo: reference.typeEnd) }
       position = start
     } else {
       if let reference { keep(reference) }
@@ -682,9 +711,13 @@ private struct ClassParserState {
     let start = position
     advance() // consume 'classDef' or 'style'
     skipTrivia()
-    let name = consumeName()
+    guard let name = consumeName(), position >= failedSearches[.styleProperties] ?? 0 else {
+      position = start
+      return skipUnrecognized()
+    }
     let properties = parseCSSProperties(consumeRestOfLine())
-    guard let name, !properties.isEmpty else {
+    guard !properties.isEmpty else {
+      failSearch(.styleProperties, upTo: position)
       position = start
       return skipUnrecognized()
     }
@@ -727,7 +760,7 @@ private struct ClassParserState {
       skipToEndOfLine()
       return reportSkipped(from: start, "Expected class name before relationship arrow", code: .syntaxError)
     }
-    guard let from = parseClassReference() else { return skipUnrecognized() }
+    guard !hasTypeWithoutEnd(of: .endOfRelation), let from = parseClassReference() else { return skipUnrecognized() }
 
     if case .colon = current.kind {
       advance()
@@ -743,6 +776,7 @@ private struct ClassParserState {
 
     let fromCardinality = parseCardinality()
     guard let (type, marker) = current.kind.relationship else {
+      failSearch(.endOfRelation, upTo: from.typeEnd)
       position = start
       return skipUnrecognized()
     }
@@ -827,6 +861,8 @@ private struct ClassParserState {
 private struct ClassReference {
   let name: String
   let generic: String?
+  /// The position behind the type `~T~`, or behind the name if there is none.
+  let typeEnd: Int
   let label: String?
   let styleClasses: [String]
   let range: SourceRange
@@ -838,7 +874,8 @@ private struct ClassDraft {
   var generic: String?
   var members: [ClassMember] = []
   var annotation: String?
-  var styleClasses: [String] = []
+  private(set) var styleClasses: [String] = []
+  private var knownStyleClasses: Set<String> = []
   /// The `class` statement, or else the first use.
   var range: SourceRange
   var isDeclared = false
@@ -850,7 +887,7 @@ private struct ClassDraft {
   mutating func add(_ reference: ClassReference) {
     generic = reference.generic ?? generic
     label = reference.label ?? label
-    for name in reference.styleClasses where !styleClasses.contains(name) { styleClasses.append(name) }
+    for name in reference.styleClasses where knownStyleClasses.insert(name).inserted { styleClasses.append(name) }
   }
 
   mutating func declare(at range: SourceRange) {

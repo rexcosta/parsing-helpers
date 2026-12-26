@@ -18,10 +18,10 @@ public struct StateDiagramParser: Sendable {
   ///
   /// - Parameters:
   ///   - tokens: The tokens produced by `MermaidLexer.tokenize(_:)`.
-  ///   - source: The original source text (used for diagnostic ranges).
+  ///   - source: The original source text. The tokens have all that this parser needs.
   /// - Returns: A tuple of the diagram (nil on fatal failure) and diagnostics.
   public func parse(tokens: [MermaidToken], source: String) -> (StateDiagram?, DiagnosticCollection) {
-    var state = StateParserState(tokens: tokens, source: source)
+    var state = StateParserState(tokens: tokens)
     let diagram = state.parseDiagram()
     return (diagram, state.diagnostics)
   }
@@ -29,14 +29,16 @@ public struct StateDiagramParser: Sendable {
 
 // MARK: - Internal Parser State
 
+/// Each level of nested states has several copies of this on the stack. So every property costs nesting depth.
 private struct StateParserState {
   let tokens: [MermaidToken]
-  let source: String
   var position: Int = 0
   var diagnostics = DiagnosticCollection()
   let stack = StackLimit()
-  /// True once a search for `end note` has failed, so that later notes do not search to the end again.
-  var noEndNoteAhead = false
+  /// Up to here, no `end note` comes before the next note of a state: a search has failed there.
+  var noEndNoteUpTo = 0
+  /// The first `:` or quoted text behind a note that belongs to no state, or else the end of its line.
+  var noteTextOrLineEnd = 0
   /// The composite states whose bodies are being read, from the outside to the inside.
   var openStates: [String] = []
   /// The notes of the whole diagram.
@@ -44,9 +46,8 @@ private struct StateParserState {
   var accessibilityTitle: String?
   var accessibilityDescription: String?
 
-  init(tokens: [MermaidToken], source: String) {
+  init(tokens: [MermaidToken]) {
     self.tokens = tokens.endingWithEOF
-    self.source = source
   }
 
   // MARK: - Token Navigation
@@ -688,33 +689,40 @@ private struct StateParserState {
   /// Skips a note that belongs to no state. If its line has neither a `:` nor a quoted text, its text goes on up
   /// to `end note`.
   mutating func skipNote() {
-    let line = tokens[position...].prefix { $0.kind != .newline && $0.kind != .semicolon }
-    let hasText = line.contains { token in
-      if case .stringLiteral = token.kind { return true }
-      return token.kind == .colon
+    if position > noteTextOrLineEnd { // else a `}` stands between two notes in one line
+      noteTextOrLineEnd = tokens[position...].firstIndex { token in
+        switch token.kind {
+        case .colon, .stringLiteral, .newline, .semicolon: true
+        default: token.isEOF
+        }
+      } ?? position
     }
-    if !hasText, let end = endOfNoteText(from: line.endIndex) {
-      position = end
-    } else {
+    switch tokens[noteTextOrLineEnd].kind {
+    case .colon, .stringLiteral:
       skipToEndOfLine()
+    default:
+      if let end = endOfNoteText(from: noteTextOrLineEnd) { position = end } else { skipToEndOfLine() }
     }
   }
 
   /// The position after the next `end note`. Nil if there is none, or if it belongs to a later note.
   mutating func endOfNoteText(from start: Int) -> Int? {
-    guard !noEndNoteAhead else { return nil }
+    guard start > noEndNoteUpTo else { return nil }
     for index in start..<tokens.count {
       switch tokens[index].kind {
       case .kwEndNote:
         return index + 1
       case .kwNoteLC, .kwNote:
         let words = tokens[index...].lazy.filter(\.isContent).dropFirst().prefix(2).map { $0.lexeme.lowercased() }
-        if ["right of", "left of"].contains(words.joined(separator: " ")) { return nil }
+        if ["right of", "left of"].contains(words.joined(separator: " ")) {
+          noEndNoteUpTo = index
+          return nil
+        }
       default:
         break
       }
     }
-    noEndNoteAhead = true
+    noEndNoteUpTo = tokens.count
     return nil
   }
 
@@ -822,11 +830,14 @@ private struct StateList {
       inOrder.append(state)
       return
     }
+    var description = takeDescription(at: position)
+    if let text = state.description, !text.isEmpty {
+      if description?.isEmpty == false { description? += "\n" + text } else { description = text }
+    }
     let known = inOrder[position]
-    let texts = [known.description, state.description].compactMap(\.self).filter { !$0.isEmpty }
     inOrder[position] = StateDefinition(
       id: state.id,
-      description: texts.isEmpty ? known.description ?? state.description : texts.joined(separator: "\n"),
+      description: description ?? state.description,
       type: state.type == .simple ? known.type : state.type,
       children: state.children ?? known.children,
       transitions: state.transitions ?? known.transitions,
@@ -834,6 +845,22 @@ private struct StateList {
       direction: state.direction ?? known.direction,
       range: state.range
     )
+  }
+
+  /// Takes the description out of a state. When the list lets go of the text, it can grow without a copy.
+  private mutating func takeDescription(at position: Int) -> String? {
+    let state = inOrder[position]
+    inOrder[position] = StateDefinition(
+      id: state.id,
+      description: nil,
+      type: state.type,
+      children: state.children,
+      transitions: state.transitions,
+      concurrentRegions: state.concurrentRegions,
+      direction: state.direction,
+      range: state.range
+    )
+    return state.description
   }
 
   mutating func addComposite(id: String, description: String?, body: StateBody, range: SourceRange) {

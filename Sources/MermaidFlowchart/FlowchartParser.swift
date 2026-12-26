@@ -40,7 +40,7 @@ private struct FlowchartParserState {
   let stack = StackLimit()
 
   // Flat collection of all nodes keyed by ID.
-  var allNodes: [String: FlowchartNode] = [:]
+  var allNodes: [String: NodeDraft] = [:]
   var allNodeIds = NodeIDs()
 
   /// The IDs of all subgraphs found so far. An edge that names one goes to the subgraph.
@@ -184,7 +184,7 @@ private struct FlowchartParserState {
 
     return FlowchartDiagram(
       direction: direction,
-      nodes: allNodeIds.inOrder.compactMap { allNodes[$0] },
+      nodes: allNodeIds.inOrder.compactMap { allNodes[$0]?.node(id: $0) },
       edges: edges,
       subgraphs: subgraphs,
       styleDefinitions: styleDefinitions,
@@ -895,19 +895,8 @@ private struct FlowchartParserState {
   }
 
   mutating func registerNode(_ node: FlowchartNode) {
-    guard let known = allNodes[node.id] else {
-      allNodes[node.id] = node
-      allNodeIds.insert(node.id)
-      return
-    }
-    // The last shape and the last label win. A bare name, as in an edge, has neither.
-    allNodes[node.id] = FlowchartNode(
-      id: node.id,
-      label: node.label ?? known.label,
-      shape: node.shape == .default ? known.shape : node.shape,
-      styleClasses: known.styleClasses + node.styleClasses.filter { !known.styleClasses.contains($0) },
-      range: node.shape == .default && node.label == nil ? known.range : node.range
-    )
+    allNodeIds.insert(node.id)
+    allNodes[node.id, default: NodeDraft(range: node.range)].add(node)
   }
 
   func isEndOfStatement() -> Bool {
@@ -952,6 +941,33 @@ private struct FlowchartParserState {
       }
     }
     return s
+  }
+}
+
+/// What the text has said about a node so far.
+private struct NodeDraft {
+  private var label: String?
+  private var shape = FlowchartNodeShape.default
+  private var styleClasses: [String] = []
+  private var knownStyleClasses: Set<String> = []
+  private var range: SourceRange
+
+  init(range: SourceRange) {
+    self.range = range
+  }
+
+  /// The last shape and the last label win. A bare name, as in an edge, has neither.
+  mutating func add(_ node: FlowchartNode) {
+    if node.shape != .default || node.label != nil { range = node.range }
+    label = node.label ?? label
+    shape = node.shape == .default ? shape : node.shape
+    let newStyleClasses = node.styleClasses.filter { !knownStyleClasses.contains($0) }
+    styleClasses += newStyleClasses
+    knownStyleClasses.formUnion(newStyleClasses)
+  }
+
+  func node(id: String) -> FlowchartNode {
+    FlowchartNode(id: id, label: label, shape: shape, styleClasses: styleClasses, range: range)
   }
 }
 

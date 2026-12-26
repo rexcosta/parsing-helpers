@@ -28,6 +28,7 @@
 | CP-01 | The class diagram parser produces a `ClassDiagramAST` root node containing all parsed classes, relationships, namespaces, notes, styles, and metadata |
 | CP-02 | All class diagram AST types conform to `Sendable`, `Equatable`, and `Codable` |
 | CP-03 | Every AST node carries a `range` |
+| CP-67 | Parsing time scales linearly (see PP-02) for unusual texts too, such as many statements in one line that a `}` ends, or many style classes for one class |
 
 ### 8.2 Class Declaration Parsing
 

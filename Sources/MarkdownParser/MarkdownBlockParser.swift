@@ -151,11 +151,8 @@ struct MarkdownBlockParser: Sendable {
       contentStart += 1
     }
 
-    var content = String(chars[contentStart...])
-
     // Strip trailing # sequences preceded by space (CommonMark §4.2)
-    content = stripTrailingHashes(content)
-
+    let content = stripTrailingHashes(String(chars[contentStart...]))
     let trimmedContent = content.trimmingCharacters(in: .whitespaces)
 
     if trimmedContent.isEmpty {
@@ -167,31 +164,10 @@ struct MarkdownBlockParser: Sendable {
   }
 
   /// Strip trailing `#` characters preceded by space from heading content.
-  private func stripTrailingHashes(_ text: String) -> String {
-    var s = text
-    // Remove trailing spaces first
-    while s.hasSuffix(" ") {
-      s = String(s.dropLast())
-    }
-    // Check for trailing # sequence
-    if s.hasSuffix("#") {
-      // Remove trailing #s
-      while s.hasSuffix("#") {
-        s = String(s.dropLast())
-      }
-      // Only strip if preceded by space (or if now empty)
-      if s.isEmpty || s.hasSuffix(" ") {
-        // Remove trailing space
-        while s.hasSuffix(" ") {
-          s = String(s.dropLast())
-        }
-        return s
-      } else {
-        // No space before the #s, restore them
-        return text
-      }
-    }
-    return s
+  private func stripTrailingHashes(_ text: String) -> Substring {
+    var content = text[...]
+    while content.last == "#" { content.removeLast() }
+    return content.isEmpty || content.last == " " ? content : text[...]
   }
 
   // MARK: - Fenced Code Blocks
@@ -263,14 +239,11 @@ struct MarkdownBlockParser: Sendable {
   // MARK: - Horizontal Rules
 
   private func isHorizontalRule(_ trimmed: String) -> Bool {
-    let stripped = trimmed.filter { $0 != " " }
-    guard stripped.count >= 3 else { return false }
-
-    guard let first = stripped.first else { return false }
-    guard first == "-" || first == "*" || first == "_" else { return false }
+    guard let first = trimmed.first, first == "-" || first == "*" || first == "_" else { return false }
 
     // All non-space characters must be the same
-    return stripped.allSatisfy { $0 == first }
+    let stripped = trimmed.filter { $0 != " " }
+    return stripped.count >= 3 && stripped.allSatisfy { $0 == first }
   }
 
   // MARK: - Blockquotes
@@ -291,12 +264,15 @@ struct MarkdownBlockParser: Sendable {
       i += 1
     }
 
-    let innerSource = quotedLines.joined(separator: "\n")
     if stack.isReached {
-      return (.blockquote([.paragraph([.text(innerSource)])]), i)
+      return (.blockquote([.paragraph([.text(quotedLines.joined(separator: "\n"))])]), i)
     }
-    let innerBlocks = parse(innerSource)
-    return (.blockquote(innerBlocks), i)
+    return (.blockquote(parseLines(withoutLastEmpty(quotedLines))), i)
+  }
+
+  /// As at the end of a text, what stands behind the last newline is only a line if it is not empty.
+  private func withoutLastEmpty(_ lines: [String]) -> [String] {
+    lines.last == "" ? lines.dropLast() : lines
   }
 
   // MARK: - Unordered Lists

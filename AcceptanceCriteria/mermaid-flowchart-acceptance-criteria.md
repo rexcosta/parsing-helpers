@@ -28,6 +28,7 @@
 | FP-01 | The flowchart parser produces a `FlowchartDiagram` root node containing all parsed nodes, edges, subgraphs, styles, and metadata |
 | FP-02 | All AST types conform to `Sendable`, `Equatable`, and `Codable` |
 | FP-03 | Every AST node carries a `range` indicating its exact position in the source text |
+| FP-73 | Parsing time scales linearly (see PP-02) for unusual texts too, such as many style classes for one node. Only `A & B --> C & D` takes longer, because it is an edge for each pair |
 
 #### FlowchartNodeShape Enum
 
