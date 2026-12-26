@@ -47,22 +47,34 @@ struct GroupedLayout {
     var to: Int?
   }
 
+  /// Two boxes, in any order.
+  private struct Pair: Hashable {
+    var first: Int
+    var second: Int
+
+    init(_ a: Int, _ b: Int) { (first, second) = (min(a, b), max(a, b)) }
+  }
+
   private var items: [Item]
   private var arrows: [Arrow] = []
+  private let customGeometries: [String: any ShapeGeometry]
   private let isTree: Bool
 
   /// - Parameter isTree: whether the algorithm looks at the sizes of boxes, and its lines are level and upright.
   /// - Parameter places: the upper left corners of the boxes of a graph without groups, counted from any place.
-  static func layout(_ graph: LayoutGraph, isTree: Bool = false, places: (LayoutGraph) -> [Point]) -> LayoutResult {
+  static func layout(
+    _ graph: LayoutGraph, customGeometries: [String: any ShapeGeometry], isTree: Bool = false, places: (LayoutGraph) -> [Point]
+  ) -> LayoutResult {
     guard !graph.nodes.isEmpty else {
       return LayoutResult(nodes: [], edges: [], size: Size(width: 0, height: 0))
     }
-    var layout = GroupedLayout(graph, isTree: isTree)
+    var layout = GroupedLayout(graph, customGeometries: customGeometries, isTree: isTree)
     layout.placeBoxes(places)
     return layout.result()
   }
 
-  private init(_ graph: LayoutGraph, isTree: Bool) {
+  private init(_ graph: LayoutGraph, customGeometries: [String: any ShapeGeometry], isTree: Bool) {
+    self.customGeometries = customGeometries
     self.isTree = isTree
     let root = LayoutNode(id: "", width: 0, height: 0, shape: .rectangle, children: graph.nodes, edges: graph.edges)
     items = [Item(node: root, parent: -1, depth: 0, options: graph.options, size: Size(width: 0, height: 0))]
@@ -193,9 +205,9 @@ struct GroupedLayout {
       )
     }
 
-    let edges = arrows.map { arrow in
-      let points = route(arrow)
-      return PositionedEdge(id: arrow.edge.id, source: arrow.edge.source, target: arrow.edge.target, points: points, label: text(of: arrow, on: points))
+    var edges = arrows.map { PositionedEdge(id: $0.edge.id, source: $0.edge.source, target: $0.edge.target, points: route($0), label: nil) }
+    for bundle in bundles() {
+      if bundle.count > 1 { draw(bundle, in: &edges) } else { edges[bundle[0]].label = text(of: arrows[bundle[0]], on: edges[bundle[0]].points) }
     }
     return LayoutResult(nodes: items[0].children.map { nodes[$0]! }, edges: edges, size: items[0].size)
   }
@@ -247,8 +259,87 @@ struct GroupedLayout {
 
   /// The text in the middle of a line. A group covers a long part of the line, so there it is in the middle of the rest.
   private func text(of arrow: Arrow, on points: [Point]) -> PositionedLabel? {
-    guard let size = arrow.edge.label, let source = arrow.source, let target = arrow.target else { return nil }
-    let isPlain = arrow.from == source && arrow.to == target && !items[source].isGroup && !items[target].isGroup
+    guard let size = arrow.edge.label else { return nil }
+    let isPlain = arrow.from == arrow.source && arrow.to == arrow.target && !items[arrow.source!].isGroup && !items[arrow.target!].isGroup
     return EdgeRouter.positionLabel(along: isPlain ? points : part(of: points, from: arrow.from, to: arrow.to), labelSize: size)
+  }
+
+  // MARK: - Arrows between the same two boxes
+
+  /// The numbers of the arrows that would lie on each other. All others are alone.
+  private func bundles() -> [[Int]] {
+    // An arrow to a group points to its middle. A box can stand there, with an arrow of its own.
+    var pairsWithGroup: Set<Pair> = []
+    for arrow in arrows {
+      guard let from = arrow.from, let to = arrow.to, items[arrow.source!].isGroup || items[arrow.target!].isGroup else { continue }
+      pairsWithGroup.insert(Pair(from, to))
+    }
+    var bundles: [[Int]] = [], places: [Pair: Int] = [:]
+    for (number, arrow) in arrows.enumerated() {
+      guard let source = arrow.source, let target = arrow.target else { continue }
+      var pair = Pair(source, target)
+      if let from = arrow.from, let to = arrow.to, pairsWithGroup.contains(Pair(from, to)) { pair = Pair(from, to) }
+      if source != target, let place = places[pair] {
+        bundles[place].append(number)
+      } else {
+        places[pair] = bundles.count
+        bundles.append([number])
+      }
+    }
+    return bundles
+  }
+
+  /// Draws lines side by side. Their texts stand beside them, on the outer side.
+  private func draw(_ bundle: [Int], in edges: inout [PositionedEdge]) {
+    // All of them in the direction of the first arrow
+    let first = arrows[bundle[0]], count = Double(bundle.count)
+    var lines = bundle.map { number -> (number: Int, isReversed: Bool, points: [Point]) in
+      let isReversed = arrows[number].from != first.from
+      return (number, isReversed, isReversed ? edges[number].points.reversed() : edges[number].points)
+    }
+    // From left to right, as they lie already
+    let start = lines[0].points[0], end = lines[0].points.last!
+    func place(_ points: [Point]) -> Double {
+      let (a, b) = (points[0], points.last!)
+      return (end.x - start.x) * (a.y + b.y) - (end.y - start.y) * (a.x + b.x)
+    }
+    lines.sort { (place($0.points), $0.number) < (place($1.points), $1.number) }
+
+    let reach = bundle.map { reach(of: arrows[$0], on: edges[$0].points) }.min()!
+    let distance = min(items[first.level].options.spacing.edgeSpacing, 2 * reach / (count + 1))
+    for (number, line) in lines.enumerated() {
+      let lane = Double(number) - (count - 1) / 2, arrow = arrows[line.number].edge, middles = edges[line.number].points
+      let points = EdgeRouter.shifted(line.points, by: lane * distance)
+      edges[line.number].points = line.isReversed ? points.reversed() : points
+      edges[line.number].label = arrow.label.map {
+        EdgeRouter.positionLabel(
+          along: part(of: points, from: first.from, to: first.to), labelSize: $0,
+          share: bundle.count == 2 ? 0.5 : Double(number + 1) / (count + 1), side: lane > 0 ? 1 : lane < 0 ? -1 : 0
+        )
+      }
+      // The texts at the ends get their places when the ends are cut. Until then they show the side.
+      func aside(_ size: LabelSize?, from middle: Point, over place: Point) -> PositionedLabel? {
+        guard let size, lane != 0 else { return nil }
+        return PositionedLabel(x: 2 * place.x - middle.x, y: 2 * place.y - middle.y, width: size.width, height: size.height)
+      }
+      edges[line.number].sourceLabel = aside(arrow.sourceLabel, from: middles[0], over: edges[line.number].points[0])
+      edges[line.number].targetLabel = aside(arrow.targetLabel, from: middles.last!, over: edges[line.number].points.last!)
+    }
+  }
+
+  /// How far from the middles of its boxes an arrow can start and end, to the side of its line.
+  private func reach(of arrow: Arrow, on points: [Point]) -> Double {
+    func reach(_ box: Int, from: Point, to: Point) -> Double {
+      let item = items[box], middle = item.middle, side = EdgeRouter.side(from: from, to: to), far = item.size.width + item.size.height + 1
+      let geometry = customGeometries[item.node.id] ?? item.node.shape.geometry
+      return [far, -far].map { far in
+        let outside = Point(x: middle.x + side.x * far, y: middle.y + side.y * far)
+        return middle.distance(to: geometry.intersect(center: middle, size: item.size, outsidePoint: outside))
+      }.min()!
+    }
+    // The border of a group is long enough for the arrows from its content.
+    let start = arrow.from == nil ? .infinity : reach(arrow.source!, from: points[0], to: points[1])
+    let end = arrow.to == nil ? .infinity : reach(arrow.target!, from: points[points.count - 2], to: points[points.count - 1])
+    return min(start, end)
   }
 }

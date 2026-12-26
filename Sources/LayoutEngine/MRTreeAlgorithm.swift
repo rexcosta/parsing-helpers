@@ -4,8 +4,8 @@
 /// root. All other edges are drawn, but they do not move a node.
 enum MRTreeAlgorithm {
 
-  static func layout(_ graph: LayoutGraph) -> LayoutResult {
-    GroupedLayout.layout(graph, isTree: true, places: places)
+  static func layout(_ graph: LayoutGraph, customGeometries: [String: any ShapeGeometry] = [:]) -> LayoutResult {
+    GroupedLayout.layout(graph, customGeometries: customGeometries, isTree: true, places: places)
   }
 
   private static func places(of graph: LayoutGraph) -> [Point] {

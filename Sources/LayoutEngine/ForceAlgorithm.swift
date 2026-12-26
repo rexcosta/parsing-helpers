@@ -3,8 +3,8 @@ import Foundation
 /// Force-directed layout using spring-electrical model with simulated annealing.
 enum ForceAlgorithm {
 
-  static func layout(_ graph: LayoutGraph) -> LayoutResult {
-    GroupedLayout.layout(graph, places: places)
+  static func layout(_ graph: LayoutGraph, customGeometries: [String: any ShapeGeometry] = [:]) -> LayoutResult {
+    GroupedLayout.layout(graph, customGeometries: customGeometries, places: places)
   }
 
   private static func places(of graph: LayoutGraph) -> [Point] {

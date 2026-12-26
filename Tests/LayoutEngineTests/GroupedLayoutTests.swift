@@ -1,7 +1,7 @@
 import XCTest
 @testable import LayoutEngine
 
-/// What the stress, force and tree layouts do with groups.
+/// What the stress, force and tree layouts do with groups, and with arrows between the same two boxes.
 final class GroupedLayoutTests: XCTestCase {
 
     private let algorithms = [LayoutAlgorithm.stress, .force, .mrtree]
@@ -168,6 +168,92 @@ final class GroupedLayoutTests: XCTestCase {
         }
     }
 
+    // MARK: - Arrows between the same two boxes
+
+    func test_arrowsInBothDirectionsRunSideBySide() {
+        for algorithm in algorithms {
+            for direction in directions {
+                for nodes in [[box("A"), box("B")], [box("A", 80, 40), box("B", 200, 90), box("C")], [box("A", 70, 10), box("B", 10, 70)]] {
+                    let arrows = [arrow("A>B"), arrow("B>A")] + (nodes.count > 2 ? [arrow("A>C"), arrow("C>A"), arrow("A>C", id: "again")] : [])
+                    let picture = draw(nodes, arrows, LayoutOptions(algorithm: algorithm, direction: direction, postProcessors: [.sporeOverlap]))
+                    XCTAssertEqual(picture.roughProblems, [], "\(algorithm) \(direction)")
+                }
+            }
+        }
+        // They are as far apart as other lines beside each other.
+        for (spacing, distance) in [(10.0, 10.0), (4, 4), (100, 80.0 / 3)] {
+            let options = LayoutOptions(algorithm: .mrtree, spacing: SpacingOptions(nodeSpacing: 50, rankSpacing: 50, edgeSpacing: spacing, groupPadding: 20))
+            let picture = draw([box("A"), box("B")], [arrow("A>B"), arrow("B>A")], options)
+            let places = [picture.line("A>B")[0].x, picture.line("B>A")[0].x]
+            XCTAssertEqual(abs(places[0] - places[1]), distance, accuracy: 1e-9)
+            XCTAssertEqual(places[0] + places[1], 80, accuracy: 1e-9)
+        }
+    }
+
+    /// No text lies on another one or on the line of another one, and all are inside of the picture.
+    func test_textsOfArrowsInBothDirections() {
+        for algorithm in algorithms {
+            for direction in directions {
+                let end = LabelSize(width: 10, height: 15)
+                // Long lines, because nothing makes room for texts between the boxes
+                let options = LayoutOptions(
+                    algorithm: algorithm, direction: direction, spacing: SpacingOptions(nodeSpacing: 50, rankSpacing: 120, edgeSpacing: 10, groupPadding: 20),
+                    stressOptions: StressOptions(desiredEdgeLength: 250), forceOptions: ForceOptions(repulsion: 300_000)
+                )
+                let picture = draw([box("A"), box("B")], ["A>B", "B>A"].map { arrow($0, label: text, start: end, end: end) }, options)
+                XCTAssertEqual(picture.roughProblems, [], "\(algorithm) \(direction)")
+                let page = CGRect(x: 0, y: 0, width: picture.result.size.width, height: picture.result.size.height)
+                let texts = picture.result.edges.flatMap { edge in edge.texts.map { (edge: edge.id, frame: $0.frame) } }
+                XCTAssertEqual(texts.count, 6)
+                for (n, a) in texts.enumerated() {
+                    XCTAssertTrue(page.insetBy(dx: -0.01, dy: -0.01).contains(a.frame), "\(algorithm) \(direction): \(a) is outside of the picture")
+                    for b in texts[(n + 1)...] { XCTAssertFalse(a.frame.covers(b.frame), "\(algorithm) \(direction): \(a) and \(b)") }
+                    for edge in picture.result.edges {
+                        XCTAssertFalse(edge.segments.contains { a.frame.isCrossed(by: $0) }, "\(algorithm) \(direction): \(edge.id) runs through \(a)")
+                    }
+                    // Each text is nearer to its own line.
+                    let distances = picture.result.edges.sorted { first, _ in first.id == a.edge }.map { edge in edge.segments.map { a.frame.distance(to: $0) }.min()! }
+                    XCTAssertLessThan(distances[0], distances[1], "\(algorithm) \(direction): \(a)")
+                }
+            }
+        }
+    }
+
+    /// An arrow to a group points to its middle, and there can be a box.
+    func test_arrowsToAGroupAndToTheBoxInside() {
+        for algorithm in algorithms {
+            for title in [nil, LabelSize(width: 60, height: 18)] {
+                for direction in directions {
+                    let picture = draw(
+                        [group("G", title: title, [box("a")]), box("X")], [arrow("a>X"), arrow("X>G")], LayoutOptions(algorithm: algorithm, direction: direction)
+                    )
+                    XCTAssertEqual(picture.ids, ["G", "a", "X"], "\(algorithm) \(direction)")
+                    XCTAssertEqual(picture.roughProblems, [], "\(algorithm) \(direction)")
+                    let (a, b) = (picture.result.edges[0].segments, picture.result.edges[1].segments)
+                    XCTAssertFalse(a.contains { a in b.contains { a.shares($0) || a.crosses($0) } }, "\(algorithm) \(direction)")
+                }
+            }
+        }
+    }
+
+    /// A plain picture stays as large as its boxes, also if a text stands out of it.
+    func test_pictureGrowsForTextsBesideLines() {
+        for algorithm in algorithms {
+            let wide = LabelSize(width: 1_000, height: 1_000), options = LayoutOptions(algorithm: algorithm)
+            let one = arrow("A>B", label: wide), boxes = draw([box("A"), box("B")], [arrow("A>B")], options).result.size
+            // Two arrows to a box that is not there are no lines side by side.
+            for arrows in [[one], [one, arrow("A>x"), arrow("x>A")]] {
+                XCTAssertEqual(draw([box("A"), box("B")], arrows, options).result.size, boxes, "\(algorithm)")
+            }
+            for picture in [
+                draw([box("A"), box("B")], [one, arrow("B>A", label: wide)], options), draw([group("G", [box("A")]), box("B")], [one], options),
+            ] {
+                let page = CGRect(x: -0.01, y: -0.01, width: picture.result.size.width + 0.02, height: picture.result.size.height + 0.02)
+                XCTAssertTrue(picture.result.edges.flatMap(\.texts).allSatisfy { page.contains($0.frame) }, "\(algorithm)")
+            }
+        }
+    }
+
     // MARK: - Random graphs
 
     func test_randomGraphsWithGroups() {
@@ -187,7 +273,10 @@ final class GroupedLayoutTests: XCTestCase {
             }
 
             let nodes = boxes(depth: 0)
-            let arrows = dice.arrows(.random(in: 1...(ids.count + 2), using: &dice), between: ids, loops: 0, endTexts: seed % 2 * 30)
+            var arrows = dice.arrows(.random(in: 1...(ids.count + 2), using: &dice), between: ids, loops: 0, endTexts: seed % 2 * 30)
+            for (number, edge) in arrows.enumerated() where dice.chance(20) {
+                arrows.append(LayoutEdge(id: "back \(number)", source: edge.target, target: edge.source, label: edge.label))
+            }
             var options = dice.options()
             if dice.chance(50) {
                 options.spacing = SpacingOptions(

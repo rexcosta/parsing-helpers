@@ -12,6 +12,12 @@ public struct LayoutResult: Sendable, Equatable, Hashable, Codable {
 }
 
 extension LayoutResult {
+  /// Whether there are two lines between the same two nodes, in one direction or in both.
+  var hasEdgesSideBySide: Bool {
+    var pairs: Set<Set<String>> = []
+    return edges.contains { !$0.points.isEmpty && $0.source != $0.target && !pairs.insert([$0.source, $0.target]).inserted }
+  }
+
   /// Makes the picture larger if a text stands beyond its border.
   mutating func makeRoomForTexts() {
     let texts = edges.flatMap { [$0.label, $0.sourceLabel, $0.targetLabel] }.compactMap { $0 }

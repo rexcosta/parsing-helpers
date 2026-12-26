@@ -105,7 +105,7 @@ struct Picture {
 
     /// What is wrong with a picture whose lines run straight from box to box. They can run through boxes and cross each
     /// other there, and nothing makes room for texts between the boxes.
-    var roughProblems: [String] { overlaps + lostLines + lostTexts + outside }
+    var roughProblems: [String] { overlaps + lostLines + lostTexts + doubleLines + outside }
 
     /// Boxes on top of each other, and boxes that stick out of their group.
     private var overlaps: [String] {
@@ -217,6 +217,17 @@ struct Picture {
                 if a.source == b.source, arrows[a.id]?.sourceKind == arrows[b.id]?.sourceKind { continue }
                 if a.target == b.target, arrows[a.id]?.targetKind == arrows[b.id]?.targetKind { continue }
                 if a.segments.contains(where: { s in b.segments.contains { s.shares($0) } }) { found.append("\(a.id) and \(b.id) share a line") }
+            }
+        }
+        return found
+    }
+
+    /// Arrows between the same two boxes that lie on each other.
+    private var doubleLines: [String] {
+        var found: [String] = []
+        for (n, a) in result.edges.enumerated() {
+            for b in result.edges[(n + 1)...] where Set([a.source, a.target]) == [b.source, b.target] {
+                if a.segments.contains(where: { s in b.segments.contains { s.shares($0) } }) { found.append("\(a.id) and \(b.id) lie on each other") }
             }
         }
         return found
