@@ -440,6 +440,8 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-CMT-004 | Comments inside a block construct (table, enum, etc.) do not terminate the block |
 | AC-CMT-005 | A trailing comment on the same line after a definition (e.g., `id integer [pk] // primary key`) does not affect parsing of that definition |
 | AC-CMT-006 | `//` inside a single-quoted string literal `'http://example.com'` does NOT start a comment; the full URL is part of the string value |
+| AC-CMT-007 | A block comment `/* text */` produces a `.comment` token and no AST node. It can stand wherever a blank can, also inside a line: `id /* key */ integer [pk]`. One over several lines is a line break too. It ends at the first `*/` |
+| AC-CMT-008 | A block comment without its `*/` reaches to the end of the text and produces an error diagnostic (`unterminatedComment`) |
 
 ---
 
@@ -483,6 +485,7 @@ Every diagnostic produced by the parser has a non-nil `code` field set to one of
 | `unterminatedQuotedIdentifier` | error | AC-TOK-032 | Double-quoted identifier not closed |
 | `unterminatedExpression` | error | AC-TOK-033 | Backtick expression not closed |
 | `unterminatedMultiLineString` | error | AC-TOK-034 | Triple-quoted multi-line string not closed |
+| `unterminatedComment` | error | AC-CMT-008 | Block comment `/* */` not closed |
 | `unexpectedCharacter` | error | AC-TOK-035 | Character cannot be classified into any token |
 | `invalidHexColor` | error | AC-TOK-037 | Malformed hex color literal |
 | `unexpectedToken` | error | AC-ERR-006/020/023, AC-REC-012 | Token not expected in current context |
@@ -723,7 +726,7 @@ public enum DbmlTokenKind: String, Sendable, Equatable, Hashable, Codable {
     // Whitespace & Comments
     case newline                    // \n, \r\n, \r
     case whitespace                 // spaces, tabs
-    case comment                    // // ...
+    case comment                    // // ... and /* ... */
 
     // Special
     case eof                        // end of input
@@ -1028,6 +1031,7 @@ public enum DbmlDiagnosticCode: String, Sendable, Equatable {
     case unterminatedQuotedIdentifier
     case unterminatedExpression
     case unterminatedMultiLineString
+    case unterminatedComment
     case unexpectedCharacter
     case invalidHexColor
     case expectedToken
@@ -1065,7 +1069,7 @@ public enum DbmlDiagnosticCode: String, Sendable, Equatable {
 | AC-GAP-006 | **No multi-file support** — Single `String` input only; no `import` or `include` directive | Multi-file DBML projects require pre-assembly of files before parsing |
 | AC-GAP-007 | **No streaming / async parsing** — `parse(_:)` requires the full source string in memory | Very large DBML files require full memory allocation |
 | AC-GAP-008 | **No custom type validation** — Column types are stored as raw `ColumnType` with string name; no dialect-specific type checking | Type validity checking (e.g., "is `BIGSERIAL` valid for PostgreSQL?") requires external rules |
-| AC-GAP-009 | **No block comments** — DBML specifies only `//` single-line comments; `/* */` is not part of the DBML spec | `/*` produces an `unexpectedCharacter` diagnostic |
+| AC-GAP-009 | **No block comments in each other** — As in DBML, the first `*/` ends a comment (AC-CMT-007) | The text behind it is read as DBML: `/* a /* b */ c */` leaves `c */` |
 | AC-GAP-010 | **Records column-name mapping not validated** — Record values are not validated against the table's column names, types, or count (beyond the `raggedRecords` warning) | Consumers must correlate record row positions with column definitions manually |
 | AC-GAP-011 | **No DBML version detection** — No version field or syntax version negotiation | Future DBML syntax changes may require a version-aware parser |
 | AC-GAP-012 | **Not all of DBML** — Not supported are `Dep` and `[dep: ...]`, `Metadata` and settings with free names (`[owner: 'x']` of a column), `DiagramView`, `use` and `reuse`, definitions inside a `Project`, and the settings `inactive`, `color` and `note` of a relationship | An unsupported definition produces an `unexpectedToken` error diagnostic, an unsupported column setting an `unknownSetting` warning diagnostic. Unsupported settings of an index, a check, an enum value, a relationship or a table group are left out without a message |

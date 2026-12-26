@@ -3,6 +3,7 @@ public enum DbmlDiagnosticCode: String, Sendable, Equatable, Hashable, Codable {
   case unterminatedQuotedIdentifier
   case unterminatedExpression
   case unterminatedMultiLineString
+  case unterminatedComment
   case unexpectedCharacter
   case invalidHexColor
   case expectedToken

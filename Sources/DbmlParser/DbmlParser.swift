@@ -1350,7 +1350,7 @@ private extension DbmlTokenKind {
   }
 
   var isTrivia: Bool {
-    self == .newline || self == .comment || self == .whitespace
+    self == .newline || self == .whitespace
   }
 }
 
@@ -1364,6 +1364,7 @@ private extension DbmlToken {
 // MARK: - Parser State
 
 private struct ParserState {
+  /// All tokens without the comments. One over several lines is a line break here.
   let tokens: [DbmlToken]
   let source: String
   var position: Int = 0
@@ -1386,6 +1387,10 @@ private struct ParserState {
   )
 
   init(tokens: [DbmlToken], source: String, diagnostics: DiagnosticCollection) {
+    let tokens = tokens.compactMap { token in
+      guard token.kind == .comment else { return token }
+      return token.range.end.line > token.range.start.line ? DbmlToken(kind: .newline, literal: token.literal, range: token.range) : nil
+    }
     self.tokens = tokens
     self.source = source
     self.limit = tokens.count - 1
@@ -1505,7 +1510,7 @@ private struct ParserState {
 
   /// Whether a value in the line of a record ends here.
   var isAtFieldEnd: Bool {
-    [.comma, .newline, .comment, .rightBrace, .eof].contains(currentKind)
+    [.comma, .newline, .rightBrace, .eof].contains(currentKind)
   }
 
   // MARK: Brackets
@@ -1544,8 +1549,6 @@ private struct ParserState {
         let nextPart = next(after: end)
         guard last == position || tokens[last].kind == .comma, isListPart(at: nextPart) else { return end }
         end = nextPart - 1
-      case .comment:
-        break
       default:
         last = end
       }
@@ -1559,7 +1562,7 @@ private struct ParserState {
     let words = (kind(at: index), kind(at: index + 1))
     guard words.0.isName else { return false }
     return words == (.kwNot, .nullLiteral) || words == (.kwPrimary, .kwKey)
-      || [.colon, .comma, .newline, .comment, .eof].contains(words.1)
+      || [.colon, .comma, .newline, .eof].contains(words.1)
   }
 
   /// Finds the closing bracket of each open one. A brace, or the next `[`, shows that the closing one is missing.

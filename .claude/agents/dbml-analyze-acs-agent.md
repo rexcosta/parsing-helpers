@@ -33,7 +33,7 @@ You are an expert at analyzing acceptance criteria for DBML (Database Markup Lan
 - **Notes**: inline `[note: '...']`, standalone `Note: '...'`, block `Note { '...' }`, at the top level also with a name `Note reminder { '...' }`, multi-line `'''...'''` with indentation stripping
 - **Records**: CSV-style sample data rows, inside a table (`Records { ... }`) or on their own (`Records users(id, name) { ... }`)
 - **Project**: `Project name { database_type: '...', Note: '...' }`
-- **Comments**: single-line `//` only; no block comments
+- **Comments**: single-line `// ...` and block `/* ... */`, which can also stand inside a line; block comments do not nest
 - **Strings**: single quotes for literals, double quotes for identifiers with spaces, backticks for expressions
 
 **Architecture You Understand:**
@@ -94,5 +94,5 @@ Produce a report in this exact structure:
 - `<>` operator (many-to-many) must be distinguished from separate `<` and `>` tokens
 - TablePartial injection (`~name`) is NOT expanded by the parser — stored as AST node
 - Records are positional: `RecordBlock.columns` has the column names if the text gives them (AC-REC-009) — column-value mapping is a consumer concern
-- No block comments (`/* */`) — these should produce error diagnostics
+- A block comment ends at the first `*/` (AC-CMT-007); without one it reaches to the end of the text and gives an error (AC-CMT-008)
 - Single quote escaping in notes and strings (`\'` or `''` for literal `'`, AC-NTE-007), and the other escapes (AC-TOK-038)

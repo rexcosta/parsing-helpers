@@ -97,6 +97,8 @@ struct DbmlLexer: Sendable {
       case UInt8(ascii: "/"):
         if peekNext() == UInt8(ascii: "/") {
           tokens.append(scanComment())
+        } else if peekNext() == UInt8(ascii: "*") {
+          tokens.append(scanBlockComment())
         } else {
           tokens.append(scanUnknown())
         }
@@ -287,6 +289,29 @@ struct DbmlLexer: Sendable {
     let range = SourceRange(start: start, end: end)
     let literal = range.substring(from: source)
     return DbmlToken(kind: .comment, literal: literal, range: range)
+  }
+
+  /// `/* … */`, maybe over several lines. Without the end it reaches to the end of the text.
+  private mutating func scanBlockComment() -> DbmlToken {
+    let start = currentPosition()
+    advanceOne() // consume /
+    advanceOne() // consume *
+    while !isAtEnd && !(currentByte == UInt8(ascii: "*") && peekNext() == UInt8(ascii: "/")) {
+      if currentByte == UInt8(ascii: "\n") || currentByte == UInt8(ascii: "\r") {
+        skipLineBreak()
+      } else {
+        advanceOne()
+      }
+    }
+    let isClosed = !isAtEnd
+    advanceOne() // consume *
+    advanceOne() // consume /
+
+    let range = SourceRange(start: start, end: currentPosition())
+    if !isClosed {
+      diagnostics.append(Diagnostic.error("Unterminated comment", at: range, code: DbmlDiagnosticCode.unterminatedComment.rawValue))
+    }
+    return DbmlToken(kind: .comment, literal: range.substring(from: source), range: range)
   }
 
   // MARK: - Less Than / Many-to-Many
