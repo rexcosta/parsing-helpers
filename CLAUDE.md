@@ -9,7 +9,7 @@ Multi-format parser package with diagram layout and rendering. Zero external dep
 3. **Mermaid** — MermaidCore (shared lexer, tokens, result, all diagram models), eight diagram modules (Flowchart, Sequence, Class, State, ER, Gitgraph, Timeline, Gantt), and MermaidParser, which detects the diagram type and dispatches.
 4. **LayoutEngine** — graph layout (layered, stress, force, MRTree). No parser dependency.
 5. **DiagramRenderer** — draws a `LayoutResult` to a SwiftUI `Canvas`. Depends on LayoutEngine.
-6. **MermaidRenderer** — a Mermaid text as a picture. Turns the model of `MermaidParser` into a `LayoutGraph`, and hands the result to DiagramRenderer. The only module that knows both the parsers and the drawing.
+6. **MermaidRenderer** — a Mermaid text as a picture. Turns the model of `MermaidParser` into a `LayoutGraph`, or lays it out itself (sequence diagrams), and hands the result to DiagramRenderer. The only module that knows both the parsers and the drawing.
 
 Library products, one per module: `ParserCore`, `JsonParser`, `CsvParser`, `XmlParser`, `YamlParser`, `SqlParser`, `MarkdownParser`, `DbmlParser`, `RtfParser`, `MermaidCore`, `MermaidFlowchart`, `MermaidSequence`, `MermaidClass`, `MermaidState`, `MermaidER`, `MermaidGitgraph`, `MermaidTimeline`, `MermaidGantt`, `MermaidParser`, `LayoutEngine`, `DiagramRenderer`, `MermaidRenderer`.
 

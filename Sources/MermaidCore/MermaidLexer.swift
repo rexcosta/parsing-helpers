@@ -1258,7 +1258,12 @@ private struct Scanner {
       }
 
     case .sequence:
-      switch lexeme {
+      // As in Mermaid, capital letters make no difference.
+      switch lexeme.lowercased() {
+      case "end": return .kwEnd
+      case "title": return .kwTitle
+      case "acctitle": return .kwAccTitle
+      case "accdescr": return .kwAccDescr
       case "participant": return .kwParticipant
       case "actor": return .kwActor
       case "boundary": return .kwBoundary
@@ -1271,12 +1276,12 @@ private struct Scanner {
       case "destroy": return .kwDestroy
       case "activate": return .kwActivate
       case "deactivate": return .kwDeactivate
-      case "Note": return .kwNote
+      case "note": return .kwNote
       case "loop": return .kwLoop
       case "alt": return .kwAlt
       case "else": return .kwElse
       case "opt": return .kwOpt
-      case "par": return .kwPar
+      case "par", "par_over": return .kwPar
       case "and": return .kwAnd
       case "critical": return .kwCritical
       case "option": return .kwOption

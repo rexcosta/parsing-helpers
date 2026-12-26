@@ -15,7 +15,7 @@ extension NodeShape {
       .box(Size(width: 2 * radius, height: 2 * radius), radii: Size(width: radius, height: radius))
     }
     return switch self {
-    case .rectangle, .subroutine, .bar: .box(size, radii: Size(width: 0, height: 0))
+    case .rectangle, .subroutine, .bar, .person: .box(size, radii: Size(width: 0, height: 0))
     case .roundedRect: .box(size, radii: Size(width: min(x, y) * 0.2, height: min(x, y) * 0.2))
     case .stadium: .box(size, radii: Size(width: min(x, y), height: min(x, y)))
     case .cylindrical: .box(size, radii: Size(width: x, height: y * 0.2))

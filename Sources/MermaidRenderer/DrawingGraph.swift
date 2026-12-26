@@ -144,18 +144,8 @@ struct DrawingGraph {
     drawing.targetLabels = targetLabels
     drawing.style.nodeStyles.merge(nodeStyles) { app, own in own.replaced(by: app) }
     drawing.style.edgeStyles.merge(edgeStyles) { app, own in own.replaced(by: app) }
-    if !title.isEmpty {
-      let id = unusedID("title")
-      layout.nodes.append(PositionedNode(
-        id: id, x: (layout.size.width - titleSize.width) / 2, y: margin, width: titleSize.width, height: titleSize.height,
-        shape: .rectangle, children: []
-      ))
-      drawing.nodeLabels[id] = title
-      drawing.style.nodeStyles[id] = NodeStyleOverride(
-        fillColor: style.edgeLabelBackground, strokeColor: .clear, fontColor: style.edgeFontColor
-      )
-    }
     drawing.layout = layout
+    drawing.addTitle(title, size: titleSize, top: margin, id: unusedID("title"))
     return drawing
   }
 
@@ -167,18 +157,30 @@ struct DrawingGraph {
   }
 }
 
-private extension NodeStyleOverride {
+extension MermaidDrawing {
+  /// Puts a title into the middle above the picture, where the layout has room for it.
+  mutating func addTitle(_ title: String, size: Size, top: Double, id: String) {
+    guard !title.isEmpty, let width = layout?.size.width else { return }
+    layout?.nodes.append(PositionedNode(
+      id: id, x: (width - size.width) / 2, y: top, width: size.width, height: size.height, shape: .rectangle, children: []
+    ))
+    nodeLabels[id] = title
+    style.nodeStyles[id] = NodeStyleOverride(fillColor: style.edgeLabelBackground, strokeColor: .clear, fontColor: style.edgeFontColor)
+  }
+}
+
+extension NodeStyleOverride {
   /// This look with the fields of another one in front.
   func replaced(by other: Self) -> Self {
     Self(
       fillColor: other.fillColor ?? fillColor, strokeColor: other.strokeColor ?? strokeColor, strokeWidth: other.strokeWidth ?? strokeWidth,
       fontColor: other.fontColor ?? fontColor, strokePattern: other.strokePattern ?? strokePattern,
-      innerFillColor: other.innerFillColor ?? innerFillColor
+      innerFillColor: other.innerFillColor ?? innerFillColor, isBehindLines: other.isBehindLines ?? isBehindLines
     )
   }
 }
 
-private extension EdgeStyleOverride {
+extension EdgeStyleOverride {
   /// This look with the fields of another one in front.
   func replaced(by other: Self) -> Self {
     Self(

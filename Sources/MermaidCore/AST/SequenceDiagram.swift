@@ -10,12 +10,12 @@ public struct SequenceDiagram: Sendable, Equatable, Codable {
   public let blocks: [SequenceBlock]
   /// Notes attached to the diagram.
   public let notes: [SequenceNote]
-  /// Activation spans tracked in the diagram.
+  /// The `activate` and `deactivate` statements in the order of the text.
   public let activationSpans: [ActivationSpan]
   /// The diagram title from a `title` statement.
   public let title: String?
-  /// Whether `autonumber` is enabled.
-  public let autonumber: Bool
+  /// The `autonumber` statements in the order of the text. Each one counts for the messages behind it.
+  public let autonumbers: [MermaidAutonumber]
   /// The source range covering the entire diagram.
   public let range: SourceRange
   /// Accessibility title extracted from `accTitle`.
@@ -34,7 +34,7 @@ public struct SequenceDiagram: Sendable, Equatable, Codable {
     notes: [SequenceNote] = [],
     activationSpans: [ActivationSpan] = [],
     title: String? = nil,
-    autonumber: Bool = false,
+    autonumbers: [MermaidAutonumber] = [],
     range: SourceRange,
     accessibilityTitle: String? = nil,
     accessibilityDescription: String? = nil,
@@ -47,13 +47,16 @@ public struct SequenceDiagram: Sendable, Equatable, Codable {
     self.notes = notes
     self.activationSpans = activationSpans
     self.title = title
-    self.autonumber = autonumber
+    self.autonumbers = autonumbers
     self.range = range
     self.accessibilityTitle = accessibilityTitle
     self.accessibilityDescription = accessibilityDescription
     self.frontmatter = frontmatter
     self.directives = directives
   }
+
+  /// Whether messages have numbers: an `autonumber` statement turns them on.
+  public var autonumber: Bool { autonumbers.contains(where: \.isEnabled) }
 }
 
 // MARK: - Participant Type
@@ -129,6 +132,9 @@ public enum SequenceArrowType: String, Sendable, Equatable, Codable {
   case dottedCross
   case solidOpen
   case dottedOpen
+  /// With an arrow at both ends, as `<<->>`.
+  case solidBidirectional
+  case dottedBidirectional
 }
 
 // MARK: - Notes
@@ -161,15 +167,41 @@ public struct SequenceNote: Sendable, Equatable, Codable {
 
 // MARK: - Activation
 
-/// An activation span for a participant.
+/// An `activate` or a `deactivate` statement. The two of them around some messages make a span.
 public struct ActivationSpan: Sendable, Equatable, Codable {
   /// The participant name.
   public let participant: String
+  /// True for `activate`, false for `deactivate`.
+  public let isStart: Bool
   /// The source range of the activation statement.
   public let range: SourceRange
 
-  public init(participant: String, range: SourceRange) {
+  public init(participant: String, isStart: Bool = true, range: SourceRange) {
     self.participant = participant
+    self.isStart = isStart
+    self.range = range
+  }
+}
+
+// MARK: - Numbers
+
+/// An `autonumber` statement: `autonumber`, `autonumber 10`, `autonumber 10 5` or `autonumber off`.
+///
+/// Messages count from the first one of the text on, also those without a number.
+public struct MermaidAutonumber: Sendable, Equatable, Codable {
+  /// Whether the messages behind it have numbers. False for `autonumber off`.
+  public let isEnabled: Bool
+  /// The number of the next message. Nil if the count goes on as it was.
+  public let start: Int?
+  /// How much larger each further number is. Nil if the statement has none: 1 behind a new start, or else as it was.
+  public let step: Int?
+  /// The source range of the statement.
+  public let range: SourceRange
+
+  public init(isEnabled: Bool, start: Int? = nil, step: Int? = nil, range: SourceRange) {
+    self.isEnabled = isEnabled
+    self.start = start
+    self.step = step
     self.range = range
   }
 }

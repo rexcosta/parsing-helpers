@@ -1,4 +1,4 @@
-/// Built-in node shapes: the 15 shapes of the flowchart parser, and a bar.
+/// Built-in node shapes: the 15 shapes of the flowchart parser, a bar and a person.
 public enum NodeShape: String, Sendable, Equatable, Hashable, Codable {
   case rectangle
   case roundedRect
@@ -18,6 +18,8 @@ public enum NodeShape: String, Sendable, Equatable, Hashable, Codable {
   /// A bar across the flow, such as a fork in a state diagram. `width` is how long it is, and `height` how thick. The
   /// layered layout turns it if the flow around it is horizontal.
   case bar
+  /// A figure above its text, such as an actor. Arrows end at the box around both.
+  case person
 }
 
 extension NodeShape {

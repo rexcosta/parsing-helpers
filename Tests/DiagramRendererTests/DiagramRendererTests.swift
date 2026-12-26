@@ -100,7 +100,7 @@ final class DiagramRendererTests: XCTestCase {
 
     @MainActor
     func test_DR07_allShapesRender() throws {
-        for shape in allShapes {
+        for shape in allShapes + [.person] {
             let result = LayoutResult(
                 nodes: [PositionedNode(id: "N", x: 0, y: 0, width: 80, height: 40, shape: shape, children: [])],
                 edges: [], size: Size(width: 80, height: 40)
@@ -150,6 +150,34 @@ final class DiagramRendererTests: XCTestCase {
         XCTAssertEqual(pixels[30, 100], "green", "inner group")
         XCTAssertEqual(pixels[70, 100], "blue", "arrow inside the groups")
         XCTAssertEqual(pixels[70, 60], "white", "box above its arrow")
+    }
+
+    /// An area that is no group, such as a frame around some messages, can lie where groups do.
+    @MainActor
+    func test_DR09_boxesBehindTheLines() throws {
+        func box(_ id: String, x: Double, width: Double, children: [PositionedNode] = []) -> PositionedNode {
+            PositionedNode(id: id, x: x, y: 0, width: width, height: 60, shape: .rectangle, children: children)
+        }
+        let result = LayoutResult(
+            nodes: [
+                box("front", x: 0, width: 40), box("back", x: 40, width: 100), box("above", x: 60, width: 20),
+                box("group", x: 120, width: 60, children: [box("inside", x: 160, width: 20)]),
+            ],
+            edges: [PositionedEdge(id: "e1", source: "", target: "", points: [Point(x: 0, y: 30), Point(x: 180, y: 30)], label: nil)],
+            size: Size(width: 180, height: 60)
+        )
+        var style = DiagramStyle(nodeFillColor: .white, edgeStrokeColor: Pixels.blue, edgeStrokeWidth: 6, arrowStyle: .none)
+        style.nodeStyles["back"] = NodeStyleOverride(fillColor: Pixels.red, isBehindLines: true)
+        style.nodeStyles["above"] = NodeStyleOverride(fillColor: Pixels.green, isBehindLines: true)
+        style.nodeStyles["group"] = NodeStyleOverride(fillColor: Pixels.green)
+        style.nodeStyles["inside"] = NodeStyleOverride(fillColor: Pixels.red, isBehindLines: true)
+
+        let pixels = try Pixels(DiagramView(result: result, style: style, nodeLabels: ["back": "H"]), width: 180, height: 60)
+        let places = [10, 50, 70, 100, 130, 150, 170]
+        XCTAssertEqual(places.map { pixels[$0, 10] }, ["white", "red", "green", "red", "green", "green", "red"], "beside the line")
+        XCTAssertEqual(places.map { pixels[$0, 30] }, ["white", "blue", "blue", "blue", "blue", "blue", "blue"], "on the line")
+        // Its text is there too, here below the line.
+        XCTAssertTrue((82..<98).contains { x in (20..<40).contains { pixels[x, $0] == "black" } })
     }
 
     // MARK: - Names

@@ -204,16 +204,13 @@ final class MermaidSequenceACTests: XCTestCase {
             A--xB: dotted cross
             A-)B: solid async
             A--)B: dotted async
+            A<<->>B: solid both
+            A <<-->> +B: dotted both
         """)
-        XCTAssertEqual(diagram?.messages.count, 8)
-        XCTAssertEqual(diagram?.messages[0].arrowType, .solid)
-        XCTAssertEqual(diagram?.messages[1].arrowType, .dotted)
-        XCTAssertEqual(diagram?.messages[2].arrowType, .solidArrow)
-        XCTAssertEqual(diagram?.messages[3].arrowType, .dottedArrow)
-        XCTAssertEqual(diagram?.messages[4].arrowType, .solidCross)
-        XCTAssertEqual(diagram?.messages[5].arrowType, .dottedCross)
-        XCTAssertEqual(diagram?.messages[6].arrowType, .solidOpen)
-        XCTAssertEqual(diagram?.messages[7].arrowType, .dottedOpen)
+        XCTAssertEqual(diagram?.messages.map(\.arrowType), [
+            .solid, .dotted, .solidArrow, .dottedArrow, .solidCross, .dottedCross, .solidOpen, .dottedOpen, .solidBidirectional, .dottedBidirectional,
+        ])
+        XCTAssertEqual(diagram?.messages.last?.activateTarget, true)
     }
 
     /// SP-29: Empty message text is valid.
@@ -296,9 +293,8 @@ final class MermaidSequenceACTests: XCTestCase {
             activate Alice
             deactivate Alice
         """)
-        XCTAssertNotNil(diagram)
-        // Both activate and deactivate produce activation spans
-        XCTAssertEqual(diagram?.activationSpans.count, 2)
+        XCTAssertEqual(diagram?.activationSpans.map(\.participant), ["Alice", "Alice"])
+        XCTAssertEqual(diagram?.activationSpans.map(\.isStart), [true, false])
     }
 
     /// SP-37: Shorthand `+` on target is equivalent to activate.
@@ -487,6 +483,213 @@ final class MermaidSequenceACTests: XCTestCase {
         XCTAssertEqual(diag.all.first?.range.start.line, 5)
     }
 
+    /// SP-14: A name goes up to an arrow, a colon, a comma or the end of the line. So it can have blanks and signs.
+    func test_SP14_namesOfSeveralWords() {
+        let (diagram, diag) = parse("""
+        sequenceDiagram
+            participant Web Browser
+            participant  API v2  as Public API
+            actor End User as Customer
+            End User->>+Web Browser: opens
+            Web Browser -->>  Auth Service (EU) : asks: who?
+            activate Auth Service (EU)
+            Note over Web Browser , Auth Service (EU): both
+            Note right of End User: one
+            deactivate Auth Service (EU)
+            /login-)api.example.com: go
+            user@home -x 42: stop
+        """)
+        XCTAssertEqual(diag.all, [])
+        XCTAssertEqual(diagram?.participants.map(\.name), [
+            "Web Browser", "API v2", "End User", "Auth Service (EU)", "/login", "api.example.com", "user@home", "42",
+        ])
+        XCTAssertEqual(diagram?.participants.compactMap(\.alias), ["Public API", "Customer"])
+        XCTAssertEqual(diagram?.messages.map(\.from), ["End User", "Web Browser", "/login", "user@home"])
+        XCTAssertEqual(diagram?.messages.map(\.to), ["Web Browser", "Auth Service (EU)", "api.example.com", "42"])
+        XCTAssertEqual(diagram?.messages.map(\.text), ["opens", "asks: who?", "go", "stop"])
+        XCTAssertEqual(diagram?.messages.map(\.activateTarget), [true, false, false, false])
+        XCTAssertEqual(diagram?.activationSpans.map(\.participant), ["Auth Service (EU)", "Auth Service (EU)"])
+        XCTAssertEqual(diagram?.notes.map(\.participants), [["Web Browser", "Auth Service (EU)"], ["End User"]])
+        XCTAssertEqual(diagram?.participants.last?.range.start.line, 11)
+        XCTAssertEqual(diagram?.participants.last?.range.start.column, 17)
+        XCTAssertEqual(diagram?.participants.last?.range.end.column, 19)
+    }
+
+    /// SP-14: The quotes around a name are no part of it.
+    func test_SP14_namesInQuotes() {
+        let (diagram, diag) = parse("sequenceDiagram\n  participant \"Alice Smith\"\n  \"Alice Smith\"->>\"Bob: B\": hi\n  Alice Smith->>Robot \"Seven\": hi")
+        XCTAssertEqual(diag.all, [])
+        XCTAssertEqual(diagram?.participants.map(\.name), ["Alice Smith", "Bob: B", "Robot \"Seven\""])
+    }
+
+    /// SP-09 is not supported. What stands in braces behind a name is left out, and the name stays.
+    func test_SP14_settingsBehindANameAreNoPartOfIt() {
+        for settings in ["@{ \"type\": \"database\" }", " @{ \"type\" : \"actor\" }", "@{ type: database }", " {\"type\": \"actor\"}", "{\"type\": \"actor\"}"] {
+            let (diagram, diag) = parse("sequenceDiagram\n  participant Orders DB\(settings)\n  A->>Orders DB: hi")
+            XCTAssertEqual(diagram?.participants.map(\.name), ["Orders DB", "A"], settings)
+            XCTAssertEqual(diag.map(\.severity), [.warning], settings)
+            // Behind them an alias can follow, or the end of the text.
+            let (last, lastDiag) = parse("sequenceDiagram\n  participant Orders DB\(settings) as Orders\n  participant C\(settings)")
+            XCTAssertEqual(last?.participants.map(\.name), ["Orders DB", "C"], settings)
+            XCTAssertEqual(last?.participants.map(\.alias), ["Orders", nil], settings)
+            XCTAssertEqual(lastDiag.map(\.severity), [.warning, .warning], settings)
+        }
+        XCTAssertEqual(parse("sequenceDiagram\n  participant /users/{id}").0?.participants.map(\.name), ["/users/{id}"])
+    }
+
+    /// SP-15: Before an arrow, behind it and in a declaration a keyword is a name.
+    func test_SP15_namesLikeKeywords() {
+        let (diagram, diag) = parse("""
+        sequenceDiagram
+            participant database
+            participant queue as Jobs
+            actor control
+            participant loop
+            database->>queue: a
+            Entity->>boundary: b
+            loop->>note: c
+            alt d
+                End->>end: e
+                Option->>as: f
+            else g
+                else->>title: h
+                End User->>Note Taker: i
+            end
+            Note Taker->>links: j
+            title->>Box: k
+        """)
+        XCTAssertEqual(diag.all, [])
+        XCTAssertEqual(diagram?.messages.map(\.from), ["database", "Entity", "loop", "Note Taker", "title"])
+        XCTAssertEqual(diagram?.messages.map(\.to), ["queue", "boundary", "note", "links", "Box"])
+        XCTAssertEqual(diagram?.blocks.map(\.label), ["d"])
+        XCTAssertEqual(diagram?.blocks.first?.messages.map(\.from), ["End", "Option"])
+        XCTAssertEqual(diagram?.blocks.first?.messages.map(\.to), ["end", "as"])
+        XCTAssertEqual(diagram?.blocks.first?.alternatives?.first?.messages.map(\.from), ["else", "End User"])
+        XCTAssertNil(diagram?.title)
+    }
+
+    /// SP-15: `as` has a meaning only in a declaration, and only behind a name.
+    func test_SP15_asInNames() {
+        let (diagram, diag) = parse("sequenceDiagram\n  participant as as Alias\n  Jane as admin->>Bob as user: x\n  loop ->> as: y")
+        XCTAssertEqual(diag.all, [])
+        XCTAssertEqual(diagram?.participants.map(\.name), ["as", "Jane as admin", "Bob as user", "loop"])
+        XCTAssertEqual(diagram?.participants.first?.alias, "Alias")
+        XCTAssertEqual(diagram?.messages.map(\.to), ["Bob as user", "as"])
+    }
+
+    /// SP-15: Every keyword that takes a text can have an arrow in it.
+    func test_SP15_arrowsBehindEveryKeyword() {
+        for keyword in ["loop", "alt", "opt", "par", "critical", "break", "rect"] {
+            let (diagram, diag) = parse("sequenceDiagram\n  \(keyword) A->>B\n  end")
+            XCTAssertEqual(diag.all, [], keyword)
+            XCTAssertEqual(diagram?.messages, [], keyword)
+            XCTAssertEqual(diagram?.blocks.map(\.label), ["A->>B"], keyword)
+        }
+        for (keyword, next) in [("alt", "else"), ("par", "and"), ("critical", "option")] {
+            let (diagram, diag) = parse("sequenceDiagram\n  \(keyword)\n  \(next) A->>B\n  end")
+            XCTAssertEqual(diag.all, [], keyword)
+            XCTAssertEqual(diagram?.blocks.first?.alternatives?.map(\.label), ["A->>B"], keyword)
+        }
+        // Groups are not supported yet.
+        let (diagram, diag) = parse("sequenceDiagram\n  box From A->>B\n  end\n  A->>B: x")
+        XCTAssertEqual(diagram?.messages.map(\.from), ["A"])
+        XCTAssertEqual(diag.map(\.severity), [.warning])
+    }
+
+    /// Statements end with a line break, a semicolon or a comment. An arrow behind these does not count, nor one in a text.
+    func test_SP20_whereAMessageEnds() {
+        let (diagram, diag) = parse("""
+        sequenceDiagram
+            loop x
+            A->>B; B->>C: one %% A->>D
+            end; A->>B %% the last one
+            activate C; C->>A: two
+            Note over A: a ->> b
+        """)
+        XCTAssertEqual(diag.all, [])
+        XCTAssertEqual(diagram?.participants.map(\.name), ["A", "B", "C"])
+        XCTAssertEqual(diagram?.blocks.first?.messages.map(\.to), ["B", "C"])
+        XCTAssertEqual(diagram?.messages.map(\.to), ["B", "A"])
+        XCTAssertEqual(diagram?.notes.map(\.text), ["a ->> b"])
+        XCTAssertEqual(diagram?.activationSpans.map(\.participant), ["C"])
+    }
+
+    /// A message goes from its first name to the end of its text.
+    func test_SP03_rangeOfAMessage() {
+        for line in ["A->>B: some text", "A->>B", "\"A B\" -->> +C"] {
+            let range = parse("sequenceDiagram\n  \(line)\n  A->>B: x").0?.messages.first?.range
+            XCTAssertEqual(range?.start, SourcePosition(offset: 18, line: 1, column: 2), line)
+            XCTAssertEqual(range?.end, SourcePosition(offset: 18 + line.utf8.count, line: 1, column: 2 + line.utf8.count), line)
+        }
+    }
+
+    /// SP-15: The text of a block or a title, and an alias, can have an arrow. That makes no message of it.
+    func test_SP15_arrowsInTexts() {
+        let (diagram, diag) = parse("""
+        sequenceDiagram
+            title From A->>B
+            participant P as x -> y
+            actor Actor One as z->>P
+            participant Q->>P: a name that begins with a keyword
+            accTitle: A->>B
+            accDescr { A->>B }
+            loop A->>B fails
+                alt x -> y
+                    A->>B: one
+                else x --> z
+                end
+            end
+        """)
+        XCTAssertEqual(diag.all, [])
+        XCTAssertEqual(diagram?.title, "From A->>B")
+        XCTAssertEqual(diagram?.participants.compactMap(\.alias), ["x -> y", "z->>P"])
+        XCTAssertEqual(diagram?.messages.map(\.from), ["participant Q"])
+        XCTAssertEqual(diagram?.blocks.map(\.label), ["A->>B fails"])
+        XCTAssertEqual(diagram?.blocks.first?.blocks?.map(\.label), ["x -> y"])
+        XCTAssertEqual(diagram?.blocks.first?.blocks?.first?.alternatives?.map(\.label), ["x --> z"])
+    }
+
+    /// SP-78: As in Mermaid, keywords can have capital letters.
+    func test_SP78_keywordsInAnyCase() {
+        let (diagram, diag) = parse("""
+        sequenceDiagram
+            Title Any case
+            AutoNumber
+            PARTICIPANT A As Alice
+            Actor B
+            Loop l
+                ALT a
+                    note Left Of A: n
+                Else b
+                    NOTE OVER A,B: o
+                END
+            End
+            Activate B
+            DeActivate B
+            Par p
+            And q
+            end
+            Critical c
+            Option d
+            end
+            OPT e
+            end
+            Break f
+            end
+            Rect rgb(1, 2, 3)
+            end
+        """)
+        XCTAssertEqual(diag.all, [])
+        XCTAssertEqual(diagram?.title, "Any case")
+        XCTAssertEqual(diagram?.autonumber, true)
+        XCTAssertEqual(diagram?.participants.map(\.alias), ["Alice", nil])
+        XCTAssertEqual(diagram?.participants.map(\.participantType), [.participant, .actor])
+        XCTAssertEqual(diagram?.blocks.map(\.kind), [.loop, .par, .critical, .opt, .break, .rect])
+        XCTAssertEqual(diagram?.blocks.map { $0.alternatives?.count }, [nil, 1, 1, nil, nil, nil])
+        XCTAssertEqual(diagram?.notes.map(\.position), [.leftOf, .over])
+        XCTAssertEqual(diagram?.activationSpans.map(\.isStart), [true, false])
+    }
+
     /// SP-74: The `;` of an entity code ends nothing.
     func test_SP74_entityCodes() {
         let (diagram, diag) = parse("sequenceDiagram\n  A->>B: I #9829; you #lt;3; B->>A: ok\n  Note over A: x #amp; y\n  loop n #gt; 1\n  end")
@@ -499,8 +702,8 @@ final class MermaidSequenceACTests: XCTestCase {
     /// EH-11: A statement the parser does not know is left out, with a warning that quotes it.
     func test_EH11_unrecognizedStatements() {
         for line in [
-            "box Aqua Group", "create participant Carol", "link Alice: Home @ https://example.com", "Alice<<->>Bob: both",
-            "participant \"Alice Smith\"", "Note above Bob: x", "Note 5: x", "activate 5", "else x", "what is this",
+            "destroy Bob", "link Alice: Home @ https://example.com", "Alice", "->>Bob: x",
+            "participant", "Note above Bob: x", "Note 5: x", "activate", "else x", "what is this",
         ] {
             let (diagram, diag) = parse("sequenceDiagram\n  Alice->>Bob: one\n  \(line)\n  Alice->>Bob: two")
             XCTAssertEqual(diagram?.messages.map(\.text), ["one", "two"], line)
@@ -511,9 +714,160 @@ final class MermaidSequenceACTests: XCTestCase {
         }
     }
 
+    /// SP-12 is not supported yet. The participant is there from the beginning, with its own name and type.
+    func test_SP12_createKeepsTheDeclaration() {
+        for (line, alias, type) in [("create participant C as Carl -> x", "Carl -> x", ParticipantType.participant), ("Create actor C", nil, .actor)] {
+            let (diagram, diag) = parse("sequenceDiagram\n  A->>B: one\n  \(line)\n  A->>C: two")
+            XCTAssertEqual(diagram?.participants.map(\.name), ["A", "B", "C"], line)
+            XCTAssertEqual(diagram?.participants.last?.alias, alias, line)
+            XCTAssertEqual(diagram?.participants.last?.participantType, type, line)
+            XCTAssertEqual(diag.map(\.severity), [.warning], line)
+            XCTAssertEqual(diag.all.first?.message.lowercased().contains("'create'"), true, line)
+        }
+        XCTAssertEqual(parse("sequenceDiagram\n  create->>B: one").0?.messages.map(\.from), ["create"])
+        // Something else cannot be created.
+        for line in ["create C", "create box C", "create loop C"] {
+            let (diagram, diag) = parse("sequenceDiagram\n  A->>B: one\n  \(line)")
+            XCTAssertEqual(diagram?.participants.map(\.name), ["A", "B"], line)
+            XCTAssertEqual(diag.map { $0.range.start.column }, [2], line)
+        }
+    }
+
+    /// SP-25 is not supported yet. `()` beside an arrow is no part of the name.
+    func test_SP25_parenthesesBesideAnArrow() {
+        for (line, columns) in [
+            ("A->>()B: x", [6]), ("A ->> () B: x", [8]), ("A->>()+B: x", [6]), ("A()->>B: x", [3]), ("A () -->> B: x", [4]), ("A()->>()B: x", [3, 8]),
+        ] {
+            let (diagram, diag) = parse("sequenceDiagram\n  \(line)")
+            XCTAssertEqual(diagram?.participants.map(\.name), ["A", "B"], line)
+            XCTAssertEqual(diagram?.participants.first?.range.end.column, 3, line)
+            XCTAssertEqual(diagram?.messages.map(\.text), ["x"], line)
+            XCTAssertEqual(diag.map(\.severity), columns.map { _ in .warning }, line)
+            XCTAssertEqual(diag.map(\.range.start.column), columns, line)
+            XCTAssertEqual(diag.all.allSatisfy { $0.message.contains("'()'") }, true, line)
+        }
+    }
+
+    /// SP-14: In other places, `()` belongs to the name, and also where a participant has this name.
+    func test_SP14_parenthesesInNames() {
+        let (diagram, diag) = parse("sequenceDiagram\n  participant main()\n  main()->>run(): x\n  run()->>f() g: y\n  Note over f() g: z")
+        XCTAssertEqual(diag.all, [])
+        XCTAssertEqual(diagram?.participants.map(\.name), ["main()", "run()", "f() g"])
+        // One of the two signs alone belongs to the name everywhere.
+        for (line, names) in [("A(x->>(B: m", ["A(x", "(B"]), ("A->>x)B: m", ["A", "x)B"])] {
+            let (diagram, diag) = parse("sequenceDiagram\n  \(line)")
+            XCTAssertEqual(diagram?.participants.map(\.name), names, line)
+            XCTAssertEqual(diag.all, [], line)
+        }
+        // Nothing else is there that could be a name.
+        for line in ["()->>B: x", "A->>(): x"] {
+            let (diagram, diag) = parse("sequenceDiagram\n  \(line)")
+            XCTAssertEqual(diagram?.participants.map(\.name), [], line)
+            XCTAssertEqual(diag.map { $0.message.contains("'\(line)'") }, [true], line)
+        }
+    }
+
+    /// SP-27: Half arrows are not supported yet. Such a message is left out as a whole.
+    func test_SP27_halfArrows() {
+        for arrow in ["-|\\", "--|\\", "-|/", "--|/", "/|-", "/|--", "\\|-", "\\|--", "-\\\\", "--\\\\", "-//", "--//", "//-", "//--", "\\\\-", "\\\\--"] {
+            let line = "Alice\(arrow)Bob: x", (diagram, diag) = parse("sequenceDiagram\n  \(line)")
+            XCTAssertEqual(diagram?.participants.map(\.name), [], line)
+            XCTAssertEqual(diag.map(\.severity), [.warning], line)
+            XCTAssertEqual(diag.map { $0.message.contains("'\(line)'") }, [true], line)
+        }
+    }
+
+    /// SP-45: `par_over` is a `par` whose branches Mermaid draws at one height.
+    func test_SP45_parOver() {
+        let (diagram, diag) = parse("sequenceDiagram\n  loop l\n    par_over p\n      A->>B: x\n    and q\n      B->>A: y\n    end\n    A->>B: z\n  end")
+        XCTAssertEqual(diag.all, [])
+        XCTAssertEqual(diagram?.blocks.map(\.messages.count), [1])
+        let inner = diagram?.blocks.first?.blocks
+        XCTAssertEqual(inner?.map(\.kind), [.par])
+        XCTAssertEqual(inner?.map(\.label), ["p"])
+        XCTAssertEqual(inner?.first?.alternatives?.map(\.label), ["q"])
+    }
+
+    /// SP-71 is not supported yet. The participants in a `box` count, and its `end` belongs to it.
+    func test_SP71_boxAroundParticipants() {
+        let (diagram, diag) = parse("""
+        sequenceDiagram
+            loop l
+                box Aqua Group
+                    participant A as Alice
+                    actor B
+                end
+                A->>B: x
+            end
+        """)
+        XCTAssertEqual(diag.map(\.severity), [.warning])
+        XCTAssertEqual(diag.all.first?.message.contains("'box Aqua Group'"), true)
+        XCTAssertEqual(diagram?.participants.map(\.alias), ["Alice", nil])
+        XCTAssertEqual(diagram?.blocks.map(\.messages.count), [1])
+        let open = parse("sequenceDiagram\n  box\n  A->>B: x").1
+        XCTAssertEqual(open.map(\.severity), [.warning, .error])
+        XCTAssertEqual(open.all.last?.message, "Unclosed 'box' block started at line 2")
+    }
+
+    /// SP-74a: `wrap:` and `nowrap:` say how Mermaid breaks a long text. They are no part of it.
+    func test_SP74a_wrapInFrontOfAText() {
+        let (diagram, diag) = parse("""
+        sequenceDiagram
+            participant A as wrap: Alice
+            A->>B:wrap: one
+            A->>B: nowrap:two
+            A->>B: unwrap: three
+            A->>B: wrap
+            Note over A: wrap: four
+            loop :wrap: five
+            end
+            alt nowrap: six
+            else :nowrap: seven
+            end
+        """)
+        XCTAssertEqual(diag.all, [])
+        XCTAssertEqual(diagram?.participants.first?.alias, "Alice")
+        XCTAssertEqual(diagram?.messages.map(\.text), ["one", "two", "unwrap: three", "wrap"])
+        XCTAssertEqual(diagram?.notes.map(\.text), ["four"])
+        XCTAssertEqual(diagram?.blocks.map(\.label), ["five", "six"])
+        XCTAssertEqual(diagram?.blocks.last?.alternatives?.map(\.label), ["seven"])
+        XCTAssertEqual(parse("sequenceDiagram\n  title wrap: x\n  A->>B: x").0?.title, "wrap: x")
+    }
+
+    /// SP-58, SP-59: The word `of` can be missing. Beside a note there is one participant only.
+    func test_SP58_SP59_notesBesideAParticipant() {
+        for (word, position) in [("right", NotePosition.rightOf), ("left", .leftOf)] {
+            let (diagram, diag) = parse("sequenceDiagram\n  Note \(word) Al: x")
+            XCTAssertEqual(diag.all, [], word)
+            XCTAssertEqual(diagram?.notes.map(\.position), [position])
+            XCTAssertEqual(diagram?.notes.map(\.participants), [["Al"]], word)
+            let (other, otherDiag) = parse("sequenceDiagram\n  Note \(word) of A,B: x")
+            XCTAssertEqual(other?.notes.map(\.participants), [["A"]], word)
+            XCTAssertEqual(otherDiag.map(\.severity), [.warning], word)
+        }
+    }
+
+    /// SP-35: A participant can be there only because it is active.
+    func test_SP35_activatesAnUndeclaredParticipant() {
+        XCTAssertEqual(parse("sequenceDiagram\n  A->>B: x\n  activate C").0?.participants.map(\.name), ["A", "B", "C"])
+    }
+
+    /// EH-11: What looks like a message but has no name on one side is left out as a whole.
+    func test_EH11_messagesWithoutAName() {
+        for line in ["A, B->>C: x", "A->>: x", "A->>, B: x", "->>B: x"] {
+            let (diagram, diag) = parse("sequenceDiagram\n  \(line)")
+            XCTAssertEqual(diagram?.participants.map(\.name), [], line)
+            XCTAssertEqual(diag.map { $0.range.start.column }, [2], line)
+            XCTAssertEqual(diag.map { $0.range.end.column }, [2 + line.utf8.count], line)
+        }
+    }
+
     /// EH-11: What follows a statement that the parser does know is reported as well.
     func test_EH11_unrecognizedRest() {
-        for (line, rest) in [("autonumber 10 5", "10 5"), ("participant A B C", "B C"), ("activate A now", "now")] {
+        for (line, rest) in [
+            ("autonumber 10 5 1", "1"), ("autonumber 5 off", "off"), ("autonumber off 5", "5"), ("autonumber on", "on"), ("autonumber 1.5", "1.5"),
+            ("autonumber 99999999999999999999", "99999999999999999999"), ("participant A, B", ", B"), ("activate A: now", ": now"),
+        ] {
             let (_, diag) = parse("sequenceDiagram\n  \(line)")
             XCTAssertEqual(diag.map(\.severity), [.warning], line)
             XCTAssertEqual(diag.all.first?.message.contains("'\(rest)'"), true, line)
@@ -534,7 +888,7 @@ final class MermaidSequenceACTests: XCTestCase {
     /// EH-11: Comments and directives are no content, and tokens may come without an `.eof`.
     func test_EH11_nothingToReport() {
         XCTAssertTrue(parse("sequenceDiagram %% c\n  %%{init: {}}%%\n  Alice->>Bob: one %% c").1.isEmpty)
-        let tokens = MermaidLexer().tokenize("sequenceDiagram\n  Alice->>Bob: one\n  box Aqua")
+        let tokens = MermaidLexer().tokenize("sequenceDiagram\n  Alice->>Bob: one\n  destroy Bob")
         let (diagram, diag) = SequenceParser().parse(tokens: tokens.dropLast(), source: "")
         XCTAssertEqual(diagram?.messages.count, 1)
         XCTAssertEqual(diag.count, 1)
@@ -642,7 +996,7 @@ final class MermaidSequenceACTests: XCTestCase {
 
     /// SP-57: the blocks that do not fit on the stack are skipped with one error, and parsing goes on after them.
     func test_SP57_blocksNestedTooDeeply() {
-        for open in ["loop x", "alt x", "opt x", "par x", "critical x", "break x", "rect red"] {
+        for open in ["loop x", "alt x", "opt x", "par x", "critical x", "break x", "rect red", "box x"] {
             let source = "sequenceDiagram\n"
                 + String(repeating: open + "\n", count: 1_000) + "A->>B: m\n" + String(repeating: "end\n", count: 1_000)
                 + "B->>Z: bye\n"
@@ -754,6 +1108,25 @@ final class MermaidSequenceACTests: XCTestCase {
         XCTAssertEqual(diagram?.messages.count, 2)
     }
 
+    /// SP-66, SP-76a: Each statement gives its place, whether the numbers are on, the next number and the step.
+    func test_SP66_SP76a_autonumberStatements() {
+        let (diagram, diag) = parse("sequenceDiagram\n  autonumber 10 5\n  A->>B: x\n  AutoNumber Off\n  A->>B: y\n  autonumber 3 %% c\n  autonumber")
+        XCTAssertEqual(diag.all, [])
+        XCTAssertEqual(diagram?.autonumbers.map(\.isEnabled), [true, false, true, true])
+        XCTAssertEqual(diagram?.autonumbers.map(\.start), [10, nil, 3, nil])
+        XCTAssertEqual(diagram?.autonumbers.map(\.step), [5, nil, nil, nil])
+        XCTAssertEqual(diagram?.autonumbers.map(\.range.start.line), [1, 3, 5, 6])
+        XCTAssertEqual(diagram?.autonumbers.map(\.range.end.column), [17, 16, 14, 12])
+        XCTAssertEqual(diagram?.autonumber, true)
+    }
+
+    /// SP-66: `autonumber off` turns nothing on.
+    func test_SP66_autonumberOff() {
+        let (diagram, diag) = parse("sequenceDiagram\n  autonumber off\n  A->>B: x")
+        XCTAssertEqual(diag.all, [])
+        XCTAssertEqual(diagram?.autonumber, false)
+    }
+
     /// SP-66 negative: Without autonumber, flag is false.
     func test_SP66_noAutonumber() {
         let (diagram, _) = parse("""
@@ -795,8 +1168,8 @@ final class MermaidSequenceACTests: XCTestCase {
         XCTAssertEqual(diagram?.messages[2].text, "Third")
     }
 
-    /// SP-76: Autonumber is a global diagram property, not per-message.
-    func test_SP76_autonumberIsGlobal() {
+    /// SP-76: Autonumber is a property of the diagram, not of a message.
+    func test_SP76_autonumberIsAPropertyOfTheDiagram() {
         let (diagram, _) = parse("""
         sequenceDiagram
             autonumber
@@ -814,6 +1187,11 @@ final class MermaidSequenceACTests: XCTestCase {
             Alice->>Bob: Hello
         """)
         XCTAssertEqual(diagram?.title, "My Diagram")
+    }
+
+    /// SP-77: Older texts have a colon behind the word.
+    func test_SP77_titleWithColon() {
+        XCTAssertEqual(parse("sequenceDiagram\n  title: Any: text\n  A->>B: hi").0?.title, "Any: text")
     }
 
     /// SP-77 negative: No title.

@@ -1,3 +1,4 @@
+import Foundation
 import MermaidCore
 import ParserCore
 
@@ -50,8 +51,8 @@ private struct SequenceParserState {
   /// Title from a `title` statement.
   var title: String?
 
-  /// Whether `autonumber` is enabled.
-  var autonumber: Bool = false
+  /// The `autonumber` statements collected during parsing.
+  var autonumbers: [MermaidAutonumber] = []
 
   var accessibilityTitle: String?
   var accessibilityDescription: String?
@@ -173,7 +174,7 @@ private struct SequenceParserState {
       notes: notes,
       activationSpans: activationSpans,
       title: title,
-      autonumber: autonumber,
+      autonumbers: autonumbers,
       range: diagramRange,
       accessibilityTitle: accessibilityTitle,
       accessibilityDescription: accessibilityDescription
@@ -210,6 +211,11 @@ private struct SequenceParserState {
     blocks: inout [SequenceBlock],
     terminator: BlockTerminator?
   ) -> Bool {
+    if isMessage {
+      guard let message = parseMessage() else { return false }
+      messages.append(message)
+      return true
+    }
     if Self.opensBlock(current.kind), stack.isReached {
       position = tokens.skipOverlyDeepBlock(
         at: position, opens: Self.opensBlock, closes: { $0 == .kwEnd }, diagnostics: &diagnostics
@@ -221,6 +227,13 @@ private struct SequenceParserState {
       // Participant/Actor declarations
     case .kwParticipant, .kwActor:
       parseParticipantDeclaration()
+      return true
+
+      // `create participant …`: the declaration counts, but not the time.
+    case .kwCreate:
+      guard let next = tokens[position...].dropFirst().first(where: \.isContent), next.kind == .kwParticipant || next.kind == .kwActor else { return false }
+      diagnostics.warnUnrecognized(tokens[position...position])
+      advance()
       return true
 
       // Note
@@ -289,6 +302,14 @@ private struct SequenceParserState {
       }
       return true
 
+      // The participants of a `box` count, but not the box around them.
+    case .kwBox:
+      let start = current.range
+      skipUnrecognized()
+      parseBody(messages: &messages, blocks: &blocks, terminator: .end)
+      expectEnd(of: "box", from: start)
+      return true
+
       // End keyword (handled by caller)
     case .kwEnd:
       return false
@@ -296,20 +317,6 @@ private struct SequenceParserState {
       // Else/And/Option (handled by alt/par/critical parsers)
     case .kwElse, .kwAnd, .kwOption:
       return false
-
-      // Identifier — could be a message or a title statement
-    case .identifier(let ident):
-      // Handle "title" as a statement (lexer emits it as identifier in sequence mode)
-      if ident == "title" {
-        parseTitle()
-        return true
-      }
-      if let msg = tryParseMessage() {
-        messages.append(msg)
-        return true
-      }
-      skipUnrecognized()
-      return true
 
     default:
       return false
@@ -325,13 +332,15 @@ private struct SequenceParserState {
     advance() // consume participant/actor
     skipTrivia()
 
-    guard case .identifier(let name) = current.kind else {
+    guard let name = parseName(endsAtAlias: true)?.text else {
       position = start
       skipUnrecognized()
       return
     }
-    advance()
-    skipTrivia()
+    // Settings can stand here.
+    let first = position
+    while !isAtEnd, ![.newline, .semicolon, .kwAs].contains(current.kind) { advance() }
+    diagnostics.warnUnrecognized(tokens[first..<position])
 
     var alias: String?
 
@@ -339,7 +348,7 @@ private struct SequenceParserState {
     if case .kwAs = current.kind {
       advance()
       skipTrivia()
-      alias = collectToEndOfLine()
+      alias = parseText()
     }
 
     let endPos = position > 0 ? tokens[position - 1].range.end : startRange.end
@@ -377,28 +386,15 @@ private struct SequenceParserState {
     // The lexer emits these as identifiers in sequence mode.
     let notePosition: NotePosition
     if case .identifier(let word) = current.kind {
-      switch word {
-      case "right":
+      switch word.lowercased() {
+      case "right", "left":
         advance()
         skipTrivia()
         // Consume "of" if present
-        if case .identifier(let of) = current.kind, of == "of" {
-          advance()
-          skipTrivia()
-        }
-        notePosition = .rightOf
-      case "left":
-        advance()
-        skipTrivia()
-        // Consume "of" if present
-        if case .identifier(let of) = current.kind, of == "of" {
-          advance()
-          skipTrivia()
-        }
-        notePosition = .leftOf
+        if case .identifier(let of) = current.kind, of.lowercased() == "of" { advance() }
+        notePosition = word.lowercased() == "right" ? .rightOf : .leftOf
       case "over":
         advance()
-        skipTrivia()
         notePosition = .over
       default:
         position = start
@@ -413,25 +409,12 @@ private struct SequenceParserState {
 
     // Parse participant name(s)
     var participantNames: [String] = []
-    if case .identifier(let name) = current.kind {
-      participantNames.append(name)
-      ensureParticipant(name, at: current.range)
-      advance()
-      skipTrivia()
-
+    while let name = parseName() {
+      participantNames.append(name.text)
+      ensureParticipant(name.text, at: name.range)
       // For "over", there may be comma-separated participants
-      if notePosition == .over {
-        while case .comma = current.kind {
-          advance() // consume comma
-          skipTrivia()
-          if case .identifier(let nextName) = current.kind {
-            participantNames.append(nextName)
-            ensureParticipant(nextName, at: current.range)
-            advance()
-            skipTrivia()
-          }
-        }
-      }
+      guard notePosition == .over, case .comma = current.kind else { break }
+      advance()
     }
 
     // Parse note text after colon
@@ -442,7 +425,7 @@ private struct SequenceParserState {
       if case .whitespace = current.kind {
         advance()
       }
-      text = collectToEndOfLine()
+      text = parseText()
     }
 
     let endPos = self.position > 0 ? tokens[self.position - 1].range.end : startRange.end
@@ -459,9 +442,24 @@ private struct SequenceParserState {
 
   // MARK: - Autonumber parsing
 
+  /// `autonumber`, `autonumber off`, or `autonumber 10 5` with the next number and the step
   mutating func parseAutonumber() {
+    let start = position
     advance() // consume 'autonumber'
-    autonumber = true
+    skipTrivia()
+    var isEnabled = true, numbers: [Int] = []
+    if case .identifier(let word) = current.kind, word.lowercased() == "off" {
+      isEnabled = false
+      advance()
+    }
+    while numbers.count < 2, case .integerLiteral(let digits) = current.kind, let number = Int(digits) {
+      numbers.append(number)
+      advance()
+      skipTrivia()
+    }
+    autonumbers.append(MermaidAutonumber(
+      isEnabled: isEnabled, start: numbers.first, step: numbers.dropFirst().first, range: tokens.range(from: start, to: position)
+    ))
     skipUnrecognized()
   }
 
@@ -475,131 +473,99 @@ private struct SequenceParserState {
     return true
   }
 
+  /// `title …`, or `title: …` in older texts
   mutating func parseTitle() {
     advance() // consume 'title'
-    skipTrivia()
+    if case .colon = current.kind { advance() }
     title = collectToEndOfLine()
   }
 
   // MARK: - Message parsing
 
-  mutating func tryParseMessage() -> SequenceMessage? {
-    // Save position for backtracking
-    let savedPos = position
-
-    guard case .identifier(let fromName) = current.kind else { return nil }
-    let startRange = current.range
-    advance()
-    skipTrivia()
-
-    // Try to find an arrow
-    guard let arrowType = tryParseArrowType() else {
-      position = savedPos
-      return nil
-    }
-
-    skipTrivia()
-
-    // Check for activation/deactivation shorthand: + or -
-    var activateTarget = false
-    var deactivateSource = false
-    if case .plus = current.kind {
-      activateTarget = true
-      advance()
-      skipTrivia()
-    } else if case .minus = current.kind {
-      deactivateSource = true
-      advance()
-      skipTrivia()
-    }
-
-    // Parse target participant
-    guard case .identifier(let toName) = current.kind else {
-      position = savedPos
-      return nil
-    }
-    advance()
-    skipTrivia()
-
-    // Parse message text after colon
-    var text = ""
-    if case .colon = current.kind {
-      advance()
-      // Skip leading whitespace only
-      if case .whitespace = current.kind {
-        advance()
+  /// Whether the statement is a message: an arrow stands in it before a colon. A keyword with a text behind it, such as
+  /// `loop`, is a name only if the arrow follows at once. The alias of a participant is a text as well.
+  var isMessage: Bool {
+    let takesText = Self.takesText(current), isDeclaration = [.kwParticipant, .kwActor, .kwCreate].contains(current.kind)
+    var place = position
+    while place < tokens.count {
+      switch tokens[place].kind {
+      case .whitespace: break
+      case .newline, .semicolon, .colon: return false
+      case .kwAs where isDeclaration: return false
+      case let kind where Self.arrow(kind) != nil: return place > position
+      default: if takesText, place > position { return false }
       }
-      text = collectToEndOfLine()
+      place += 1
     }
-
-    let endPos = position > 0 ? tokens[position - 1].range.end : startRange.end
-    let range = SourceRange(start: startRange.start, end: endPos)
-
-    // Ensure participants are registered
-    ensureParticipant(fromName, at: startRange)
-    ensureParticipant(toName, at: range)
-
-    return SequenceMessage(
-      from: fromName,
-      to: toName,
-      text: text,
-      arrowType: arrowType,
-      activateTarget: activateTarget,
-      deactivateSource: deactivateSource,
-      range: range
-    )
+    return false
   }
 
-  // MARK: - Arrow type parsing
-
-  mutating func tryParseArrowType() -> SequenceArrowType? {
-    switch current.kind {
-    case .seqArrowSolid:
-      advance()
-      return .solid
-    case .seqArrowDotted:
-      advance()
-      return .dotted
-    case .seqArrowSolidFilled:
-      advance()
-      return .solidArrow
-    case .seqArrowDottedFilled:
-      advance()
-      return .dottedArrow
-    case .seqArrowSolidCross:
-      advance()
-      return .solidCross
-    case .seqArrowDottedCross:
-      advance()
-      return .dottedCross
-    case .seqArrowSolidAsync:
-      advance()
-      return .solidOpen
-    case .seqArrowDottedAsync:
-      advance()
-      return .dottedOpen
+  static func takesText(_ token: MermaidToken) -> Bool {
+    switch token.kind {
+    case .kwLoop, .kwAlt, .kwElse, .kwOpt, .kwPar, .kwAnd, .kwCritical, .kwOption, .kwBreak, .kwRect, .kwBox, .kwTitle, .kwAccDescr:
+      return true
     default:
+      return false
+    }
+  }
+
+  static func arrow(_ kind: MermaidTokenKind) -> SequenceArrowType? {
+    switch kind {
+    case .seqArrowSolid: return .solid
+    case .seqArrowDotted: return .dotted
+    case .seqArrowSolidFilled: return .solidArrow
+    case .seqArrowDottedFilled: return .dottedArrow
+    case .seqArrowSolidCross: return .solidCross
+    case .seqArrowDottedCross: return .dottedCross
+    case .seqArrowSolidAsync: return .solidOpen
+    case .seqArrowDottedAsync: return .dottedOpen
+    case .seqArrowBidiSolid: return .solidBidirectional
+    case .seqArrowBidiDotted: return .dottedBidirectional
+    default: return nil
+    }
+  }
+
+  /// `Alice->>+Bob: text`. Nil if a name is missing.
+  mutating func parseMessage() -> SequenceMessage? {
+    let start = position
+    guard let from = parseName() else { return nil }
+    var marks = [skipCentralMark()]
+    guard let arrowType = Self.arrow(current.kind) else {
+      position = start
       return nil
     }
+    advance()
+    marks.append(skipCentralMark())
+    let sign = current.kind
+    if sign == .plus || sign == .minus { advance() }
+    guard let to = parseName() else {
+      position = start
+      return nil
+    }
+
+    var text = "", end = to.range.end
+    if case .colon = current.kind {
+      advance()
+      text = parseText()
+      end = tokens[position - 1].range.end
+    }
+    for mark in marks { diagnostics.warnUnrecognized(mark) }
+    ensureParticipant(from.text, at: from.range)
+    ensureParticipant(to.text, at: to.range)
+    return SequenceMessage(
+      from: from.text, to: to.text, text: text, arrowType: arrowType, activateTarget: sign == .plus, deactivateSource: sign == .minus,
+      range: SourceRange(start: from.range.start, end: end)
+    )
   }
 
   // MARK: - Activate / Deactivate
 
   mutating func parseActivateDeactivate() {
-    let start = position
-    let startRange = current.range
-    let isActivate = current.kind == .kwActivate
-    advance() // consume activate/deactivate
-    skipTrivia()
-    // consume participant name
-    if case .identifier(let name) = current.kind {
-      let endPos = current.range.end
-      let range = SourceRange(start: startRange.start, end: endPos)
-      let span = ActivationSpan(participant: name, range: range)
-      activationSpans.append(span)
-      ensureParticipant(name, at: range)
-      _ = isActivate
-      advance()
+    let start = position, keyword = advance()
+    if let name = parseName() {
+      let range = SourceRange(start: keyword.range.start, end: name.range.end)
+      activationSpans.append(ActivationSpan(participant: name.text, isStart: keyword.kind == .kwActivate, range: range))
+      ensureParticipant(name.text, at: name.range)
     } else {
       position = start
     }
@@ -610,8 +576,20 @@ private struct SequenceParserState {
 
   static func opensBlock(_ kind: MermaidTokenKind) -> Bool {
     switch kind {
-    case .kwLoop, .kwAlt, .kwOpt, .kwPar, .kwCritical, .kwBreak, .kwRect: return true
+    case .kwLoop, .kwAlt, .kwOpt, .kwPar, .kwCritical, .kwBreak, .kwRect, .kwBox: return true
     default: return false
+    }
+  }
+
+  mutating func expectEnd(of name: String, from start: SourceRange) {
+    if case .kwEnd = current.kind {
+      advance()
+    } else {
+      diagnostics.append(.error(
+        "Unclosed '\(name)' block started at line \(start.start.line + 1)",
+        at: current.range,
+        code: MermaidDiagnosticCode.unclosedBlock.rawValue
+      ))
     }
   }
 
@@ -621,7 +599,7 @@ private struct SequenceParserState {
     skipTrivia()
 
     // Parse label (rest of line)
-    let label = collectToEndOfLine()
+    let label = parseText()
     skipTriviaAndNewlines()
 
     // Parse body
@@ -630,16 +608,7 @@ private struct SequenceParserState {
 
     parseBody(messages: &messages, blocks: &blocks, terminator: .end)
 
-    // Expect end
-    if case .kwEnd = current.kind {
-      advance()
-    } else {
-      diagnostics.append(.error(
-        "Unclosed '\(kind.rawValue)' block started at line \(startRange.start.line + 1)",
-        at: current.range,
-        code: MermaidDiagnosticCode.unclosedBlock.rawValue
-      ))
-    }
+    expectEnd(of: kind.rawValue, from: startRange)
 
     let endPos = position > 0 ? tokens[position - 1].range.end : startRange.end
     let range = SourceRange(start: startRange.start, end: endPos)
@@ -659,7 +628,7 @@ private struct SequenceParserState {
     advance() // consume 'alt'
     skipTrivia()
 
-    let label = collectToEndOfLine()
+    let label = parseText()
     skipTriviaAndNewlines()
 
     // Parse main branch
@@ -675,7 +644,7 @@ private struct SequenceParserState {
       let elseStart = current.range
       advance()
       skipTrivia()
-      let elseLabel = collectToEndOfLine()
+      let elseLabel = parseText()
       skipTriviaAndNewlines()
 
       var elseMsgs: [SequenceMessage] = []
@@ -694,16 +663,7 @@ private struct SequenceParserState {
       alternatives.append(elseBlock)
     }
 
-    // Expect end
-    if case .kwEnd = current.kind {
-      advance()
-    } else {
-      diagnostics.append(.error(
-        "Unclosed 'alt' block started at line \(startRange.start.line + 1)",
-        at: current.range,
-        code: MermaidDiagnosticCode.unclosedBlock.rawValue
-      ))
-    }
+    expectEnd(of: "alt", from: startRange)
 
     let endPos = position > 0 ? tokens[position - 1].range.end : startRange.end
     let range = SourceRange(start: startRange.start, end: endPos)
@@ -723,7 +683,7 @@ private struct SequenceParserState {
     advance() // consume 'par'
     skipTrivia()
 
-    let label = collectToEndOfLine()
+    let label = parseText()
     skipTriviaAndNewlines()
 
     // Parse main branch
@@ -738,7 +698,7 @@ private struct SequenceParserState {
       let andStart = current.range
       advance()
       skipTrivia()
-      let andLabel = collectToEndOfLine()
+      let andLabel = parseText()
       skipTriviaAndNewlines()
 
       var andMsgs: [SequenceMessage] = []
@@ -757,16 +717,7 @@ private struct SequenceParserState {
       alternatives.append(andBlock)
     }
 
-    // Expect end
-    if case .kwEnd = current.kind {
-      advance()
-    } else {
-      diagnostics.append(.error(
-        "Unclosed 'par' block started at line \(startRange.start.line + 1)",
-        at: current.range,
-        code: MermaidDiagnosticCode.unclosedBlock.rawValue
-      ))
-    }
+    expectEnd(of: "par", from: startRange)
 
     let endPos = position > 0 ? tokens[position - 1].range.end : startRange.end
     let range = SourceRange(start: startRange.start, end: endPos)
@@ -786,7 +737,7 @@ private struct SequenceParserState {
     advance() // consume 'critical'
     skipTrivia()
 
-    let label = collectToEndOfLine()
+    let label = parseText()
     skipTriviaAndNewlines()
 
     // Parse main branch
@@ -801,7 +752,7 @@ private struct SequenceParserState {
       let optStart = current.range
       advance()
       skipTrivia()
-      let optLabel = collectToEndOfLine()
+      let optLabel = parseText()
       skipTriviaAndNewlines()
 
       var optMsgs: [SequenceMessage] = []
@@ -820,16 +771,7 @@ private struct SequenceParserState {
       alternatives.append(optBlock)
     }
 
-    // Expect end
-    if case .kwEnd = current.kind {
-      advance()
-    } else {
-      diagnostics.append(.error(
-        "Unclosed 'critical' block started at line \(startRange.start.line + 1)",
-        at: current.range,
-        code: MermaidDiagnosticCode.unclosedBlock.rawValue
-      ))
-    }
+    expectEnd(of: "critical", from: startRange)
 
     let endPos = position > 0 ? tokens[position - 1].range.end : startRange.end
     let range = SourceRange(start: startRange.start, end: endPos)
@@ -849,22 +791,14 @@ private struct SequenceParserState {
     advance() // consume 'rect'
     skipTrivia()
 
-    let label = collectToEndOfLine()
+    let label = parseText()
     skipTriviaAndNewlines()
 
     var messages: [SequenceMessage] = []
     var blocks: [SequenceBlock] = []
     parseBody(messages: &messages, blocks: &blocks, terminator: .end)
 
-    if case .kwEnd = current.kind {
-      advance()
-    } else {
-      diagnostics.append(.error(
-        "Unclosed 'rect' block started at line \(startRange.start.line + 1)",
-        at: current.range,
-        code: MermaidDiagnosticCode.unclosedBlock.rawValue
-      ))
-    }
+    expectEnd(of: "rect", from: startRange)
 
     let endPos = position > 0 ? tokens[position - 1].range.end : startRange.end
     let range = SourceRange(start: startRange.start, end: endPos)
@@ -889,6 +823,7 @@ private struct SequenceParserState {
   }
 
   func shouldTerminate(_ terminator: BlockTerminator) -> Bool {
+    if isMessage { return false }
     switch terminator {
     case .end:
       return current.kind == .kwEnd
@@ -903,6 +838,62 @@ private struct SequenceParserState {
 
   // MARK: - Participant helpers
 
+  /// The name of a participant: everything up to an arrow, a colon, a comma or the end of the statement, as in Mermaid. So
+  /// it can have blanks and signs. Quotes around it are no part of it.
+  /// - Parameter endsAtAlias: whether an `as` ends it too
+  mutating func parseName(endsAtAlias: Bool = false) -> (text: String, range: SourceRange)? {
+    skipTrivia()
+    let first = position
+    var end = first
+    search: while !isAtEnd, !beginsSettings {
+      switch current.kind {
+      case .newline, .semicolon, .colon, .comma, .lineComment: break search
+      case .kwAs where endsAtAlias && end > first: break search
+      case let kind where Self.arrow(kind) != nil: break search
+      case .parenOpen where isCentralMark(behindNameAt: first): break search
+      case .whitespace: advance()
+      default:
+        advance()
+        end = position
+      }
+    }
+    let parts = tokens[first..<end]
+    guard let start = parts.first?.range.start, let last = parts.last else { return nil }
+    var text = parts.map(\.lexeme).joined()
+    if parts.count == 1, case .stringLiteral = last.kind { text = text.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
+    return (text, SourceRange(start: start, end: last.range.end))
+  }
+
+  /// Whether `()` stands here, between the name that begins at `first` and an arrow: `Alice()->>Bob`. With it, Mermaid draws
+  /// the end of the line on the lifeline itself. A participant can have the name `Alice()` too.
+  func isCentralMark(behindNameAt first: Int) -> Bool {
+    guard peek(ahead: 1)?.kind == .parenClose else { return false }
+    let next = tokens[(position + 2)...].first { if case .whitespace = $0.kind { false } else { true } }
+    guard let next, Self.arrow(next.kind) != nil else { return false }
+    return participantMap[tokens[first...(position + 1)].map(\.lexeme).joined()] == nil
+  }
+
+  /// Skips `()` beside an arrow. It is not supported.
+  mutating func skipCentralMark() -> ArraySlice<MermaidToken> {
+    skipTrivia()
+    let first = position
+    if current.kind == .parenOpen, peek(ahead: 1)?.kind == .parenClose { position += 2 }
+    let mark = tokens[first..<position]
+    skipTrivia()
+    return mark
+  }
+
+  /// Whether the settings of a participant begin here, such as `@{ "type": "database" }`.
+  var beginsSettings: Bool {
+    var rest = tokens[position...]
+    let hasSign = rest.first?.kind == .at
+    if hasSign { rest = rest.dropFirst() }
+    guard rest.first?.kind == .braceOpen else { return false }
+    if hasSign { return true }
+    if case .stringLiteral? = rest.dropFirst().first(where: \.isContent)?.kind { return true }
+    return false
+  }
+
   mutating func ensureParticipant(_ name: String, at range: SourceRange) {
     if participantMap[name] == nil {
       participantMap[name] = SequenceParticipant(name: name, alias: nil, participantType: .participant, range: range)
@@ -911,6 +902,16 @@ private struct SequenceParserState {
   }
 
   // MARK: - Text helpers
+
+  /// The text up to the end of the statement. A `wrap:` or `nowrap:` in front of it says how Mermaid breaks it into lines, and
+  /// is no part of it.
+  mutating func parseText() -> String {
+    let text = collectToEndOfLine()
+    for prefix in ["wrap:", "nowrap:", ":wrap:", ":nowrap:"] where text.hasPrefix(prefix) {
+      return text.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+    }
+    return text
+  }
 
   mutating func collectToEndOfLine() -> String {
     var parts: [String] = []

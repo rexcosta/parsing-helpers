@@ -338,7 +338,7 @@ extension CGRect {
 
 let allShapes: [NodeShape] = [
     .rectangle, .roundedRect, .stadium, .circle, .ellipse, .diamond, .hexagon, .parallelogram, .parallelogramAlt,
-    .trapezoid, .trapezoidAlt, .subroutine, .cylindrical, .doubleCircle, .asymmetric, .bar,
+    .trapezoid, .trapezoidAlt, .subroutine, .cylindrical, .doubleCircle, .asymmetric, .bar, .person,
 ]
 
 /// Random numbers that are the same in each run (SplitMix64).
