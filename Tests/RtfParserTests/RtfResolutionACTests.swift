@@ -64,4 +64,16 @@ final class RtfResolutionACTests: XCTestCase {
             XCTAssertEqual(para.runs[0].formatIndices.fontIndex, 0)
         } else { XCTFail("Expected paragraph") }
     }
+
+    // AC-CLR-011: the automatic color is no missing color
+    func test_automaticColor() {
+        for table in ["{\\colortbl;\\red255\\green0\\blue0;}", "{\\colortbl\\red255\\green0\\blue0;;}", ""] {
+            let empty = table.hasSuffix(";;}") ? 1 : 0
+            let result = parser.parse("{\\rtf1\(table)\\cf\(empty)\\cb\(empty) a\\highlight\(empty) b}")
+            XCTAssertTrue(result.diagnostics.isEmpty, "\(result.diagnostics)")
+            guard case .paragraph(let paragraph) = result.value!.body.first else { return XCTFail("Expected paragraph") }
+            XCTAssertEqual(paragraph.runs.map(\.format), [.default, .default])
+            XCTAssertEqual(paragraph.runs.map(\.formatIndices.foregroundColorIndex), [empty, empty])
+        }
+    }
 }

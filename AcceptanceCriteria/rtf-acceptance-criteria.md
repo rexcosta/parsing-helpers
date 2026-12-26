@@ -207,6 +207,7 @@
 | AC-CLR-008 | `\\cf99` referencing a non-existent color index sets `formatIndices.foregroundColorIndex` to 99 but `format.foregroundColor` remains nil; a warning diagnostic with code `unresolvedColorIndex` is produced |
 | AC-CLR-009 | Color values are clamped to 0–255 range |
 | AC-CLR-010 | An empty color table `{\\colortbl}` produces a color table with zero entries |
+| AC-CLR-011 | An index of a nil entry is the automatic color, and so is 0 without a color table: `\\cf0` leaves `format.foregroundColor` nil and gives no diagnostic |
 
 ---
 

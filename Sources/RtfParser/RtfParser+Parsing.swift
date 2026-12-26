@@ -317,7 +317,7 @@ extension RtfParser {
             if let fgIdx = run.formatIndices.foregroundColorIndex {
                 if let color = colorTable.color(at: fgIdx) {
                     format.foregroundColor = color
-                } else if let range = run.formatIndices.foregroundColorIndexRange {
+                } else if !colorTable.isAutomatic(at: fgIdx), let range = run.formatIndices.foregroundColorIndexRange {
                     diagnostics.append(.warning(
                         "Color index \(fgIdx) not found in color table",
                         at: range,
@@ -328,7 +328,7 @@ extension RtfParser {
             if let bgIdx = run.formatIndices.backgroundColorIndex {
                 if let color = colorTable.color(at: bgIdx) {
                     format.backgroundColor = color
-                } else if let range = run.formatIndices.backgroundColorIndexRange {
+                } else if !colorTable.isAutomatic(at: bgIdx), let range = run.formatIndices.backgroundColorIndexRange {
                     diagnostics.append(.warning(
                         "Color index \(bgIdx) not found in color table",
                         at: range,
