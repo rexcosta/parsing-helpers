@@ -10,13 +10,13 @@
 
 | AST Type | Fields | Purpose |
 |---|---|---|
-| `StateDiagram` | `version: StateVersion`, `direction: Direction?`, `states: [StateDefinition]`, `transitions: [StateTransition]`, `notes: [StateNote]`, `styleDefinitions: [StyleDefinition]`, `classApplications: [ClassApplication]`, `accessibilityTitle: String?`, `accessibilityDescription: String?`, `frontmatter: FrontmatterConfig?`, `directives: [Directive]`, `range: SourceRange` | Root AST node |
+| `StateDiagram` | `version: StateVersion`, `direction: MermaidDirection?`, `states: [StateDefinition]`, `transitions: [StateTransition]`, `notes: [StateNote]`, `styleDefinitions: [StyleDefinition]`, `classApplications: [ClassApplication]`, `accessibilityTitle: String?`, `accessibilityDescription: String?`, `frontmatter: FrontmatterConfig?`, `directives: [Directive]`, `range: SourceRange` | Root AST node |
 | `StateVersion` | enum: `.v1`, `.v2` | Diagram version |
-| `StateDefinition` | `id: String`, `description: String?`, `type: StateType`, `children: [StateDefinition]?`, `transitions: [StateTransition]?`, `concurrentRegions: [ConcurrentRegion]?`, `direction: Direction?`, `styleClasses: [String]`, `range: SourceRange` | State declaration |
+| `StateDefinition` | `id: String`, `description: String?`, `type: StateType`, `children: [StateDefinition]?`, `transitions: [StateTransition]?`, `concurrentRegions: [ConcurrentRegion]?`, `direction: MermaidDirection?`, `styleClasses: [String]`, `range: SourceRange` | State declaration |
 | `StateType` | enum: `.simple`, `.composite`, `.choice`, `.fork`, `.join`, `.start`, `.end` | State kind |
 | `StateTransition` | `from: String`, `to: String`, `label: String?`, `range: SourceRange` | Transition arrow |
-| `ConcurrentRegion` | `states: [StateDefinition]`, `transitions: [StateTransition]`, `direction: Direction?`, `range: SourceRange` | Concurrent region |
-| `StateNote` | `position: StateNotePosition`, `stateId: String`, `text: MermaidLabel`, `range: SourceRange` | State note |
+| `ConcurrentRegion` | `states: [StateDefinition]`, `transitions: [StateTransition]`, `direction: MermaidDirection?`, `range: SourceRange` | Concurrent region |
+| `StateNote` | `position: StateNotePosition`, `stateId: String`, `text: String`, `range: SourceRange` | State note |
 | `StateNotePosition` | enum: `.rightOf`, `.leftOf` | Note placement |
 
 | ID | Criteria |
@@ -46,7 +46,7 @@
 | ID | Criteria |
 |----|----------|
 | STP-15 | State ID `end`: a name like any other in both versions, because a `}` closes a composite state. Only `end note` is a keyword |
-| STP-16 | State ID `state`: when `state` appears followed by `"` or `{`, it is the composite state keyword; otherwise, it is a state ID |
+| STP-16 | State ID `state`: when `state` appears followed by a name, `"` or `{`, it is the keyword of a declaration; otherwise, it is a state ID: `state --> a`, `a --> state`, `state : text`, or `state` alone |
 | STP-17 | State description containing quotes: `state "He said \"hello\"" as s1` — escaped quotes within the description string |
 | STP-18 | Empty description: `state "" as emptyState` is valid; the description is an empty string |
 | STP-59 | Each list of states has a state once, at the place of its first use, with everything that the text says about it. Several descriptions become lines of one description, and several bodies of a composite state add up. The `range` is that of the last statement that says more than the name. The diagram, each composite state and each region have a list of their own, so a state that is named in two of them is in both. A composite state is not its own child, also if a transition or a note inside of it names it |

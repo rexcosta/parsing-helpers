@@ -324,13 +324,56 @@ extension XmlParser {
     var lexer = XmlLexer(source)
     return lexer.tokenize()
   }
+}
 
-  // MARK: - File-based convenience
+// MARK: - File-based convenience
 
+extension XmlParser {
+  /// Reads and parses a file. A byte order mark decides its encoding. Without one it is UTF-8, or else the encoding that it declares.
+  ///
+  /// If the file is not in the encoding that it declares, the result has a warning.
   public func parseFile(at url: URL) throws -> XmlParseResult {
     let reader = SourceFileReader()
-    let source = try reader.read(at: url)
-    return parse(source)
+    let source: String?
+    do {
+      source = try reader.read(at: url)
+    } catch SourceFileError.invalidEncoding {
+      source = nil
+    }
+
+    // ISO Latin 1 can read all bytes. Without a mark, the declaration has the same bytes in all encodings that it can name.
+    let name = try declaredEncoding(of: source ?? reader.read(at: url, encoding: .isoLatin1))
+    let declared = name.flatMap(Self.encoding(named:)).flatMap { try? reader.read(at: url, encoding: $0) }
+    // A text in ASCII can be in another encoding too, such as ISO 2022. One with other signs is not UTF-8 by chance.
+    if let declared, declaredEncoding(of: declared) == name, source == declared || source?.utf8.allSatisfy({ $0 < 0x80 }) ?? true {
+      return parse(declared)
+    }
+
+    guard let source else { throw SourceFileError.invalidEncoding(url) }
+    let result = parse(source)
+    guard let name else { return result }
+    let warning = Diagnostic.warning(
+      "The file is not in its declared encoding '\(name)'",
+      at: result.tokens.first { $0.kind == .attributeValue && $0.stringValue == name }?.range ?? .empty,
+      code: XmlDiagnosticCode.encodingMismatch.rawValue
+    )
+    return XmlParseResult(
+      value: result.value, ast: result.ast, tokens: result.tokens,
+      diagnostics: DiagnosticCollection([warning] + result.diagnostics.all)
+    )
+  }
+
+  /// The encoding that the XML declaration at the start of a text names.
+  private func declaredEncoding(of source: String) -> String? {
+    guard source.hasPrefix("<?xml"), let end = source.range(of: "?>") else { return nil }
+    guard case .document(let declaration, _, _, _, _)? = parse(String(source[..<end.upperBound])).value else { return nil }
+    return declaration?.encoding
+  }
+
+  private static func encoding(named name: String) -> String.Encoding? {
+    let encoding = CFStringConvertIANACharSetNameToEncoding(name as CFString)
+    guard encoding != kCFStringEncodingInvalidId else { return nil }
+    return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(encoding))
   }
 }
 
@@ -1187,12 +1230,11 @@ extension XmlParser {
     namespaceContext: inout NamespaceContext
   ) -> OpenTagResult {
     let startToken = state.currentToken
-    state.advance() // consume <
-
-    state.depth += 1
-    if state.depth > XmlParser.maxDepth {
+    if state.depth >= XmlParser.maxDepth {
       return handleDepthExceeded(&state, startToken: startToken)
     }
+    state.depth += 1
+    state.advance() // consume <
 
     state.skipWhitespace()
 
@@ -1242,9 +1284,28 @@ extension XmlParser {
       at: startToken.range,
       code: XmlDiagnosticCode.depthLimitExceeded.rawValue
     ))
-    state.depth -= 1
-    skipToTagEnd(&state)
+    skipElement(&state)
     return .error
+  }
+
+  /// Goes behind the element that begins here, with everything in it.
+  private func skipElement(_ state: inout ParserState) {
+    var level = 0
+    repeat {
+      switch state.currentKind {
+      case .leftAngleBracket:
+        level += 1
+        state.advance()
+      case .leftAngleBracketSlash:
+        level -= 1
+        skipToTagEnd(&state)
+      case .slashRightAngleBracket:
+        level -= 1
+        state.advance()
+      default:
+        state.advance()
+      }
+    } while level > 0 && state.currentKind != .eof
   }
 
   private func handleMissingElementName(
@@ -1301,7 +1362,7 @@ extension XmlParser {
       state.advance()
       state.skipWhitespace()
 
-      let (attrValue, attrEnd) = parseAttributeValue(&state, attrQName: attrQName)
+      guard let (attrValue, attrEnd) = parseAttributeValue(&state, attrQName: attrQName) else { continue }
       let attrRange = SourceRange(start: attrStart, end: attrEnd)
 
       validateAndRecordAttribute(
@@ -1328,39 +1389,22 @@ extension XmlParser {
     return (rawAttrs, attrASTNodes)
   }
 
+  /// Reads the value behind the `=`. Nil if it is missing; then the element does not have the attribute.
   private func parseAttributeValue(
     _ state: inout ParserState, attrQName: String
-  ) -> (String, SourcePosition) {
-    if state.currentKind == .attributeValue {
-      let value = resolvedValue(&state)
-      let end = state.currentToken.range.end
-      state.advance()
-      return (value, end)
-    }
-
-    if state.currentKind != .rightAngleBracket
-      && state.currentKind != .slashRightAngleBracket
-      && state.currentKind != .eof {
-      state.diagnostics.append(Diagnostic.error(
-        "Expected attribute value",
-        at: state.currentToken.range,
-        code: XmlDiagnosticCode.expectedAttributeValue.rawValue
-      ))
-      if state.currentKind == .name {
-        let value = state.currentToken.literal
-        let end = state.currentToken.range.end
-        state.advance()
-        return (value, end)
-      }
-    } else {
+  ) -> (String, SourcePosition)? {
+    guard state.currentKind == .attributeValue else {
       state.diagnostics.append(Diagnostic.error(
         "Expected attribute value for '\(attrQName)'",
         at: state.currentToken.range,
         code: XmlDiagnosticCode.expectedAttributeValue.rawValue
       ))
+      return nil
     }
-
-    return ("", state.currentToken.range.end)
+    let value = resolvedValue(&state)
+    let end = state.currentToken.range.end
+    state.advance()
+    return (value, end)
   }
 
   /// The value of the current token, with the text of the entities that the lexer left standing.

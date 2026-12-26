@@ -94,6 +94,31 @@ struct MermaidIntegrationACTests {
     #expect(result.diagnostics.hasErrors)
   }
 
+  // MARK: - All diagram types fixture
+
+  @Test("Fixture: each of the eight diagrams in all_diagram_types.mmd is read without a message")
+  func allDiagramTypesFixture() throws {
+    let results = try loadFixture("all_diagram_types.mmd").components(separatedBy: "\n---\n").map(parser.parse)
+    #expect(results.flatMap(\.diagnostics.all) == [])
+    let contents: [[String]] = results.map { result in
+      switch result.diagram {
+      case .flowchart(let diagram): ["flowchart"] + diagram.edges.flatMap { [$0.from, $0.to] }
+      case .sequence(let diagram): ["sequence"] + diagram.messages.flatMap { [$0.from, $0.to, $0.text] }
+      case .classDiagram(let diagram): ["class"] + diagram.classes.map(\.id)
+      case .state(let diagram): ["state"] + diagram.transitions.flatMap { [$0.from, $0.to] }
+      case .erDiagram(let diagram): ["er"] + diagram.relationships.flatMap { [$0.from, $0.to, $0.label] }
+      case .gitgraph(let diagram): ["gitgraph"] + diagram.commits.map(\.branch)
+      case .timeline(let diagram): ["timeline"] + diagram.sections.flatMap { [$0.name] + $0.periods.map(\.name) }
+      case .gantt(let diagram): ["gantt"] + diagram.sections.flatMap { [$0.name] + $0.tasks.map(\.name) }
+      case nil: []
+      }
+    }
+    #expect(contents == [
+      ["flowchart", "A", "B"], ["sequence", "Alice", "Bob", "Hello"], ["class", "Animal"], ["state", "[*]", "Active"],
+      ["er", "CUSTOMER", "ORDER", "places"], ["gitgraph", "main"], ["timeline", "Ancient", "3000BC"], ["gantt", "Build", "Task1"],
+    ])
+  }
+
   // MARK: - E2E round-trip: parse then verify tokens match input
 
   @Test("E2E: Tokens cover the entire input string (no gaps at boundaries)")

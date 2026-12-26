@@ -1,3 +1,4 @@
+import Foundation
 import MermaidCore
 import ParserCore
 

@@ -12,7 +12,8 @@
 |---|---|---|
 | `TimelineDiagram` | `direction: TimelineDirection`, `title: String?`, `sections: [TimelineSection]`, `accessibilityTitle: String?`, `accessibilityDescription: String?`, `frontmatter: FrontmatterConfig?`, `directives: [Directive]`, `range: SourceRange` | Root AST node |
 | `TimelineSection` | `name: String`, `periods: [TimelinePeriod]`, `range: SourceRange` | Named section grouping periods |
-| `TimelinePeriod` | `name: String`, `events: [String]`, `range: SourceRange` | Time period with associated events |
+| `TimelinePeriod` | `name: String`, `events: [TimelineEvent]`, `range: SourceRange` | Time period with associated events |
+| `TimelineEvent` | `text: String`, `range: SourceRange` | One event of a period |
 | `TimelineDirection` | enum: `.leftToRight` (LR, default), `.topDown` (TD) | Layout direction |
 
 | ID | Criteria |

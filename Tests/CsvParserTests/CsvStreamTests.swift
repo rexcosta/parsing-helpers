@@ -27,12 +27,21 @@ struct CsvStreamTests {
 
   @Test("AC-STR-001: the first row does not wait for the last one")
   func firstRow() async throws {
-    let text = "a,b\n" + String(repeating: "1,\"two\"\n", count: 1_000_000)
-    let clock = ContinuousClock(), start = clock.now
-    var stream = CsvParser().parseStream(text).makeAsyncIterator()
-    let row = try #require(await stream.next())
-    #expect(row.fields.map(\.value) == ["1", "two"])
-    #expect(clock.now - start < .seconds(1))
+    let text = "a,b\n" + String(repeating: "1,\"two\"\n", count: 200_000), clock = ContinuousClock()
+    // The shortest of five times, because each of them can be longer on a busy Mac.
+    var firstTime = Duration.seconds(60)
+    for _ in 0..<5 {
+      let start = clock.now
+      var stream = CsvParser().parseStream(text).makeAsyncIterator()
+      let row = try #require(await stream.next())
+      firstTime = min(firstTime, clock.now - start)
+      #expect(row.fields.map(\.value) == ["1", "two"])
+    }
+    let start = clock.now
+    var count = 0
+    for await _ in CsvParser().parseStream(text) { count += 1 }
+    #expect(count == 200_000)
+    #expect(firstTime * 10 < clock.now - start)
   }
 
   @Test("AC-STR-005: a stream stops when its task is cancelled")
@@ -274,9 +283,9 @@ struct CsvStreamTests {
   @Test("AC-FR-002, AC-API-004: what is no file cannot be read")
   func noFile() async throws {
     let folder = FileManager.default.temporaryDirectory, missing = folder.appending(path: "\(UUID().uuidString).csv")
-    for url in [folder, missing] {
-      #expect(throws: SourceFileError.fileNotFound(url)) { try CsvParser().parseFile(at: url) }
-      #expect(throws: SourceFileError.fileNotFound(url)) { try CsvParser().parseFileStream(at: url) }
+    for (url, error) in [(folder, SourceFileError.readFailed(folder)), (missing, .fileNotFound(missing))] {
+      #expect(throws: error) { try CsvParser().parseFile(at: url) }
+      #expect(throws: error) { try CsvParser().parseFileStream(at: url) }
     }
     try await withFile([]) { url in
       #expect(try CsvParser().parseFile(at: url).rows.isEmpty)

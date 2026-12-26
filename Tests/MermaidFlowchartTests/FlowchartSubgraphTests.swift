@@ -1,4 +1,5 @@
 import MermaidCore
+import ParserCore
 import XCTest
 
 /// Subgraphs: their names and titles, their nodes, and the arrows that go to them.

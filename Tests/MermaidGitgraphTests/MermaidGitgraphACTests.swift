@@ -1040,6 +1040,21 @@ struct MermaidGitgraphACTests {
     #expect(diagram?.commits.count == 3) // 2 normal + 1 merge
   }
 
+  @Test("GP-42 to GP-44: the lines of a description in braces are no statements, and the colon may be missing", arguments: [
+    ("accDescr {\n  first line\n\n  branch x\n}", nil, "first line\nbranch x"), ("accDescr { one }", nil, "one"),
+    ("accTitle: T\naccDescr : D: d", "T", "D: d"), ("accTitle T\naccDescr D", "T", "D"), ("accTitle\naccDescr", "", ""),
+  ] as [(String, String?, String)])
+  func gp44_accessibilityStatements(statement: String, title: String?, description: String) {
+    for source in ["gitGraph\n\(statement)\ncommit id: \"a\"", "gitGraph\ncommit id: \"a\"\n\(statement)"] {
+      let (diagram, diag) = parse(source)
+      #expect(diag.isEmpty)
+      #expect(diagram?.accessibilityTitle == title)
+      #expect(diagram?.accessibilityDescription == description)
+      #expect(diagram?.commits.map(\.id) == ["a"])
+      #expect(diagram?.branches.map(\.name) == ["main"])
+    }
+  }
+
   // MARK: - GitgraphDirection enum values
 
   @Test("GitgraphDirection has correct raw values")

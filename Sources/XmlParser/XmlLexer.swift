@@ -1,3 +1,4 @@
+import Foundation
 import ParserCore
 
 /// A reference in a quoted value that the lexer leaves standing, because it does not know what the DTD declares.
@@ -22,6 +23,12 @@ struct XmlLexer: Sendable {
 
   /// Whether we're currently inside a tag (between < and >).
   private var inTag: Bool = false
+
+  /// The sign in front of the `>` that can close this tag, `/` or `?`. Nil in a tag without attributes: an end tag or a DOCTYPE.
+  private var closingSign: UInt8?
+
+  /// The offset behind the `=` of an attribute, until something else than whitespace comes.
+  private var valueOffset: Int?
 
   /// Whether we're inside a DTD internal subset (between [ and ]).
   private var inDTDSubset: Bool = false
@@ -222,6 +229,7 @@ extension XmlLexer {
       let range = makeRange(start: start, end: currentPosition())
       let lit = range.substring(from: source)
       inTag = true
+      closingSign = nil
       return XmlToken(kind: .leftAngleBracketSlash, literal: lit, range: range)
     }
 
@@ -229,6 +237,7 @@ extension XmlLexer {
       advanceSimple() // <
       let range = makeRange(start: start, end: currentPosition())
       inTag = true
+      closingSign = UInt8(ascii: "/")
       return XmlToken(kind: .leftAngleBracket, literal: "<", range: range)
     }
 
@@ -318,6 +327,8 @@ extension XmlLexer {
 
     let start = currentPosition()
     let byte = currentByte
+    let valueOffset = self.valueOffset
+    self.valueOffset = nil
 
     if byte == UInt8(ascii: ">") {
       advanceSimple()
@@ -356,14 +367,17 @@ extension XmlLexer {
       return XmlToken(kind: .leftBracket, literal: "[", range: range)
     }
 
+    // In `b= c="2"`, the value of `b` is missing
+    let isValue = valueOffset.map { closingSign != nil && ($0 == offset || !isAttributeAhead) } ?? false
+    if isValue || byte == UInt8(ascii: "\"") || byte == UInt8(ascii: "'") {
+      return scanAttributeValue()
+    }
+
     if byte == UInt8(ascii: "=") {
       advanceSimple()
       let range = makeRange(start: start, end: currentPosition())
+      self.valueOffset = offset
       return XmlToken(kind: .equals, literal: "=", range: range)
-    }
-
-    if byte == UInt8(ascii: "\"") || byte == UInt8(ascii: "'") {
-      return scanAttributeValue()
     }
 
     if isNameStartByte(byte) {
@@ -530,6 +544,7 @@ extension XmlLexer {
         let range = makeRange(start: start, end: currentPosition())
         let lit = range.substring(from: source)
         inTag = true
+        closingSign = UInt8(ascii: "?")
         return XmlToken(kind: .xmlDeclOpen, literal: lit, range: range)
       } else {
         let range = makeRange(start: targetStart, end: currentPosition())
@@ -593,6 +608,7 @@ extension XmlLexer {
     let range = makeRange(start: start, end: currentPosition())
     let lit = range.substring(from: source)
     inTag = true
+    closingSign = nil
     afterDoctypeOpen = true
     return XmlToken(kind: .doctypeOpen, literal: lit, range: range)
   }
@@ -631,22 +647,17 @@ extension XmlLexer {
 
   // MARK: - Attribute Value
 
+  /// Reads a value up to its closing quote. One without quotes ends at whitespace or at the end of the tag.
   private mutating func scanAttributeValue() -> XmlToken {
     let start = currentPosition()
     let quote = currentByte
-    advanceSimple() // consume opening quote
+    let isQuoted = quote == UInt8(ascii: "\"") || quote == UInt8(ascii: "'")
+    if isQuoted { advanceSimple() }
 
     var decoded = ""
 
-    while !isAtEnd {
+    while !isAtEnd && !(isQuoted ? currentByte == quote : isAtUnquotedValueEnd) {
       let byte = currentByte
-
-      if byte == quote {
-        advanceSimple() // consume closing quote
-        let range = makeRange(start: start, end: currentPosition())
-        let lit = range.substring(from: source)
-        return XmlToken(kind: .attributeValue, literal: lit, range: range, stringValue: decoded)
-      }
 
       if byte == UInt8(ascii: "&") {
         // Entity/char reference inside attribute value
@@ -673,15 +684,36 @@ extension XmlLexer {
       decoded.append(Character(scalar))
     }
 
-    // Unterminated attribute value
+    let isTerminated = !isAtEnd
+    if isQuoted { advanceSimple() } // consume closing quote
     let range = makeRange(start: start, end: currentPosition())
     let lit = range.substring(from: source)
-    diagnostics.append(Diagnostic.error(
-      "Unterminated attribute value",
-      at: range,
-      code: XmlDiagnosticCode.unterminatedAttributeValue.rawValue
-    ))
+    if !isQuoted {
+      diagnostics.append(Diagnostic.error(
+        "Attribute value not quoted",
+        at: range,
+        code: XmlDiagnosticCode.expectedAttributeValue.rawValue
+      ))
+    } else if !isTerminated {
+      diagnostics.append(Diagnostic.error(
+        "Unterminated attribute value",
+        at: range,
+        code: XmlDiagnosticCode.unterminatedAttributeValue.rawValue
+      ))
+    }
     return XmlToken(kind: .attributeValue, literal: lit, range: range, stringValue: decoded)
+  }
+
+  /// Whether a value without quotes ends here: at whitespace, `>`, `/>`, or `?>` in the XML declaration.
+  private var isAtUnquotedValueEnd: Bool {
+    isWhitespaceByte(currentByte) || currentByte == UInt8(ascii: ">") || currentByte == closingSign && peekAt(1) == UInt8(ascii: ">")
+  }
+
+  /// Whether an attribute begins here: a name and a `=`.
+  private var isAttributeAhead: Bool {
+    guard isNameStartByte(currentByte) else { return false }
+    let rest = utf8[index...].drop(while: isNameByte).drop(while: isWhitespaceByte)
+    return rest.first == UInt8(ascii: "=")
   }
 
   /// Scan an entity or character reference inline (inside attribute values).

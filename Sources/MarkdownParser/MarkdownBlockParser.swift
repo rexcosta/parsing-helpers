@@ -1,5 +1,6 @@
 // MarkdownBlockParser — Block-level Markdown parsing.
 
+import Foundation
 import ParserCore
 
 /// Parses raw Markdown source text into an array of `MarkdownBlock` elements.

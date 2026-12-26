@@ -59,6 +59,13 @@ final class MarkdownFileReaderACTests: XCTestCase {
         }
     }
 
+    /// A folder is there but cannot be read, so it throws `readFailed`.
+    func test_AC_FR_002_folderThrowsReadFailed() {
+        XCTAssertThrowsError(try parser.parseFile(at: tempDir)) { error in
+            XCTAssertEqual(error as? SourceFileError, .readFailed(tempDir))
+        }
+    }
+
     // MARK: - AC-FR-003
 
     /// Valid UTF-8 file content is passed to `parse(_:)` after BOM stripping.

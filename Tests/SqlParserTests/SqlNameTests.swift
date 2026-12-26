@@ -1,5 +1,6 @@
 import Testing
 import SqlParser
+import ParserCore
 
 /// Names of tables, columns and everything else.
 @Suite("SQL names")

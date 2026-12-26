@@ -1,5 +1,6 @@
 import DiagramRenderer
 import LayoutEngine
+import ParserCore
 import SwiftUI
 import XCTest
 @testable import MermaidRenderer

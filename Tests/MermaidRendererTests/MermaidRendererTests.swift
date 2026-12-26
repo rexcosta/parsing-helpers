@@ -1,4 +1,5 @@
 import DiagramRenderer
+import LayoutEngine
 import MermaidCore
 import MermaidParser
 import ParserCore

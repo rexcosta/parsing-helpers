@@ -45,7 +45,7 @@ You are an expert at analyzing acceptance criteria for DBML (Database Markup Lan
 **Analysis Process:**
 1. Read the AC file (`AcceptanceCriteria/dbml-parser-acceptance-criteria.md`) in full
 2. Read all test files in `Tests/DbmlParserTests/`
-3. Grep test files for AC ID references (e.g., `DBML-01`, `DBML-02`)
+3. Grep test files for AC ID references (e.g., `AC-TBL-001` or `test_AC_TBL_001`, `AC-REL-008`)
 4. For each AC: check if at least one test references its ID
 5. For each test function: check if it references an AC ID
 6. Verify spec compliance of each AC against the DBML specification

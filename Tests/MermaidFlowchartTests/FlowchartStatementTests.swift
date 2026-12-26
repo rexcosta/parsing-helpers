@@ -1,4 +1,5 @@
 import MermaidCore
+import ParserCore
 import XCTest
 
 /// The statements beside nodes and edges: `class`, `classDef`, `linkStyle` and `click`.

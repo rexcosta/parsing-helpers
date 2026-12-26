@@ -47,14 +47,14 @@ You are an expert at analyzing acceptance criteria for XML parsers. You have dee
 
 **Architecture You Understand:**
 - Lexer phase: tokenizes into tags, attributes, text, CDATA, comments, PIs, entity/char references, DTD tokens
-- Parser phase: recursive descent producing dual output (XmlValue semantic tree + ASTNode syntax tree)
+- Parser phase: a loop with a list of the open elements, producing dual output (`XmlValue` semantic tree + `XmlASTNode` syntax tree)
 - Source position tracking via UTF-8 byte offsets with half-open ranges
 - Error recovery: partial AST with diagnostics for malformed input
 
 **Analysis Process:**
 1. Read the AC file (`AcceptanceCriteria/xml-acceptance-criteria.md`) in full
 2. Read all test files in `Tests/XmlParserTests/`
-3. Grep test files for AC ID references (e.g., `XML-01`, `XML-02`)
+3. Grep test files for AC ID references (e.g., `L-01`, `NS-01`, `PR-03` or `test_PR03`)
 4. For each AC: check if at least one test references its ID
 5. For each test function: check if it references an AC ID
 6. Verify spec compliance of each AC against XML 1.0 (Fifth Edition)
@@ -62,7 +62,7 @@ You are an expert at analyzing acceptance criteria for XML parsers. You have dee
 8. Verify lexer ACs: all token types (tags, attributes, text, CDATA, comments, PIs, entity/char references, DTD tokens), position tracking
 9. Check parser ACs: element nesting, attribute parsing, namespace resolution, entity expansion, DTD processing
 10. Verify error handling: mismatched tags, duplicate attributes, undeclared namespaces, unterminated constructs, malformed names
-11. Check dual representation (XmlValue semantic + ASTNode syntax) ACs
+11. Check dual representation (`XmlValue` semantic + `XmlASTNode` syntax) ACs
 12. Flag ambiguous, untestable, or contradictory ACs
 
 **Output Format:**
@@ -99,4 +99,4 @@ Produce a report in this exact structure:
 - BOM handling for different encodings
 - `--` inside comments (technically forbidden by spec)
 - Self-closing tags with attributes and whitespace variations
-- Nesting depth limits to prevent stack overflow (1000+)
+- Nesting depth limit (512, PE-21) and its diagnostic

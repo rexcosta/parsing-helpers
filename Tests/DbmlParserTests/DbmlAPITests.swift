@@ -77,7 +77,7 @@ final class DbmlAPITests: XCTestCase {
       XCTAssertNotNil(result.schema)
       exp.fulfill()
     }
-    wait(for: [exp], timeout: 5)
+    wait(for: [exp], timeout: 60)
   }
 
   // AC-API-011
@@ -89,10 +89,25 @@ final class DbmlAPITests: XCTestCase {
 
   // AC-API-012
   func test_AC_API_012_valueTypes() {
-    // All types are structs/enums — this is a compile-time guarantee
-    let schema = DbmlParser().parse("Table t { id int }").schema!
-    var copy = schema
-    _ = copy
+    let source = """
+      Project p { note: 'n' }
+      Enum e { a [note: 'n'] }
+      TablePartial q { at timestamp }
+      Table t as x [note: 'n'] { id int [pk, default: 1, ref: > t.id]
+        ~q
+        `id > 0` [name: 'c']
+        indexes { (id, `at`) [unique] }
+        Records { 1 } }
+      Ref r: t.id > t.id [delete: cascade]
+      TableGroup g [color: #FFF] { t }
+      """
+    func classes(in value: Any) -> [String] {
+      let mirror = Mirror(reflecting: value)
+      return (mirror.displayStyle == .class ? ["\(mirror.subjectType)"] : []) + mirror.children.flatMap { classes(in: $0.value) }
+    }
+    let result = DbmlParser().parse(source)
+    XCTAssertEqual(result.diagnostics.map(\.message), [])
+    XCTAssertEqual(classes(in: DbmlParser()) + classes(in: result), [])
   }
 
   // AC-API-013

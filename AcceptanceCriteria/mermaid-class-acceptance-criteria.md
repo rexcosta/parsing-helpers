@@ -10,20 +10,18 @@
 
 | AST Type | Fields | Purpose |
 |---|---|---|
-| `ClassDiagramAST` | `direction: Direction?`, `classes: [ClassDefinition]`, `relationships: [ClassRelationship]`, `namespaces: [Namespace]`, `notes: [ClassNote]`, `styleDefinitions: [StyleDefinition]`, `inlineStyles: [InlineStyle]`, `classApplications: [ClassApplication]`, `clickActions: [ClickAction]`, `accessibilityTitle: String?`, `accessibilityDescription: String?`, `frontmatter: FrontmatterConfig?`, `directives: [Directive]`, `range: SourceRange` | Root AST node |
-| `ClassDefinition` | `id: String`, `label: String?`, `generic: Generic?`, `members: [ClassMember]`, `annotations: [ClassAnnotation]`, `styleClasses: [String]`, `range: SourceRange` | Class declaration |
-| `ClassMember` | `visibility: Visibility?`, `name: String`, `type: String?`, `parameters: [MethodParameter]?`, `returnType: String?`, `classifier: MemberClassifier`, `isMethod: Bool`, `range: SourceRange` | Class member (attribute or method) |
-| `Visibility` | enum: `.public` (+), `.private` (-), `.protected` (#), `.packageInternal` (~) | Access level |
-| `MemberClassifier` | enum: `.none`, `.abstract` (*), `.static` ($) | Method/field classifier |
+| `ClassDiagramAST` | `direction: MermaidDirection?`, `classes: [ClassDefinition]`, `relationships: [ClassRelationship]`, `annotations: [ClassAnnotation]`, `namespaces: [ClassNamespace]`, `notes: [ClassNote]`, `styleDefinitions: [StyleDefinition]`, `inlineStyles: [InlineStyle]`, `classApplications: [ClassApplication]`, `clickActions: [ClickAction]`, `accessibilityTitle: String?`, `accessibilityDescription: String?`, `frontmatter: FrontmatterConfig?`, `directives: [Directive]`, `range: SourceRange` | Root AST node |
+| `ClassDefinition` | `id: String`, `label: String?`, `generic: String?`, `members: [ClassMember]`, `annotation: String?`, `styleClasses: [String]`, `range: SourceRange` | Class declaration |
+| `ClassMember` | `visibility: ClassVisibility?`, `name: String`, `type: String?`, `parameters: [MethodParameter]?`, `isStatic: Bool` ($), `isAbstract: Bool` (*), `isMethod: Bool`, `range: SourceRange` | Class member (attribute or method). `type` is the return type of a method |
+| `ClassVisibility` | enum: `.public` (+), `.private` (-), `.protected` (#), `.packagePrivate` (~) | Access level |
 | `MethodParameter` | `name: String?`, `type: String` | Method parameter |
-| `ClassRelationship` | `from: String`, `to: String`, `type: RelationshipType`, `direction: RelationshipDirection`, `startMarker: ClassRelationshipMarker`, `endMarker: ClassRelationshipMarker`, `isDashed: Bool`, `label: String?`, `fromCardinality: String?`, `toCardinality: String?`, `range: SourceRange` | Relationship between classes |
-| `RelationshipType` | enum: `.inheritance`, `.composition`, `.aggregation`, `.association`, `.link`, `.dependency`, `.realization`, `.dashedLink`, `.lollipop` | Relationship kind |
+| `ClassRelationship` | `from: String`, `to: String`, `type: ClassRelationshipType`, `direction: RelationshipDirection`, `startMarker: ClassRelationshipMarker`, `endMarker: ClassRelationshipMarker`, `isDashed: Bool`, `label: String?`, `fromCardinality: String?`, `toCardinality: String?`, `range: SourceRange` | Relationship between classes |
+| `ClassRelationshipType` | enum: `.inheritance`, `.composition`, `.aggregation`, `.association`, `.link`, `.dependency`, `.realization`, `.dashed`, `.lollipop` | Relationship kind |
 | `RelationshipDirection` | enum: `.leftToRight`, `.rightToLeft`, `.bidirectional` | Arrow direction |
 | `ClassRelationshipMarker` | enum: `.none`, `.arrow`, `.hollowTriangle`, `.filledDiamond`, `.hollowDiamond`, `.circle` | What a relationship has at one end |
-| `Namespace` | `name: String`, `classes: [ClassDefinition]`, `range: SourceRange` | Namespace grouping |
-| `ClassAnnotation` | `text: String`, `range: SourceRange` | UML annotation (e.g., `<<interface>>`) |
+| `ClassNamespace` | `name: String`, `classes: [ClassDefinition]`, `range: SourceRange` | Namespace grouping |
+| `ClassAnnotation` | `className: String`, `annotation: String`, `range: SourceRange` | UML annotation (e.g., `<<interface>>`) |
 | `ClassNote` | `text: MermaidLabel`, `forClass: String?`, `range: SourceRange` | Note annotation |
-| `Generic` | `baseType: String`, `typeParameter: String` | Generic type representation |
 
 | ID | Criteria |
 |----|----------|
@@ -51,8 +49,8 @@
 |----|----------|
 | CP-11 | Class name containing only underscores or hyphens: valid identifier per lexer rules |
 | CP-64 | A class name reaches up to a blank, a bracket, a `:` or an arrow, and may have digits, dots and hyphens: `1`, `a.b`, `a-b`. Keywords such as `end` are class names too, where the text expects one. Between backticks a name can be any text on one line: `` `Animal class!` `` |
-| CP-12 | Class with generics: `class List~int~` — the `~int~` is parsed as a generic type parameter; the AST stores `id: "List"` with a `Generic` field `{baseType: "List", typeParameter: "int"}`. The type reaches to the last `~` in front of a `{`, a `:`, a quoted text, an arrow or the end of the statement, so it can have brackets and other types in it (`List~int[]~`, `Map~K, List~V~~`). A relationship, a note or an annotation can name the class like this too |
-| CP-12a | `ClassDefinition.generic` field — `class List~T~` produces `ClassDefinition(id: "List", generic: Generic(baseType: "List", typeParameter: "T"))` |
+| CP-12 | Class with generics: `class List~int~` — the `~int~` is parsed as a generic type parameter; the AST stores `id: "List"` and `generic: "int"`. The type reaches to the last `~` in front of a `{`, a `:`, a quoted text, an arrow or the end of the statement, so it can have brackets and other types in it (`List~int[]~`, `Map~K, List~V~~`). A relationship, a note or an annotation can name the class like this too |
+| CP-12a | `ClassDefinition.generic` field — `class List~T~` produces `ClassDefinition(id: "List", generic: "T")` |
 | CP-13 | Empty class body: `class Foo { }` is valid; produces a class with zero members |
 | CP-14 | Class with only methods: all lines containing `()` are parsed as methods |
 | CP-15 | Class with only attributes: lines without `()` are parsed as attributes |
@@ -63,12 +61,12 @@
 | ID | Criteria |
 |----|----------|
 | CP-17 | A member line containing `()` (parentheses) is classified as a method (`isMethod: true`); all other member lines are attributes (`isMethod: false`) |
-| CP-18 | Visibility prefixes are parsed from the first character: `+` → `.public`, `-` → `.private`, `#` → `.protected`, `~` → `.packageInternal`. A `#` is a sign in front of any name, also in `#deposit()`, where `#de` could be a colour |
+| CP-18 | Visibility prefixes are parsed from the first character: `+` → `.public`, `-` → `.private`, `#` → `.protected`, `~` → `.packagePrivate`. A `#` is a sign in front of any name, also in `#deposit()`, where `#de` could be a colour |
 | CP-19 | If no visibility prefix is present, `visibility` is `nil` (unspecified) |
 | CP-20 | Method parameters are parsed from the content between `(` and `)`: `+doSomething(String name, int count)` produces two `MethodParameter` entries |
 | CP-21 | Return type is parsed from content after the closing `)`: `+getName() String` has return type `"String"`, and so has `+getName(): String` |
-| CP-22 | Classifier suffix `*` marks the member as abstract (`classifier: .abstract`); rendered in italic by consumers |
-| CP-23 | Classifier suffix `$` marks the member as static (`classifier: .static`); rendered underlined by consumers |
+| CP-22 | Classifier suffix `*` marks the member as abstract (`isAbstract: true`); rendered in italic by consumers |
+| CP-23 | Classifier suffix `$` marks the member as static (`isStatic: true`); rendered underlined by consumers |
 | CP-24 | Generic types in members use tilde syntax: `List~int~` is parsed as `"List<int>"` in the type string |
 | CP-25 | Nested generics: `Map~String, List~int~~` is parsed as `"Map<String, List<int>>"`. A blank inside of `<…>` does not separate a type from a name |
 
@@ -79,7 +77,7 @@
 | CP-26 | Method with no parameters: `+doSomething()` — parameters list is empty, `isMethod: true` |
 | CP-27 | Method with complex parameters: `+method(List~int~ param)` — the generic type is resolved within the parameter |
 | CP-28 | Member name containing special characters: the parser accepts the member text as a raw string if it doesn't match standard member syntax |
-| CP-29 | Both `*` and `$` on a member: `+method()$ *` — both classifiers are applied; the parser stores the last or combines them (define precedence: `abstract` wins if both present, or store as compound) |
+| CP-29 | Both `*` and `$` on a member: `+method()$ *` — both classifiers are applied: `isStatic` and `isAbstract` are `true` |
 | CP-30 | Member line with only whitespace inside a class body: ignored (no AST node produced). A line without a name, such as `+`, `*` or `+(int a) int`, is no member either; it is reported as EH-11 says |
 | CP-31 | Member with no visibility prefix and no type: `memberName` — parsed as attribute with `visibility: nil`, `type: nil`, `name: "memberName"` |
 
@@ -108,7 +106,7 @@
 | `--` | `.link` | Solid | None |
 | `..>` / `<..` | `.dependency` | Dashed | Arrow |
 | `..\|>` / `<\|..` | `.realization` | Dashed | Hollow triangle |
-| `..` | `.dashedLink` | Dashed | None |
+| `..` | `.dashed` | Dashed | None |
 | `()--` / `--()` | `.lollipop` | Solid | Circle |
 
 #### Relationship Edge Cases
@@ -126,8 +124,8 @@
 
 | ID | Criteria |
 |----|----------|
-| CP-46 | `namespace NamespaceName { ... }` is parsed into a `Namespace` AST node containing the classes declared within, and those that a relationship in it names first. The closing `}` may follow a statement on the same line, except after a label, which reaches to the end of the line |
-| CP-47 | Classes within a namespace are children of the `Namespace` node and also appear in the root `classes` array, both times with everything that the text says about them. Several blocks with one name are one namespace |
+| CP-46 | `namespace NamespaceName { ... }` is parsed into a `ClassNamespace` AST node containing the classes declared within, and those that a relationship in it names first. The closing `}` may follow a statement on the same line, except after a label, which reaches to the end of the line |
+| CP-47 | Classes within a namespace are children of the `ClassNamespace` node and also appear in the root `classes` array, both times with everything that the text says about them. Several blocks with one name are one namespace |
 | CP-48 | Empty namespace: `namespace Empty { }` is valid; produces a namespace with no classes |
 | CP-49 | Unclosed namespace block: implicitly closed at end of input with a `syntaxError` diagnostic |
 | CP-62 | Nested namespaces: parsed correctly without nesting depth limit. The inner one comes first in `namespaces`, and the outer one has its classes too. A namespace nested too deeply for the 384 KB of stack a parse may use is skipped with one `depthLimitExceeded` error |
@@ -193,7 +191,7 @@ classDiagram
     }
 ```
 
-**Expected AST:** Class `BankAccount` with 4 attributes and 4 methods. Visibility: public, private, protected, packageInternal. Classifiers: validate is static, toString is abstract.
+**Expected AST:** Class `BankAccount` with 4 attributes and 4 methods. Visibility: public, private, protected, packagePrivate. Classifiers: validate is static, toString is abstract.
 **Expected Diagnostics:** None
 
 ---
@@ -213,7 +211,7 @@ classDiagram
     Bar ()-- Foo
 ```
 
-**Expected AST:** 9 relationships with types: inheritance, composition, aggregation, association, link, dependency, realization, dashedLink, lollipop.
+**Expected AST:** 9 relationships with types: inheritance, composition, aggregation, association, link, dependency, realization, dashed, lollipop.
 **Expected Diagnostics:** None
 
 ---

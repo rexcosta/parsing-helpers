@@ -2,7 +2,7 @@
 
 **Architecture:** Single-pass parser (no separate lexer phase)
 **Spec baseline:** RFC 4180 + real-world extensions
-**Platform:** macOS 23+ / iOS 26+, Swift 6.2+, Swift Package Manager
+**Platform:** macOS 26+ / iOS 26+, Swift 6.2+, Swift Package Manager
 **Date:** 2026-03-31
 
 **Terminology:** A "data row" is any non-comment, non-header record.
@@ -446,11 +446,11 @@
 |----|-------------------|
 | AC-IN-001 | Fixture `simple.csv` (comma-delimited, header, 3 columns, 5 rows) returns correct column names and all 15 field values with no diagnostics |
 | AC-IN-002 | Fixture `quoted_fields.csv` (embedded commas, newlines, escaped quotes) returns each field correctly unescaped |
-| AC-IN-003 | Fixture `all_types.csv` (integer, double, bool, date, null, string) returns correct inferred `CsvValue` for every field |
+| AC-IN-003 | Fixture `type_inference.csv` (integer, double, bool, date, null, string) returns correct inferred `CsvValue` for every field |
 | AC-IN-004 | Fixture `unicode.csv` (CJK, emoji, RTL, combining characters) returns correct Unicode string values |
 | AC-IN-005 | Fixture `ragged_rows.csv` returns correct diagnostics for each short/long row with padding applied |
 | AC-IN-006 | Fixture `comments.csv` returns only data rows; skipped comment lines produce `info` diagnostics |
-| AC-IN-007 | Fixture `semicolon_delimited.csv` with auto-detection correctly identifies `;` as delimiter |
+| AC-IN-007 | Fixture `semicolon.csv` with auto-detection correctly identifies `;` as delimiter |
 | AC-IN-008 | `parseFile(at:)` with non-existent path throws `SourceFileError.fileNotFound` |
 | AC-IN-009 | `parse(_ source:)` returns complete `CsvDocument` with populated `columnNames`, `rows`, `delimiter`, and `diagnostics` for valid input |
 | AC-IN-010 | `parse(_ source:)` returns `CsvDocument` with error-severity diagnostic for unterminated quoted field; document is still fully populated |
@@ -508,7 +508,7 @@ Add the following type definitions:
 
 ```swift
 /// File-based APIs (parseFile, parseFileStream) throw SourceFileError from ParserCore.
-/// SourceFileError cases: .fileNotFound(URL), .invalidEncoding(URL), .permissionDenied(URL)
+/// SourceFileError cases: .fileNotFound(URL), .invalidEncoding(URL), .permissionDenied(URL), .readFailed(URL)
 /// No CSV-specific error type is needed — parse(_:) and parseStream(_:) never throw.
 
 /// Machine-readable diagnostic codes

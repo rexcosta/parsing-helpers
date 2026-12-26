@@ -168,6 +168,13 @@ final class DbmlIntegrationTests: XCTestCase {
     XCTAssertThrowsError(try parser.parseFile(at: url))
   }
 
+  func test_AC_FIL_002_folder() {
+    let folder = FileManager.default.temporaryDirectory
+    XCTAssertThrowsError(try parser.parseFile(at: folder)) { error in
+      XCTAssertEqual(error as? SourceFileError, .readFailed(folder))
+    }
+  }
+
   // AC-FIL-003
   func test_AC_FIL_003_invalidUTF8() throws {
     let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("test_\(UUID().uuidString).dbml")

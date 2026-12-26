@@ -79,6 +79,6 @@ Produce a report in this exact structure:
 - Surrogate pairs (`\uD83D\uDE00`) must decode correctly; lone surrogates must produce replacement char or error
 - Leading zeros (`007`) are invalid per spec
 - Number edge cases: `-0`, `1e-10`, very large integers
-- Trailing commas should produce warning (lenient) or error (strict)
+- Trailing commas produce a warning, and the value is still read (PR-02, PR-03)
 - Depth limit enforcement (512) and corresponding diagnostics
 - Duplicate keys: last-wins semantics vs ordered pair preservation

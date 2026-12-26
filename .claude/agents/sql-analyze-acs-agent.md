@@ -38,7 +38,7 @@ You are an expert at analyzing acceptance criteria for multi-dialect SQL parsers
 **Analysis Process:**
 1. Read the AC file (`AcceptanceCriteria/sql-parser-acceptance-criteria.md`) in full
 2. Read all test files in `Tests/SqlParserTests/`
-3. Grep test files for AC ID references (e.g., `SQL-01`, `SQL-02`)
+3. Grep test files for AC ID references (e.g., `AC 1.1`, `AC-EDG-001`)
 4. For each AC: check if at least one test references its ID
 5. For each test function: check if it references an AC ID
 6. Verify spec compliance of each AC against ANSI SQL and dialect extensions

@@ -1,3 +1,4 @@
+import CoreGraphics
 import DiagramRenderer
 import Foundation
 import LayoutEngine

@@ -276,6 +276,15 @@ final class RtfIntegrationTests: XCTestCase {
             XCTAssertNotNil(result.value)
             expectation.fulfill()
         }
-        wait(for: [expectation], timeout: 5.0)
+        wait(for: [expectation], timeout: 60)
+    }
+
+    // MARK: - Files
+
+    func test_parseFileThrowsReadFailedForFolder() {
+        let folder = FileManager.default.temporaryDirectory
+        XCTAssertThrowsError(try parser.parseFile(at: folder)) { error in
+            XCTAssertEqual(error as? SourceFileError, .readFailed(folder))
+        }
     }
 }

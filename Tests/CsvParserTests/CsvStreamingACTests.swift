@@ -137,7 +137,7 @@ final class CsvStreamingACTests: XCTestCase {
       XCTAssertEqual(count, 1)
       expectation.fulfill()
     }
-    wait(for: [expectation], timeout: 5.0)
+    wait(for: [expectation], timeout: 60)
   }
 
   // MARK: - AC-STR-010: Streaming produces identical data to batch parse

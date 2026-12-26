@@ -1,6 +1,7 @@
 import DiagramRenderer
 import LayoutEngine
 import MermaidCore
+import ParserCore
 
 extension DrawingGraph {
 

@@ -1,3 +1,4 @@
+import Foundation
 import MermaidCore
 import ParserCore
 
@@ -262,18 +263,16 @@ private struct GanttParserState {
         skipTrivia()
         if case .colon = current.kind { advance() }
         let (text, _) = consumeRestOfLine()
-        let items = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         // GT-17: last `excludes` statement wins (replace, not accumulate)
-        excludes = items.map { parseExcludeItem($0) }
+        excludes = listItems(text).map { parseExcludeItem($0) }
 
       case .kwIncludes:
         advance()
         skipTrivia()
         if case .colon = current.kind { advance() }
         let (text, _) = consumeRestOfLine()
-        let items = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         // GT-17: last `includes` statement wins (replace, not accumulate)
-        includes = items.map { parseIncludeItem($0) }
+        includes = listItems(text).map { parseIncludeItem($0) }
 
       case .kwInclusiveEndDates:
         advance()
@@ -324,19 +323,8 @@ private struct GanttParserState {
           ))
         }
 
-      case .kwAccTitle:
-        advance()
-        skipTrivia()
-        if case .colon = current.kind { advance() }
-        let (text, _) = consumeRestOfLine()
-        accessibilityTitle = text
-
-      case .kwAccDescr:
-        advance()
-        skipTrivia()
-        if case .colon = current.kind { advance() }
-        let (text, _) = consumeRestOfLine()
-        accessibilityDescription = text
+      case .kwAccTitle, .kwAccDescr:
+        parseAccessibility()
 
       case .kwClick:
         parseClickStatement()
@@ -390,7 +378,21 @@ private struct GanttParserState {
     }
   }
 
+  // MARK: - Accessibility Parsing
+
+  /// `accTitle: text`, `accDescr: text` or `accDescr { lines }`. The colon may be missing.
+  mutating func parseAccessibility() {
+    guard let (text, end) = tokens[position...].accessibilityStatement(&diagnostics, needsColon: false) else { return skipToEndOfLine() }
+    if current.kind == .kwAccTitle { accessibilityTitle = text } else { accessibilityDescription = text }
+    position = end
+  }
+
   // MARK: - Exclude / Include Parsing
+
+  /// The values of a list. A space, a comma, or both stand between them.
+  func listItems(_ text: String) -> [String] {
+    text.split { $0 == "," || $0.isWhitespace }.map(String.init)
+  }
 
   /// Parse a single exclude item string into a typed `GanttExclude`.
   func parseExcludeItem(_ item: String) -> GanttExclude {

@@ -777,6 +777,50 @@ final class MermaidSequenceACTests: XCTestCase {
         }
     }
 
+    /// SP-28: An arrow with a sign too many, or one that Mermaid does not have, is an error. The message stays, with a plain line.
+    func test_SP28_unknownArrows() {
+        for arrow in ["->>>", "-->>>", "->>>>", "<<->>>", "-x>", "-)>", "--->", "---->>", "<->", "<-->", "<<->", "=>", "==>", "=>>", "~>", "<-", "<<-", "<--", ">>"] {
+            for line in ["A\(arrow)B b: x > y", "A \(arrow) B b : x > y"] {
+                let source = "sequenceDiagram\n  \(line)\n  B b->>A: z", (diagram, diag) = parse(source)
+                XCTAssertEqual(diag.map(\.code), [MermaidDiagnosticCode.syntaxError.rawValue], line)
+                XCTAssertEqual(diag.map(\.severity), [.error], line)
+                XCTAssertEqual(diag.map { $0.range.substring(from: source) }, [arrow], line)
+                XCTAssertEqual(diag.all.first?.message.contains("'\(arrow)'"), true, line)
+                XCTAssertEqual(diagram?.participants.map(\.name), ["A", "B b"], line)
+                XCTAssertEqual(diagram?.messages.map(\.arrowType), [.solid, .solidArrow], line)
+                XCTAssertEqual(diagram?.messages.map(\.text), ["x > y", "z"], line)
+            }
+        }
+        // The sign of an activation stands behind it, as behind each arrow
+        let (diagram, diag) = parse("sequenceDiagram\n  A->>>+B: x\n  B--->-A: y")
+        XCTAssertEqual(diag.count, 2)
+        XCTAssertEqual(diagram?.messages.map(\.to), ["B", "A"])
+        XCTAssertEqual(diagram?.messages.map(\.activateTarget), [true, false])
+        XCTAssertEqual(diagram?.messages.map(\.deactivateSource), [false, true])
+        // The first of two is the arrow
+        let (first, firstDiag) = parse("sequenceDiagram\n  A=>B=>C: x")
+        XCTAssertEqual(first?.participants.map(\.name), ["A", "B=>C"])
+        XCTAssertEqual(firstDiag.map { $0.range.start.column }, [3])
+    }
+
+    /// SP-28: These signs belong to a name in Mermaid too, or stand in a text.
+    func test_SP28_signsThatAreNoArrow() {
+        for (line, names) in [("a=b->>c.d: x", ["a=b", "c.d"]), ("a= ->> =b: x", ["a=", "=b"]), ("a -b->>c-d: x", ["a -b", "c-d"]), ("a->>b: x ->>> y => z", ["a", "b"])] {
+            let (diagram, diag) = parse("sequenceDiagram\n  \(line)")
+            XCTAssertEqual(diag.map(\.message), [], line)
+            XCTAssertEqual(diagram?.participants.map(\.name), names, line)
+        }
+        // Without a name in front of it or a text behind it, it is no message
+        for line in ["=>B: x", "--->B: x", "A=>: x", "A--->: x", "A=>B", "A->>-<<->>B: x", "a, b=>c: x", "if a <= b then", "a = b: x", "a > b: x"] {
+            for end in ["\n", ";"] {
+                let (diagram, diag) = parse("sequenceDiagram\n  \(line)\(end)C->>D: y")
+                XCTAssertEqual(diagram?.messages.map(\.text), ["y"], line)
+                XCTAssertEqual(diag.map(\.severity), [.warning], line)
+                XCTAssertEqual(diag.map { $0.message.contains("'\(line)'") }, [true], line)
+            }
+        }
+    }
+
     /// SP-45: `par_over` is a `par` whose branches Mermaid draws at one height.
     func test_SP45_parOver() {
         let (diagram, diag) = parse("sequenceDiagram\n  loop l\n    par_over p\n      A->>B: x\n    and q\n      B->>A: y\n    end\n    A->>B: z\n  end")

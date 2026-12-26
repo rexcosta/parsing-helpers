@@ -119,6 +119,8 @@ public struct NodeStyleOverride: Sendable, Equatable {
 }
 
 /// Per-edge style override. Nil fields fall back to DiagramStyle defaults.
+///
+/// For an end without an arrow, write out `ArrowStyle.none`. The two arrow fields are optional, so a plain `.none` means nil there.
 public struct EdgeStyleOverride: Sendable, Equatable {
   public var strokeColor: Color?
   public var strokeWidth: Double?

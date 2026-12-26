@@ -1,5 +1,6 @@
 import DiagramRenderer
 import LayoutEngine
+import ParserTestUtilities
 import XCTest
 @testable import MermaidRenderer
 
@@ -76,9 +77,7 @@ final class LabelTextTests: XCTestCase {
         for piece in ["a ", "<", "<b", "<b>", "#", "&", "#lt;", "**", "*a", "fa:", "\n", "<br/>", "\"", "`", "[a](", "_"] {
             let label = String(repeating: piece, count: 50_000 / piece.count)
             for text in [label, "\"`\(label)`\""] {
-                let start = Date()
-                _ = LabelText.plain(text)
-                XCTAssertLessThan(Date().timeIntervalSince(start), 3, piece.debugDescription)
+                XCTAssertLessThan(computingTime { _ = LabelText.plain(text) }, .seconds(3), piece.debugDescription)
             }
         }
     }

@@ -1,6 +1,6 @@
 # Mermaid Core — Acceptance Criteria
 
-**Platform:** macOS 23+ / iOS 26+
+**Platform:** macOS 26+ / iOS 26+
 **Technology:** Swift (native)
 **Version:** v1.0
 **Scope:** Cross-cutting lexer, parser router, frontmatter/directives, accessibility, styling types, error handling, file reader, performance
@@ -72,7 +72,7 @@ The following concerns are explicitly **not** covered by this package:
 | ID | Criteria |
 |----|----------|
 | PK-01 | The package is distributable via Swift Package Manager with a standard `Package.swift` manifest |
-| PK-02 | The package supports macOS 23+ and iOS 26+ as minimum deployment targets |
+| PK-02 | The package supports macOS 26+ and iOS 26+ as minimum deployment targets |
 | PK-03 | The package has zero third-party dependencies; all lexing and parsing logic is self-contained using Swift standard library only |
 | PK-04 | The package compiles with no warnings under strict concurrency checking (`-strict-concurrency=complete`) |
 | PK-05 | The package exposes three logical module areas: Lexer API, Parser API, and AST types; all are importable via a single `import MermaidParser` statement |
@@ -109,7 +109,7 @@ The following concerns are explicitly **not** covered by this package:
 
 | ID | Criteria |
 |----|----------|
-| API-10 | `MermaidParseResult` is a public struct containing: the typed diagram AST, an array of diagnostics, and a validity flag |
+| API-10 | `MermaidParseResult` is a public struct containing: the typed diagram AST, the tokens, the diagnostics, and a validity flag |
 | API-11 | The diagram AST is exposed as a `Diagram` enum with cases for each diagram type: `.flowchart(FlowchartDiagram)`, `.sequence(SequenceDiagram)`, `.classDiagram(ClassDiagramAST)`, `.state(StateDiagram)`, `.erDiagram(ERDiagram)`, `.gitgraph(GitgraphDiagram)`, `.timeline(TimelineDiagram)`, `.gantt(GanttDiagram)` |
 | API-12 | `MermaidParseResult.isValid` is `true` only when there are zero diagnostics with severity `.error` |
 | API-13 | `MermaidParseResult.diagnostics` contains all collected diagnostics (errors, warnings, info) in source order |
@@ -131,7 +131,7 @@ The following concerns are explicitly **not** covered by this package:
 |----|----------|
 | API-20 | `Diagnostic` is a public struct with fields: `severity: Severity`, `message: String`, `range: SourceRange`, `code: String?` (machine-readable, from `MermaidDiagnosticCode` enum), `sourceLineContent: String` (convenience), `fixSuggestion: String?` (convenience) |
 | API-21 | `Severity` uses ParserCore's 3-case enum: `.error`, `.warning`, `.info`; former `fatal` cases are now `.error` with AST set to `nil` |
-| API-22 | `MermaidDiagnosticCode` is a parser-local enum with cases: `fatalError`, `syntaxError`, `semanticError`, `deprecated`, `unknownToken`, `depthLimitExceeded`, `unsupportedDiagram` (from MermaidRenderer) — converted to `String` for the `code` field |
+| API-22 | `MermaidDiagnosticCode` is a parser-local enum with cases: `unknownDiagramType`, `emptyInput`, `unexpectedToken`, `expectedToken`, `duplicateNodeId`, `undefinedNodeReference`, `duplicateParticipant`, `invalidArrowType`, `unclosedBlock`, `invalidNesting`, `depthLimitExceeded`, `deprecatedSyntax`, `invalidDirection`, `unknownToken`, `fatalError`, `syntaxError`, `semanticError`, `unsupportedDiagram` (from MermaidRenderer) — converted to `String` for the `code` field |
 | API-23 | `Diagnostic` conforms to `Sendable`, `Equatable`, and `Codable` |
 
 ### 3.6 Source Position Types
@@ -351,28 +351,30 @@ Note: In gantt mode, keywords are case-insensitive. Task tags (`done`, `active`,
 
 #### Arrow and Edge Tokens — Flowchart
 
-| Token Kind | Lexeme(s) | Description |
-|---|---|---|
-| `arrowSolid` | `-->` | Solid line, arrowhead |
-| `arrowSolidOpen` | `---` | Solid line, no arrowhead |
-| `arrowDotted` | `-.->` | Dotted line, arrowhead |
-| `arrowDottedOpen` | `-.-` | Dotted line, no arrowhead |
-| `arrowThick` | `==>` | Thick line, arrowhead |
-| `arrowThickOpen` | `===` | Thick line, no arrowhead |
-| `arrowInvisible` | `~~~` | Invisible link |
-| `arrowCircleEnd` | `--o`, `-.-o`, `==o` | Circle end |
-| `arrowCrossEnd` | `--x`, `-.-x`, `==x` | Cross end |
-| `arrowBidiCircle` | `o--o`, `o-.-o`, `o==o` | Bidirectional circles |
-| `arrowBidiCross` | `x--x`, `x-.-x`, `x==x` | Bidirectional crosses |
-| `arrowBidi` | `<-->`, `<-.->`, `<==>` | Bidirectional arrowheads |
-| `arrowTextOpen` | `--`, `-.`, `==` | First half of an arrow with a text inside, also with `<`, `o` or `x` before it |
-| `arrowTextClose` | `.->`, `.-` | Second half of a dotted one without its first dash. All other arrows close as they are |
+All of them have the token kind `arrow(String)`, which has the lexeme with it.
+
+| Lexeme(s) | Description |
+|---|---|
+| `-->` | Solid line, arrowhead |
+| `---` | Solid line, no arrowhead |
+| `-.->` | Dotted line, arrowhead |
+| `-.-` | Dotted line, no arrowhead |
+| `==>` | Thick line, arrowhead |
+| `===` | Thick line, no arrowhead |
+| `~~~` | Invisible link |
+| `--o`, `-.-o`, `==o` | Circle end |
+| `--x`, `-.-x`, `==x` | Cross end |
+| `o--o`, `o-.-o`, `o==o` | Bidirectional circles |
+| `x--x`, `x-.-x`, `x==x` | Bidirectional crosses |
+| `<-->`, `<-.->`, `<==>` | Bidirectional arrowheads |
+| `--`, `-.`, `==` | First half of an arrow with a text inside, also with `<`, `o` or `x` before it |
+| `.->`, `.-` | Second half of a dotted one without its first dash. All other arrows close as they are |
 
 Extended length variants (`--->`, `---->`, `---->`, `-..->`, etc.) are recognized as the same token kind with an additional `minLength` property derivable from the lexeme length.
 
 | ID | Criteria |
 |----|----------|
-| LX-04 | Flowchart arrow tokens are recognized using longest-match scanning: `---->` is a single extended-length `arrowSolid` token, not `--` + `-->` |
+| LX-04 | Flowchart arrow tokens are recognized using longest-match scanning: `---->` is a single extended-length `arrow` token, not `--` + `-->` |
 | LX-05 | Extended arrow length is derivable from the token lexeme: each extra `-`, `.`, or `=` character adds one rank to the minimum span |
 
 #### Arrow and Edge Tokens — Sequence Diagram
@@ -413,7 +415,7 @@ Half-arrow tokens:
 
 | ID | Criteria |
 |----|----------|
-| LX-06 | Sequence diagram arrow tokens are context-sensitive: `-->` in a sequence diagram produces `seqArrowDotted`, not the flowchart `arrowSolid` |
+| LX-06 | Sequence diagram arrow tokens are context-sensitive: `-->` in a sequence diagram produces `seqArrowDotted`, not the flowchart `arrow` |
 | LX-07 | All 10 standard and 16 half-arrow sequence token kinds are recognized. Note: Half-arrow token kinds are declared but emit `.unknown` with `.warning` diagnostic in P1 (see AC-GAP-010) |
 
 #### Arrow and Edge Tokens — Class Diagram
@@ -609,7 +611,7 @@ Text alias tokens for cardinality:
 |----|----------|
 | LX-58 | The lexer begins in a `neutral` mode that recognizes frontmatter, directives, comments, and diagram declaration keywords |
 | LX-59 | After the diagram declaration keyword is recognized, the lexer switches to a diagram-specific mode: `flowchart`, `sequence`, `classDiagram`, `stateDiagram`, `erDiagram`, `gitgraph`, `timeline`, or `gantt`. Inside of a diagram, and behind the declaration on its line, the declaration keywords are identifiers |
-| LX-60 | In `flowchart` mode: `\|` is `pipe`, `{` is `braceOpen`, `-->` is `arrowSolid`, `--` within body is part of edge syntax |
+| LX-60 | In `flowchart` mode: `\|` is `pipe`, `{` is `braceOpen`, `-->` is `arrow`, `--` within body is part of edge syntax |
 | LX-61 | In `sequence` mode: `-->` is `seqArrowDotted`, `->>` is `seqArrowSolidFilled`, `+`/`-` after actor name are activation/deactivation shorthand |
 | LX-62 | In `classDiagram` mode: `-->` is `classArrowAssociation`, `<\|--` is `classArrowInherit`, `~` is generic delimiter, `..` is dashed link |
 | LX-86 | In `classDiagram` mode, a text between two backticks on one line is an `identifier` token without the backticks. The lexeme has them |
@@ -760,7 +762,7 @@ These rules apply across **all** diagram types. The parser consumes the token st
 | GP-43 | `accDescr : <text>` statements are parsed into an `accessibilityDescription: String?` field on the root diagram AST node. The text extends from after the colon to end of line, with leading/trailing whitespace trimmed |
 | GP-44 | Multi-line `accDescr { ... }` statements are parsed by collecting all lines between `{` and the closing `}` (on its own line) into a single `accessibilityDescription: String?` field, joined by newlines. Without a `}` the lines reach to the end, and an `unclosedBlock` error is reported |
 | GP-45 | Accessibility statements are valid in all eight diagram types. They may appear anywhere a top-level statement is valid (after the diagram declaration) |
-| GP-46 | Duplicate `accTitle` or `accDescr` statements: the last value wins; a `deprecated` diagnostic is emitted for the earlier occurrence |
+| GP-46 | Duplicate `accTitle` or `accDescr` statements: the last value wins; a `deprecatedSyntax` diagnostic is emitted for the earlier occurrence |
 
 ---
 
@@ -793,7 +795,7 @@ The parser is error-tolerant by design. It collects all diagnostics and produces
 | `fatalError` | `error` | Unknown diagram type, empty input, no declaration found (AST is `nil`) |
 | `syntaxError` | `error` | Invalid syntax on a specific line |
 | `semanticError` | `error` | Valid syntax but questionable semantics (circular refs, cross-composite transitions) |
-| `deprecated` | `info` | Using deprecated or redefined syntax |
+| `deprecatedSyntax` | `info` | Using deprecated or redefined syntax |
 | `unknownToken` | `warning` | Unrecognized character or keyword |
 | `depthLimitExceeded` | `error` | Blocks nested too deeply to parse; the innermost ones are skipped |
 | `unsupportedDiagram` | `warning` | `MermaidRenderer` cannot draw this type of diagram yet. The parser itself never reports it |
@@ -1275,28 +1277,31 @@ erDiagram
 
 ## 20. AC ID Reference Index
 
-| Prefix | Section | Description | Count | Renderer AC Cross-Reference |
-|---|---|---|---|---|
-| OV- | 1. Overview | Package scope and pipeline | 5 | Section 1 |
-| PK- | 2. Package & Distribution | SPM, targets, dependencies | 10 | Section 2 (PKG-) |
-| API- | 3. Public API Surface | Lexer, parser, AST, diagnostic types | 26 | Section 5 (PA-), expanded |
-| LX- | 4. Lexer (Tokenization) | Token kinds, whitespace, strings, context modes | 87 | None (new) |
-| GP- | 5. General Parsing Rules | Declaration detection, statements, labels, accessibility | 46 | Section 8 (GS-), expanded |
-| FP- | 6. Flowchart Parsing | Nodes, edges, subgraphs, styles | 68 | Section 9 (FC-), deeper |
-| SP- | 7. Sequence Diagram Parsing | Participants, messages, blocks, notes | 77 | Section 10 (SD-), deeper |
-| CP- | 8. Class Diagram Parsing | Classes, members, relationships, namespaces | 62 | Section 11 (CD-), deeper |
-| STP- | 9. State Diagram Parsing | States, transitions, composites, regions | 58 | Section 12 (ST-), deeper |
-| EP- | 10. ER Diagram Parsing | Entities, relationships, attributes | 40 | Section 13 (ER-), deeper |
-| GIT- | 11. Gitgraph Parsing | Commits, branches, merges, cherry-picks | 67 | None (new) |
-| TL- | 12. Timeline Parsing | Sections, periods, events | 38 | None (new) |
-| GT- | 13. Gantt Parsing | Tasks, dependencies, excludes, configuration | 48 | None (new) |
-| EH- | 14. Error Handling & Recovery | Diagnostics, recovery strategies, ambiguity | 55 | Section 7 (EH-), much deeper |
-| SR- | 15. Source Position Tracking | Positions, ranges, Unicode handling | 15 | EH-01 only, expanded |
-| FD- | 16. Frontmatter & Directives | YAML frontmatter, JSON directives, merge | 26 | Section 15 (DF-), deeper |
-| UC- | 17. Unicode & Internationalization | Unicode categories, BOM, grapheme clusters | 15 | GS-04 only, expanded |
-| PP- | 18. Performance Requirements | Throughput, memory, cancellation, thread safety | 10 | PA-10/11 only, expanded |
-| TC- | 19. Test Catalog | Concrete test cases with expected results | 138 | None (new) |
-| — | **Total** | | **~809** | |
+| Prefix | Section or document | Description | Count |
+|---|---|---|---|
+| OV- | 1. Overview | Package scope and pipeline | 5 |
+| PK- | 2. Package & Distribution | SPM, targets, dependencies | 10 |
+| API- | 3. Public API Surface | Lexer, parser, AST, diagnostic types | 26 |
+| LX- | 4. Lexer (Tokenization) | Token kinds, whitespace, strings, context modes | 88 |
+| GP- | 5. General Parsing Rules | Declaration detection, statements, labels, accessibility | 46 |
+| FP- | `mermaid-flowchart-acceptance-criteria.md` | Nodes, edges, subgraphs, styles | 72 |
+| SP- | `mermaid-sequence-acceptance-criteria.md` | Participants, messages, blocks, notes | 81 |
+| CP- | `mermaid-class-acceptance-criteria.md` | Classes, members, relationships, namespaces | 68 |
+| STP- | `mermaid-state-acceptance-criteria.md` | States, transitions, composites, regions | 60 |
+| EP- | `mermaid-er-acceptance-criteria.md` | Entities, relationships, attributes | 44 |
+| GIT- | `mermaid-gitgraph-acceptance-criteria.md` | Commits, branches, merges, cherry-picks | 67 |
+| TL- | `mermaid-timeline-acceptance-criteria.md` | Sections, periods, events | 41 |
+| GT- | `mermaid-gantt-acceptance-criteria.md` | Tasks, dependencies, excludes, configuration | 48 |
+| EH- | 14. Error Handling & Recovery | Diagnostics, recovery strategies, ambiguity | 55 |
+| SR- | 15. Source Position Tracking | Positions, ranges, Unicode handling | 15 |
+| FD- | 16. Frontmatter & Directives | YAML frontmatter, JSON directives, merge | 26 |
+| UC- | 17. Unicode & Internationalization | Unicode categories, BOM, grapheme clusters | 15 |
+| PP- | 18. Performance Requirements | Throughput, memory, cancellation, thread safety | 10 |
+| TC- | 19. Test Catalog, and the end of each diagram document | Concrete test cases with expected results | 138 |
+| FR- | 21. File Reader | Reading a diagram from a file | 10 |
+| IN-, E2E- | 22. Integration & End-to-End | Whole diagrams | 23 |
+| AC-GAP- | 23. Identified Gaps / Out of Scope | What is not covered | 35 |
+| — | **Total** | | **~980** |
 
 ---
 
@@ -1404,9 +1409,9 @@ erDiagram
 
 | Type | Description |
 |------|-------------|
-| `MermaidParseResult` | `diagram: Diagram?`, `diagnostics: [Diagnostic]`, `isValid: Bool` |
+| `MermaidParseResult` | `diagram: Diagram?`, `tokens: [MermaidToken]`, `diagnostics: DiagnosticCollection`, `isValid: Bool` |
 | `Diagram` | Enum: `.flowchart`, `.sequence`, `.classDiagram`, `.state`, `.erDiagram`, `.gitgraph`, `.timeline`, `.gantt` |
-| `Direction` | Enum: `.topToBottom` (TB/TD), `.bottomToTop` (BT), `.leftToRight` (LR), `.rightToLeft` (RL) |
+| `MermaidDirection` | Enum: `.topToBottom` (TB/TD), `.bottomToTop` (BT), `.leftToRight` (LR), `.rightToLeft` (RL). For class, state and ER diagrams. Flowcharts, gitgraphs and timelines have enums of their own |
 
 ### Shared Styling Types
 
@@ -1421,8 +1426,8 @@ erDiagram
 ### Class Diagram Member Model
 
 > **Note:** Class diagram members are represented by the unified `ClassMember` struct (defined in Section 8.1).
-> The `isMethod: Bool` field distinguishes methods from attributes. The `classifier` field handles abstract (`*`) and
-> static (`$`) modifiers. The `ClassMethod` type that previously appeared here has been **removed** to resolve the
+> The `isMethod: Bool` field distinguishes methods from attributes. `isAbstract` (`*`) and `isStatic` (`$`) handle the
+> modifiers. The `ClassMethod` type that previously appeared here has been **removed** to resolve the
 > conflict with `ClassMember` (see Amendment A-002).
 
 ### Directive & Link Style Types
@@ -1473,27 +1478,32 @@ public enum LinkStyleTarget: Sendable, Equatable {
 ### 1. Corrections
 
 - **Parallelogram/Trapezoid Token Collision:** RESOLVED — The four trapezoid-specific token kinds (`trapezoidOpen`, `trapezoidClose`, `trapezoidAltOpen`, `trapezoidAltClose`) are REMOVED. The lexer emits only four delimiter tokens: `slashBracketOpen` (`[/`), `slashBracketClose` (`/]`), `backslashBracketOpen` (`[\`), `backslashBracketClose` (`\]`). The PARSER disambiguates shape by inspecting the closing delimiter: `[/text/]` = parallelogram, `[\text\]` = parallelogram alt, `[/text\]` = trapezoid, `[\text/]` = trapezoid alt. The lexer cannot disambiguate without backtracking.
-- **CP-32 (Relationship count):** CORRECTED — "All **9** relationship arrow types" (not 8). The `RelationshipType` enum has 9 cases: `.inheritance`, `.composition`, `.aggregation`, `.association`, `.link`, `.dependency`, `.realization`, `.dashedLink`, `.lollipop`.
+- **CP-32 (Relationship count):** CORRECTED — "All **9** relationship arrow types" (not 8). The `ClassRelationshipType` enum has 9 cases: `.inheritance`, `.composition`, `.aggregation`, `.association`, `.link`, `.dependency`, `.realization`, `.dashed`, `.lollipop`.
 - **LX-24 / Ambiguity table (`---` characterization):** CORRECTED — `---` is the STANDARD solid open edge (no arrowhead, `minLength: 1`), NOT an "extended" edge. An "extended" edge would be `----` (four dashes, `minLength: 2`). The ambiguity table entry is updated: "`---` after diagram declaration → standard solid open edge (flowchart)."
 - **`semanticError` severity:** RESOLVED — The `semanticError` diagnostic category severity is changed from `warning` to `error`. Semantic errors (e.g., `[*] --> [*]` direct start-to-end transition, `deactivate` without matching `activate`) set `isValid = false`. The categories table is updated accordingly.
 - **`Note` keyword case:** CLARIFIED — The lexer has TWO keyword tokens for notes: `kwNote` (lexeme `Note`, used in sequence diagrams) and `kwNoteLC` (lexeme `note`, used in state diagrams). In sequence diagram mode, only `kwNote` is recognized, also with a lowercase n (SP-78). In state diagram mode, only `kwNoteLC` (lowercase n) is recognized. These are context-sensitive per the diagram mode.
 - **TC-FC-03 (Extended shape alias):** CLARIFIED — `diamond` is NOT a valid extended shape alias. The test case should use a valid alias from the canonical list. Valid aliases include: `proc` → `rect`, `pill` → `stadium`, `db` → `cyl`, `diam` → `diamond` (the canonical name IS `diam`, and `diamond` is the resolved name — the alias direction was stated backwards in the test).
-- **FP-31 / FlowchartEdge sources/targets:** RESOLVED — Ampersand-expanded edges are ALWAYS materialized as individual `FlowchartEdge` nodes. `A & B --> C & D` produces exactly four edge nodes, each with `source: String` and `target: String` (single values, not arrays). The `FlowchartEdge` field types are changed from `sources: [String]` to `source: String` and from `targets: [String]` to `target: String`.
-- **`deprecated` diagnostic severity:** KEPT AS `info` — Duplicate node/participant redeclarations (FP-12, SP-16) produce `deprecated` diagnostics at `info` severity. This is correct — these are informational notices, not warnings. `isValid` remains `true`.
+- **FP-31 / FlowchartEdge sources/targets:** RESOLVED — Ampersand-expanded edges are ALWAYS materialized as individual `FlowchartEdge` nodes. `A & B --> C & D` produces exactly four edge nodes, each with `from: String` and `to: String` (single values, not arrays).
+- **`deprecatedSyntax` diagnostic severity:** KEPT AS `info` — Duplicate node/participant redeclarations (FP-12, SP-16) produce `deprecatedSyntax` diagnostics at `info` severity. This is correct — these are informational notices, not warnings. `isValid` remains `true`.
 
 ### 2. Missing Definitions
 
 ```swift
-/// Direction enum for diagram and subgraph orientation
-public enum Direction: String, Sendable, Equatable, Codable {
-    case topToBottom = "TB"    // Also matches "TD" (top-down, legacy alias)
-    case bottomToTop = "BT"
-    case leftToRight = "LR"
-    case rightToLeft = "RL"
+/// Direction enum for class, state and ER diagrams, and for composite states
+public enum MermaidDirection: Sendable, Equatable, Codable {
+    case topToBottom           // TB, also TD (top-down, legacy alias)
+    case bottomToTop           // BT
+    case leftToRight           // LR
+    case rightToLeft           // RL
 }
 // Note: "TD" maps to .topToBottom. Both "TB" and "TD" produce the same case.
 // Direction keywords are tokenized as `identifier` tokens and recognized
 // by the parser via lexeme comparison (they are NOT keyword tokens).
+
+/// Direction enum for flowcharts and subgraphs. `TB` and `TD` mean the same
+public enum FlowchartDirection: String, Sendable, Equatable, Codable {
+    case TB, TD, BT, RL, LR
+}
 
 /// Style definition for classDef statements
 public struct StyleDefinition: Sendable, Equatable, Codable {
@@ -1551,23 +1561,23 @@ public struct ImageConfig: Sendable, Equatable, Codable {
 
 /// FlowchartSubgraph with nodeIds (flat node model — see Amendment A-005)
 public struct FlowchartSubgraph: Sendable, Equatable, Codable {
-    public let id: String?
-    public let title: MermaidLabel?
-    public let direction: Direction?
+    public let id: String
+    public let label: MermaidLabel?
+    public let direction: FlowchartDirection?
     public let nodeIds: [String]               // Node ID references into root FlowchartDiagram.nodes (was nodes: [FlowchartNode])
     public let edges: [FlowchartEdge]
     public let subgraphs: [FlowchartSubgraph]
     public let range: SourceRange
 }
 
-/// Updated FlowchartEdge with single source/target (matches Section 6.1 definition)
+/// Updated FlowchartEdge with single source and target (matches Section 6.1 definition)
 public struct FlowchartEdge: Sendable, Equatable, Codable {
-    public let source: String                  // Single source node ID (was sources: [String])
-    public let target: String                  // Single target node ID (was targets: [String])
+    public let from: String                    // Single source node ID
+    public let to: String                      // Single target node ID
     public let label: MermaidLabel?
-    public let lineStyle: EdgeLineStyle        // .solid, .dotted, .thick, .invisible
-    public let startMarker: EdgeMarker         // .none, .arrow, .circle, .cross
-    public let endMarker: EdgeMarker           // .none, .arrow, .circle, .cross
+    public let style: FlowchartEdgeStyle       // .solid, .dotted, .thick, .invisible
+    public let startMarker: FlowchartEdgeMarker // .none, .arrow, .circle, .cross
+    public let endMarker: FlowchartEdgeMarker  // .none, .arrow, .circle, .cross
     public let minLength: Int                  // Default 1; extra dashes increase this
     public let edgeId: String?                 // Optional edge ID (e.g., e1@-->)
     public let animation: EdgeAnimation?       // Optional animation config
@@ -1579,24 +1589,23 @@ public struct ClassDefinition: Sendable, Equatable, Codable {
     public let id: String
     public let label: String?
     public let members: [ClassMember]          // Unified: attributes have isMethod=false, methods have isMethod=true
-    public let annotations: [ClassAnnotation]
-    public let generic: Generic?               // ADDED — was missing
+    public let annotation: String?
+    public let generic: String?                // ADDED — was missing
     public let styleClasses: [String]          // ADDED — was in S8.1 but missing from S21
     public let range: SourceRange
 }
 
 /// Updated SequenceDiagram with activationSpans
 public struct SequenceDiagram: Sendable, Equatable, Codable {
-    public let participants: [Participant]
-    public let messages: [Message]
-    public let notes: [Note]
-    public let controlFlowBlocks: [ControlFlowBlock]
+    public let participants: [SequenceParticipant]
+    public let messages: [SequenceMessage]
+    public let notes: [SequenceNote]
+    public let blocks: [SequenceBlock]
     public let activationSpans: [ActivationSpan]  // ADDED — was homeless
     public let autonumbers: [MermaidAutonumber]    // UPDATED from Bool
     public let title: String?
     public let accessibilityTitle: String?      // ADDED — from accTitle statement
     public let accessibilityDescription: String? // ADDED — from accDescr statement
-    public let direction: Direction?
     public let range: SourceRange
     // Note: SequenceDiagram intentionally omits styleDefinitions and classApplications
     // because Mermaid sequence diagrams do not support classDef/style constructs.
@@ -1737,7 +1746,13 @@ public struct TimelineSection: Sendable, Equatable, Codable {
 /// A time period with associated events
 public struct TimelinePeriod: Sendable, Equatable, Codable {
     public let name: String                    // Period/task name
-    public let events: [String]               // Event descriptions (may be empty)
+    public let events: [TimelineEvent]         // May be empty
+    public let range: SourceRange
+}
+
+/// One event of a time period
+public struct TimelineEvent: Sendable, Equatable, Codable {
+    public let text: String
     public let range: SourceRange
 }
 
@@ -1755,6 +1770,7 @@ public struct GanttDiagram: Sendable, Equatable, Codable {
     public let excludes: [GanttExclude]
     public let includes: [GanttInclude]
     public let sections: [GanttSection]
+    public let clickActions: [GanttClickAction]
     public let accessibilityTitle: String?
     public let accessibilityDescription: String?
     public let frontmatter: FrontmatterConfig?
@@ -1774,6 +1790,14 @@ public struct GanttTask: Sendable, Equatable, Codable {
     public let tags: GanttTaskTags
     public let startSpec: GanttDateSpec?        // nil if defaulting to prev task end
     public let endSpec: GanttDateSpec?          // nil if defaulting
+    public let range: SourceRange
+}
+
+/// Click binding of a task: a URL, a callback, or both
+public struct GanttClickAction: Sendable, Equatable, Codable {
+    public let taskId: String
+    public let href: String?
+    public let callback: String?
     public let range: SourceRange
 }
 
@@ -1848,9 +1872,9 @@ A `ClassAnnotation` that appears with no following class declaration produces a 
 
 **LX-NEW-02:** `kwNoteLC` token (lexeme `note`, lowercase) is added for state diagram mode. `kwNote` (lexeme `Note` or `note`) remains for sequence diagram mode.
 
-**AST-NEW-01:** `ClassDefinition.generic` field — `class List~T~` produces `ClassDefinition(id: "List", generic: Generic(parameter: "T"))`.
+**AST-NEW-01:** `ClassDefinition.generic` field — `class List~T~` produces `ClassDefinition(id: "List", generic: "T")`.
 
-**AST-NEW-02:** `SequenceDiagram.activationSpans` field — `activate Alice` / `deactivate Alice` produces an `ActivationSpan(participant: "Alice", startMessage: ..., endMessage: ...)`.
+**AST-NEW-02:** `SequenceDiagram.activationSpans` field — `activate Alice` / `deactivate Alice` produces `ActivationSpan(participant: "Alice", isStart: true)` and `ActivationSpan(participant: "Alice", isStart: false)`.
 
 **AST-NEW-03:** `autonumber 10 5` produces `MermaidAutonumber(isEnabled: true, start: 10, step: 5)`.
 
@@ -1897,11 +1921,11 @@ A `ClassAnnotation` that appears with no following class declaration produces a 
 #### Amendment A-002: ClassMethod/ClassMember Conflict Resolution (G-30) — CRITICAL
 - **Sections affected:** 8.1, 21
 - **Change:** Removed `ClassMethod` struct from Section 22. The unified `ClassMember` (Section 8.1) with `isMethod: Bool` is the sole model. Removed `methods: [ClassMethod]` field from `ClassDefinition`.
-- **Rationale:** `ClassMember` already has `isMethod`, `parameters`, `returnType`, `classifier` — it fully subsumes `ClassMethod`
+- **Rationale:** `ClassMember` already has `isMethod`, `parameters`, `type`, `isStatic`, `isAbstract` — it fully subsumes `ClassMethod`
 
 #### Amendment A-003: Ellipse Node Shape (G-01, G-42) — HIGH
-- **Sections affected:** 4.1 (bracket tokens), 6.1 (NodeShape enum, FP-04 count)
-- **Change:** Added `ellipseOpen`/`ellipseClose` tokens and `.ellipse` NodeShape case for `(-text-)` syntax
+- **Sections affected:** 4.1 (bracket tokens), 6.1 (FlowchartNodeShape enum, FP-04 count)
+- **Change:** Added `ellipseOpen`/`ellipseClose` tokens and `.ellipse` FlowchartNodeShape case for `(-text-)` syntax
 - **New criterion:** LX-81
 
 #### Amendment A-004: Accessibility Statements (G-09, G-36) — HIGH
@@ -1955,9 +1979,9 @@ A `ClassAnnotation` that appears with no following class declaration produces a 
 #### Amendment A-014: Timeline Diagram Type (New) — HIGH
 - **Sections affected:** 1 (scope table), 3.3 (API-11), 4.1 (keyword tokens), 4.7 (LX-84), 5.1 (declaration mapping), 5.5 (GP-22), 5.9 (GP-45), NEW Section 12 (complete Timeline Parsing), 13 (error handling), 15 (frontmatter), 18 (test catalog), 19 (AC ID reference index), 21 (integration), 22 (gaps — AC-GAP-002 updated), 23 (data model reference)
 - **Change:** Added Timeline as 7th diagram type. 38 new criteria (TL-01 through TL-38), 2 error handling criteria (EH-50, EH-51), 1 lexer criterion (LX-84), 12 test cases (TC-TL-01 through TC-TL-12), 1 integration fixture (IN-12). All sections 12-22 renumbered to 13-23. AC-GAP-002 updated to remove timeline (now covers only mindmap).
-- **New types:** `TimelineDiagram`, `TimelineSection`, `TimelinePeriod`, `TimelineDirection`
+- **New types:** `TimelineDiagram`, `TimelineSection`, `TimelinePeriod`, `TimelineEvent`, `TimelineDirection`
 
 #### Amendment A-015: Gantt Diagram Type (New) — HIGH
 - **Sections affected:** 1 (scope table), 3.3 (API-11), 4.1 (keyword tokens), 4.7 (LX-85), 5.1 (declaration mapping), 5.5 (GP-22), 5.9 (GP-45), NEW Section 13 (complete Gantt Parsing), 14 (error handling), 16 (frontmatter), 19 (test catalog), 20 (AC ID reference index), 22 (integration), 24 (data model reference)
 - **Change:** Added Gantt as 8th diagram type. 48 new criteria (GT-01 through GT-48), 3 error handling criteria (EH-52 through EH-54), 1 lexer criterion (LX-85), 14 test cases (TC-GT-01 through TC-GT-14), 1 integration fixture (IN-13). All sections 13-23 renumbered to 14-24. Key design decision: parser stores raw date specifications without resolving — date arithmetic is consumer responsibility.
-- **New types:** `GanttDiagram`, `GanttSection`, `GanttTask`, `GanttTaskTags`, `GanttDateSpec`, `GanttExclude`, `GanttInclude`, `GanttWeekday`, `GanttWeekend`
+- **New types:** `GanttDiagram`, `GanttSection`, `GanttTask`, `GanttTaskTags`, `GanttDateSpec`, `GanttExclude`, `GanttInclude`, `GanttWeekday`, `GanttWeekend`, `GanttClickAction`

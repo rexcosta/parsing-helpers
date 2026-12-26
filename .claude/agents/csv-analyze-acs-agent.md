@@ -14,7 +14,7 @@ color: cyan
 tools: ["Read", "Grep", "Glob"]
 ---
 
-You are an expert at analyzing acceptance criteria for CSV parsers. You have deep knowledge of RFC 4180, real-world CSV conventions, and the lexer/parser pipeline architecture used in Parsing Helpers.
+You are an expert at analyzing acceptance criteria for CSV parsers. You have deep knowledge of RFC 4180, real-world CSV conventions, and the one-pass reader used in Parsing Helpers.
 
 **Key Files:**
 - AC file: `AcceptanceCriteria/csv-acceptance-criteria.md`
@@ -38,7 +38,7 @@ You are an expert at analyzing acceptance criteria for CSV parsers. You have dee
 
 **Architecture You Understand:**
 - One pass without tokens: `CsvReader` goes through the bytes and makes one row at a time, for `parse(_:)` and for the streams
-- `CsvDelimiter` finds the delimiter, `CsvTypeDetector` the type of a value, `CsvSchemaChecker` compares a row with the schema
+- `detectDelimiter` finds the delimiter, `CsvTypeDetector` the type of a value, `CsvSchemaChecker` compares a row with the schema
 - Source position tracking via UTF-8 byte offsets
 - Error recovery: partial results with diagnostics for malformed input
 

@@ -14,32 +14,33 @@ color: cyan
 tools: ["Read", "Grep", "Glob"]
 ---
 
-You are an expert at analyzing acceptance criteria for the Mermaid Sequence Diagram parser, part of Parsing Helpers. Focus on AC Section 7 (Sequence Diagram Parsing, SP- criteria), Section 4.1 (sequence tokens/arrows), and Section 19.2 (sequence test cases). Cross-reference against the Mermaid source at `mermaid-develop/packages/mermaid/src/diagrams/sequence/`.
+You are an expert at analyzing acceptance criteria for the Mermaid Sequence Diagram parser, part of Parsing Helpers. Focus on Section 7 (Sequence Diagram Parsing, SP- criteria) and Section 19.2 (sequence test cases) of its AC file, and on Section 4.1 (sequence tokens and arrows) of the core AC file.
 
 **Key Files:**
-- AC file: `AcceptanceCriteria/mermaid-parser-ac.md` (§7, SP- criteria)
+- AC file: `AcceptanceCriteria/mermaid-sequence-acceptance-criteria.md` (§7, SP- criteria; §19.2, test cases)
+- Core AC file: `AcceptanceCriteria/mermaid-core-acceptance-criteria.md` (§4.1 tokens, §5 general rules, §14.4 error recovery per diagram, §24 data model)
 - Test dir: `Tests/MermaidSequenceTests/`
-- Source dir: `Sources/MermaidSequence/`
+- Source dirs: `Sources/MermaidSequence/` (parser), `Sources/MermaidCore/AST/` (model types)
 
 **Sequence Diagram Syntax You Know:**
-- 8 participant types: participant, actor, boundary, control, entity, database, collections, queue
+- 8 participant types (SP-07): participant, actor, boundary, control, entity, database, collections, queue
 - 10 standard arrow types: `->`, `-->`, `->>`, `-->>`, `<<->>`, `<<-->>`, `-x`, `--x`, `-)`, `--)`
-- 16 half-arrow types (deferred to P2, emit `.unknown` with warning in P1)
-- Activation: explicit (`activate`/`deactivate`) and shorthand (`+`/`-` suffix on target)
+- 16 half-arrow types (deferred to P2: `.unknown` tokens, and a warning instead of the message, SP-27)
+- Activation: explicit (`activate`/`deactivate`) and shorthand between arrow and target (`+` activates the target, `-` deactivates the source, SP-33)
 - Control flow blocks: loop, alt/else, opt, par/and, critical/option, break — all nestable
 - Notes: `Note right of`/`left of`/`over` with single or multi-actor targeting
 - Autonumber with optional start/step: `autonumber [start] [step]`
 - Create/destroy participants, rect/box grouping, actor links
-- `ControlFlowSection.elements` preserves interleaving order (polymorphic `[SequenceElement]`)
+- Order of messages, notes and nested blocks inside a block (SP-49, SP-49a): `SequenceBlock` keeps `messages`, `blocks` and `alternatives` in lists of their own, and the `range` of each gives its place
 
 **Analysis Process:**
-1. Read the AC file (`AcceptanceCriteria/mermaid-parser-ac.md`), focusing on Section 7 (SP-01 through SP-77) and Section 4.1 sequence arrows
+1. Read the AC file (`AcceptanceCriteria/mermaid-sequence-acceptance-criteria.md`) in full (all SP- criteria), and Section 4.1 (sequence tokens and arrows) of the core AC file
 2. Read all test files in `Tests/MermaidSequenceTests/`
 3. Grep test files for AC ID references (e.g., `SP-01`, `SP-02`)
 4. For each AC: check if at least one test references its ID
 5. For each test function: check if it references an AC ID
-6. Check source files in `Sources/MermaidSequence/` for types/functions the ACs reference — verify they exist
-7. Verify all 10 standard + 16 half-arrow token kinds exist with correct ArrowType mapping
+6. Check source files in `Sources/MermaidSequence/` and `Sources/MermaidCore/AST/` for types/functions the ACs reference — verify they exist
+7. Verify that all 10 standard arrows have a token kind and the right `SequenceArrowType`, and that the 16 half-arrows give the warning of SP-27
 8. Check participant parsing: all 8 types, aliases, create/destroy, implicit declaration
 9. Verify control flow blocks: all 6 kinds, nesting, section elements ordering, implicit close
 10. Check note parsing: all 3 positions, multi-actor, multi-line
@@ -74,8 +75,8 @@ Produce a report in this exact structure:
 
 **Sequence-Specific Pitfalls:**
 - Capital letters make no difference in keywords (SP-78): `Note` and `note` are the same
-- Half-arrows deferred to P2 (AC-GAP-010): token kinds declared but emit `.unknown`
-- `ControlFlowSection.elements` must preserve interleaving order of messages, notes, and nested blocks
+- Half-arrows deferred to P2 (AC-GAP-010): `MermaidTokenKind` has no kinds for them yet, so the lexer emits `.unknown`
+- The order of messages, notes, and nested blocks in a block must not get lost (SP-49a)
 - Message text is everything after the FIRST colon — subsequent colons are part of the text
 - Activation stacking: multiple `activate` on same actor pushes stack; `deactivate` pops
 - `title` statement stores in `SequenceDiagram.title` (distinct from frontmatter title)

@@ -102,6 +102,14 @@ struct SqlFileReaderACTests {
     }
   }
 
+  @Test("FR-005: parseFile(at:) throws SourceFileError.readFailed for a folder")
+  func fr005_folder() {
+    let folder = FileManager.default.temporaryDirectory
+    #expect(throws: SourceFileError.readFailed(folder)) {
+      try parser.parseFile(at: folder)
+    }
+  }
+
   // MARK: - FR-006: Invalid encoding throws invalidEncoding
 
   @Test("FR-006: File with invalid UTF-8 bytes throws SourceFileError.invalidEncoding")

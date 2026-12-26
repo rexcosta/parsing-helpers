@@ -271,6 +271,16 @@ final class MermaidGanttACTests: XCTestCase {
         XCTAssertEqual(diagram?.excludes, [.weekends], "GT-14: excludes weekends must be parsed")
     }
 
+    /// GT-14, GT-16: a space, a comma, or both stand between two values.
+    func test_GT14_GT16_spaceOrComma() {
+        for text in ["weekends 2024-01-02 friday", "weekends,2024-01-02,friday", " weekends , 2024-01-02\tfriday,", "weekends, 2024-01-02,  ,friday"] {
+            let (diagram, diag) = parse("gantt\n    excludes \(text)\n    includes \(text.replacingOccurrences(of: "weekends", with: "monday"))")
+            XCTAssertEqual(diag.map(\.message), [], text)
+            XCTAssertEqual(diagram?.excludes, [.weekends, .specificDate("2024-01-02"), .dayOfWeek("friday")], text)
+            XCTAssertEqual(diagram?.includes, [.dayOfWeek("monday"), .specificDate("2024-01-02"), .dayOfWeek("friday")], text)
+        }
+    }
+
     /// GT-15: Exclude values may be weekends, day name, or specific date.
     func test_GT15_excludeTypes() {
         let (diagram, diag) = parse("""
@@ -580,9 +590,10 @@ final class MermaidGanttACTests: XCTestCase {
         """)
         XCTAssertNotNil(diagram)
         // The parser does not validate duration format, so the value is stored as-is
+        XCTAssertFalse(diag.hasErrors)
         let task = diagram?.sections[0].tasks[0]
         // 3dX starts with digit and ends with letter, so it should be classified as duration
-        XCTAssertNotNil(task?.endSpec, "GT-39: Invalid duration must still be stored")
+        XCTAssertEqual(task?.endSpec, .duration("3dX"), "GT-39: Invalid duration must still be stored")
     }
 
     // MARK: - 13.6 Click Statements (GT-40 through GT-43)
@@ -880,6 +891,22 @@ final class MermaidGanttACTests: XCTestCase {
         XCTAssertFalse(diag.hasErrors, "TC-GT-12: No diagnostics expected")
         XCTAssertEqual(diagram?.accessibilityTitle, "Project Schedule")
         XCTAssertEqual(diagram?.accessibilityDescription, "Q1 sprint timeline")
+    }
+
+    /// GP-42 to GP-44: The lines of an `accDescr { … }` are the description, not tasks. The colon may be missing.
+    func test_GP44_accessibilityStatements() {
+        for (statement, title, description) in [
+            ("accDescr {\n  first line\n\n  section x : y\n}", nil, "first line\nsection x : y"), ("accDescr { one }", nil, "one"),
+            ("accTitle: T\naccDescr : D: d", "T", "D: d"), ("accTitle T\naccDescr D", "T", "D"), ("accTitle\naccDescr", "", ""),
+        ] as [(String, String?, String)] {
+            for source in ["gantt\n\(statement)\nsection S\nTask :a1, 2024-01-01, 5d", "gantt\nsection S\nTask :a1, 2024-01-01, 5d\n\(statement)"] {
+                let (diagram, diag) = parse(source)
+                XCTAssertTrue(diag.isEmpty, "\(source): \(diag)")
+                XCTAssertEqual(diagram?.accessibilityTitle, title, source)
+                XCTAssertEqual(diagram?.accessibilityDescription, description, source)
+                XCTAssertEqual(diagram?.sections.map { "\($0.name): \($0.tasks.map(\.name))" }, ["S: [\"Task\"]"], source)
+            }
+        }
     }
 
     /// TC-GT-13: Multi-Section with Mixed Dependencies

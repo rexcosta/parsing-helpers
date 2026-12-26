@@ -24,6 +24,14 @@ struct YamlFileTests {
     }
   }
 
+  @Test("A folder throws SourceFileError.readFailed")
+  func parseFile_folder_throwsReadFailed() {
+    let url = FileManager.default.temporaryDirectory
+    #expect(throws: SourceFileError.readFailed(url)) {
+      try YamlParser().parseFile(at: url)
+    }
+  }
+
   @Test("A UTF-8 file with a BOM parses like the plain source")
   func parseFile_utf8BOM_parsesLikePlainSource() throws {
     let url = try temporaryFile([0xEF, 0xBB, 0xBF] + Array(plainSource.utf8))

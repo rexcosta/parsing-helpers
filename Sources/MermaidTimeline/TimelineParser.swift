@@ -1,3 +1,4 @@
+import Foundation
 import MermaidCore
 import ParserCore
 
@@ -317,20 +318,9 @@ private struct TimelineParserState {
 
   /// `accTitle: text`, `accDescr: text` or `accDescr { lines }`. The colon may be missing.
   mutating func parseAccessibility() {
-    let isTitle = current.kind == .kwAccTitle
-    let text: String
-    if let (statement, end) = tokens[position...].accessibilityStatement(&diagnostics) {
-      text = statement
-      position = end
-    } else {
-      advance() // consume the keyword
-      text = consumeRestOfLine().0
-    }
-    if isTitle {
-      accessibilityTitle = text
-    } else {
-      accessibilityDescription = text
-    }
+    guard let (text, end) = tokens[position...].accessibilityStatement(&diagnostics, needsColon: false) else { return skipToEndOfLine() }
+    if current.kind == .kwAccTitle { accessibilityTitle = text } else { accessibilityDescription = text }
+    position = end
   }
 
   // MARK: - Section Parsing

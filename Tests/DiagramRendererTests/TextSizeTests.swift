@@ -1,3 +1,4 @@
+import LayoutEngine
 import SwiftUI
 import XCTest
 @testable import DiagramRenderer
