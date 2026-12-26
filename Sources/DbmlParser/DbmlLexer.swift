@@ -34,17 +34,18 @@ struct DbmlLexer: Sendable {
 
   // MARK: - Keywords
 
+  /// In small letters. A text can write them in any case.
   private static let keywords: [String: DbmlTokenKind] = [
-    "Project": .kwProject,
-    "Table": .kwTable,
-    "Enum": .kwEnum,
-    "Ref": .kwRef,
-    "TableGroup": .kwTableGroup,
-    "TablePartial": .kwTablePartial,
-    "Note": .kwNote,
+    "project": .kwProject,
+    "table": .kwTable,
+    "enum": .kwEnum,
+    "ref": .kwRef,
+    "tablegroup": .kwTableGroup,
+    "tablepartial": .kwTablePartial,
+    "note": .kwNote,
     "indexes": .kwIndexes,
     "checks": .kwChecks,
-    "Records": .kwRecords,
+    "records": .kwRecords,
     "as": .kwAs,
     "null": .kwNull,
     "not": .kwNot,
@@ -54,8 +55,6 @@ struct DbmlLexer: Sendable {
     "key": .kwKey,
     "increment": .kwIncrement,
     "default": .kwDefault,
-    "ref": .kwRefLower,
-    "note": .kwNoteLower,
     "type": .kwType,
     "name": .kwName,
     "cascade": .kwCascade,
@@ -73,6 +72,7 @@ struct DbmlLexer: Sendable {
     "hash": .kwHash,
     "check": .kwCheck
   ]
+  private static let longestKeyword = "tablepartial".utf8.count
 
   // MARK: - Tokenize
 
@@ -119,11 +119,13 @@ struct DbmlLexer: Sendable {
       case UInt8(ascii: ","):
         tokens.append(makeSingleToken(.comma, literal: ","))
       case UInt8(ascii: "."):
-        tokens.append(makeSingleToken(.dot, literal: "."))
+        tokens.append(isAtFraction ? scanNumber() : makeSingleToken(.dot, literal: "."))
       case UInt8(ascii: ";"):
         tokens.append(makeSingleToken(.semicolon, literal: ";"))
       case UInt8(ascii: "~"):
         tokens.append(makeSingleToken(.tilde, literal: "~"))
+      case UInt8(ascii: "+"):
+        tokens.append(makeSingleToken(.plus, literal: "+"))
 
         // Relationship operators
       case UInt8(ascii: "<"):
@@ -132,6 +134,8 @@ struct DbmlLexer: Sendable {
         tokens.append(makeSingleToken(.greaterThan, literal: ">"))
       case UInt8(ascii: "-"):
         tokens.append(makeSingleToken(.dash, literal: "-"))
+      case UInt8(ascii: "?"):
+        tokens.append(makeSingleToken(.questionMark, literal: "?"))
 
         // Strings
       case UInt8(ascii: "'"):
@@ -241,6 +245,15 @@ struct DbmlLexer: Sendable {
     return DbmlToken(kind: .newline, literal: "\r\n", range: SourceRange(start: start, end: end))
   }
 
+  /// Goes behind a line break that belongs to a token.
+  private mutating func skipLineBreak() {
+    let isReturn = currentByte == UInt8(ascii: "\r")
+    advanceOne()
+    if isReturn && peek() == UInt8(ascii: "\n") { advanceOne() }
+    line += 1
+    column = 0
+  }
+
   // MARK: - Whitespace
 
   private mutating func skipWhitespace() {
@@ -322,6 +335,10 @@ struct DbmlLexer: Sendable {
       if byte == UInt8(ascii: "\n") || byte == UInt8(ascii: "\r") {
         break // Unterminated at newline
       }
+      if byte == UInt8(ascii: "\\") {
+        scanEscape(into: &content)
+        continue
+      }
       // Regular character - handle multi-byte UTF-8
       if byte >= 0x80 {
         let scalar = decodeUTF8Scalar()
@@ -361,22 +378,11 @@ struct DbmlLexer: Sendable {
         foundClosing = true
         break
       }
-      if byte == UInt8(ascii: "\n") {
+      if byte == UInt8(ascii: "\n") || byte == UInt8(ascii: "\r") {
         content.append("\n")
-        index = utf8.index(after: index)
-        offset += 1
-        line += 1
-        column = 0
-      } else if byte == UInt8(ascii: "\r") {
-        index = utf8.index(after: index)
-        offset += 1
-        if !isAtEnd && utf8[index] == UInt8(ascii: "\n") {
-          index = utf8.index(after: index)
-          offset += 1
-        }
-        content.append("\n")
-        line += 1
-        column = 0
+        skipLineBreak()
+      } else if byte == UInt8(ascii: "\\") {
+        scanEscape(into: &content)
       } else if byte >= 0x80 {
         let scalar = decodeUTF8Scalar()
         content.append(Character(scalar))
@@ -386,7 +392,6 @@ struct DbmlLexer: Sendable {
       }
     }
 
-    // Strip common leading indentation
     content = stripIndentation(content)
 
     let end = currentPosition()
@@ -404,34 +409,15 @@ struct DbmlLexer: Sendable {
     return DbmlToken(kind: .multiLineString, literal: literal, range: range, stringValue: content)
   }
 
+  /// Takes away the lines without a text at both ends, and the indentation that all lines with a text have.
   private func stripIndentation(_ text: String) -> String {
-    // Remove leading/trailing newlines
-    var trimmed = text
-    while trimmed.hasPrefix("\n") { trimmed = String(trimmed.dropFirst()) }
-    while trimmed.hasSuffix("\n") { trimmed = String(trimmed.dropLast()) }
-
-    let lines = trimmed.split(separator: "\n", omittingEmptySubsequences: false).map { String($0) }
-    let nonEmptyLines = lines.filter { !$0.allSatisfy { $0 == " " || $0 == "\t" } && !$0.isEmpty }
-
-    guard !nonEmptyLines.isEmpty else { return trimmed }
-
-    let minIndent = nonEmptyLines.map { line -> Int in
-      var count = 0
-      for ch in line {
-        if ch == " " || ch == "\t" { count += 1 } else { break }
-      }
-      return count
-    }.min() ?? 0
-
-    if minIndent == 0 { return trimmed }
-
-    let stripped = lines.map { line -> String in
-      if line.count >= minIndent {
-        return String(line.dropFirst(minIndent))
-      }
-      return line
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+    let indentations = lines.map { line in
+      line.firstIndex { $0 != " " && $0 != "\t" }.map { line.distance(from: line.startIndex, to: $0) }
     }
-    return stripped.joined(separator: "\n")
+    guard let first = indentations.firstIndex(where: { $0 != nil }), let last = indentations.lastIndex(where: { $0 != nil }) else { return "" }
+    let indentation = indentations.compactMap { $0 }.min() ?? 0
+    return lines[first...last].map { $0.dropFirst(indentation) }.joined(separator: "\n")
   }
 
   private mutating func scanDoubleQuotedIdentifier() -> DbmlToken {
@@ -451,6 +437,10 @@ struct DbmlLexer: Sendable {
       }
       if byte == UInt8(ascii: "\n") || byte == UInt8(ascii: "\r") {
         break
+      }
+      if byte == UInt8(ascii: "\\") {
+        scanEscape(into: &content)
+        continue
       }
       if byte >= 0x80 {
         let scalar = decodeUTF8Scalar()
@@ -473,9 +463,11 @@ struct DbmlLexer: Sendable {
     return DbmlToken(kind: .quotedIdentifier, literal: literal, range: range, stringValue: content)
   }
 
+  /// An expression can have several lines. Without a closing `, it ends with its line.
   private mutating func scanExpressionLiteral() -> DbmlToken {
     let start = currentPosition()
     advanceOne() // consume opening `
+    let isClosed = utf8[index...].contains(UInt8(ascii: "`"))
 
     var content = ""
 
@@ -489,7 +481,10 @@ struct DbmlLexer: Sendable {
         return DbmlToken(kind: .expressionLiteral, literal: literal, range: range, stringValue: content)
       }
       if byte == UInt8(ascii: "\n") || byte == UInt8(ascii: "\r") {
-        break
+        guard isClosed else { break }
+        content.append("\n")
+        skipLineBreak()
+        continue
       }
       if byte >= 0x80 {
         let scalar = decodeUTF8Scalar()
@@ -510,6 +505,43 @@ struct DbmlLexer: Sendable {
       code: DbmlDiagnosticCode.unterminatedExpression.rawValue
     ))
     return DbmlToken(kind: .expressionLiteral, literal: literal, range: range, stringValue: content)
+  }
+
+  // MARK: - Escapes
+
+  private static let escapes: [UInt8: Unicode.Scalar] = [
+    UInt8(ascii: "n"): "\n", UInt8(ascii: "t"): "\t", UInt8(ascii: "r"): "\r", UInt8(ascii: "0"): "\0",
+    UInt8(ascii: "b"): "\u{8}", UInt8(ascii: "v"): "\u{B}", UInt8(ascii: "f"): "\u{C}"
+  ]
+
+  /// Adds what a backslash and the text behind it stand for: `\n`, `\u00E9`. A line break behind it is no part of the text.
+  /// Any other character stands for itself.
+  private mutating func scanEscape(into content: inout String) {
+    advanceOne() // consume the backslash
+    switch peek() {
+    case UInt8(ascii: "\n"), UInt8(ascii: "\r"):
+      skipLineBreak()
+    case nil, UInt8(ascii: " "):
+      content.append("\\")
+    case UInt8(ascii: "u"):
+      guard let unit = codeUnit(at: 0) else { return content.append("\\") }
+      var units = [unit]
+      if UTF16.isLeadSurrogate(unit), peekAt(5) == UInt8(ascii: "\\"), let next = codeUnit(at: 6), UTF16.isTrailSurrogate(next) {
+        units.append(next)
+      }
+      for _ in 0..<(units.count * 6 - 1) { advanceOne() }
+      content.append(String(decoding: units, as: UTF16.self))
+    case let byte?:
+      let scalar = decodeUTF8Scalar()
+      content.unicodeScalars.append(DbmlLexer.escapes[byte] ?? scalar)
+    }
+  }
+
+  /// The value of a `u` and four hexadecimal digits at this distance.
+  private func codeUnit(at distance: Int) -> UInt16? {
+    let digits = (1...4).compactMap { peekAt(distance + $0) }
+    guard peekAt(distance) == UInt8(ascii: "u"), digits.count == 4, digits.allSatisfy(isHexDigit) else { return nil }
+    return UInt16(String(decoding: digits, as: UTF8.self), radix: 16)
   }
 
   // MARK: - Hex Color
@@ -545,37 +577,63 @@ struct DbmlLexer: Sendable {
 
   // MARK: - Numbers
 
+  /// Whether a number like `.5` begins here. Behind a name the dot is a separator: `users.5`.
+  private var isAtFraction: Bool {
+    guard let digit = peekNext(), isDigit(digit) else { return false }
+    guard index > utf8.startIndex else { return true }
+    let previous = utf8[utf8.index(before: index)]
+    return !isIdentifierContinue(previous) && previous < 0x80 && previous != UInt8(ascii: "\"") && previous != UInt8(ascii: ")")
+  }
+
+  /// A number: `42`, `3.14`, `.5`, `5.`, `1e-3`. Or a name that begins with digits: `2fa_secret`.
   private mutating func scanNumber() -> DbmlToken {
     let start = currentPosition()
-    var isDecimal = false
+    skipDigits()
+    if let byte = peek(), isIdentifierContinue(byte) || byte >= 0x80, exponentEnd == nil {
+      return scanIdentifierOrKeyword(from: start)
+    }
+    let digitsEnd = offset
 
+    if peek() == UInt8(ascii: ".") && !isAtSeparatorDot {
+      advanceOne() // consume .
+      skipDigits()
+    }
+    if let end = exponentEnd {
+      while index < end { advanceOne() }
+    }
+
+    let range = SourceRange(start: start, end: currentPosition())
+    let kind: DbmlTokenKind = offset == digitsEnd ? .integerLiteral : .decimalLiteral
+    return DbmlToken(kind: kind, literal: range.substring(from: source), range: range)
+  }
+
+  private mutating func skipDigits() {
     while !isAtEnd && isDigit(currentByte) {
       advanceOne()
     }
+  }
 
-    // Check for decimal point
-    if !isAtEnd && currentByte == UInt8(ascii: ".") {
-      // Make sure it's followed by a digit (not just a dot for qualified names)
-      if let next = peekNext(), isDigit(next) {
-        isDecimal = true
-        advanceOne() // consume .
-        while !isAtEnd && isDigit(currentByte) {
-          advanceOne()
-        }
-      }
-    }
+  /// Whether the dot here is in front of a name, or of columns in parentheses: `1.id`.
+  private var isAtSeparatorDot: Bool {
+    guard let next = peekNext() else { return false }
+    return isIdentifierStart(next) || next >= 0x80 || next == UInt8(ascii: "\"") || next == UInt8(ascii: "(")
+  }
 
-    let end = currentPosition()
-    let range = SourceRange(start: start, end: end)
-    let literal = range.substring(from: source)
-    let kind: DbmlTokenKind = isDecimal ? .decimalLiteral : .integerLiteral
-    return DbmlToken(kind: kind, literal: literal, range: range)
+  /// The end of an exponent that begins here, like `e10` or `E-3`. A name can look like one: `1e10_id`.
+  private var exponentEnd: String.UTF8View.Index? {
+    guard peek() == UInt8(ascii: "e") || peek() == UInt8(ascii: "E") else { return nil }
+    var end = utf8.index(after: index)
+    if peekNext() == UInt8(ascii: "+") || peekNext() == UInt8(ascii: "-") { end = utf8.index(after: end) }
+    let digits = utf8[end...].prefix(while: isDigit)
+    if let next = utf8[digits.endIndex...].first, isIdentifierContinue(next) || next >= 0x80 { return nil }
+    return digits.isEmpty ? nil : digits.endIndex
   }
 
   // MARK: - Identifiers and Keywords
 
-  private mutating func scanIdentifierOrKeyword() -> DbmlToken {
-    let start = currentPosition()
+  /// - Parameter start: Where the word begins, if a part of it is read already.
+  private mutating func scanIdentifierOrKeyword(from start: SourcePosition? = nil) -> DbmlToken {
+    let start = start ?? currentPosition()
 
     while !isAtEnd {
       let byte = currentByte
@@ -594,16 +652,19 @@ struct DbmlLexer: Sendable {
     let literal = range.substring(from: source)
 
     // Check for keywords
-    if let kwKind = DbmlLexer.keywords[literal] {
-      // Handle bool literals
-      if kwKind == .kwTrue || kwKind == .kwFalse {
-        return DbmlToken(kind: .boolLiteral, literal: literal, range: range, stringValue: literal)
-      }
-      // Handle null literal
-      if kwKind == .kwNull {
+    if literal.utf8.count <= DbmlLexer.longestKeyword, let kwKind = DbmlLexer.keywords[literal.lowercased()] {
+      switch kwKind {
+      case .kwTrue, .kwFalse:
+        return DbmlToken(kind: .boolLiteral, literal: literal, range: range, stringValue: literal.lowercased())
+      case .kwNull:
         return DbmlToken(kind: .nullLiteral, literal: literal, range: range)
+      case .kwRef where literal == "ref":
+        return DbmlToken(kind: .kwRefLower, literal: literal, range: range)
+      case .kwNote where literal == "note":
+        return DbmlToken(kind: .kwNoteLower, literal: literal, range: range)
+      default:
+        return DbmlToken(kind: kwKind, literal: literal, range: range)
       }
-      return DbmlToken(kind: kwKind, literal: literal, range: range)
     }
 
     return DbmlToken(kind: .identifier, literal: literal, range: range)

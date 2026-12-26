@@ -130,4 +130,23 @@ final class DbmlProjectTests: XCTestCase {
         // The last definition should win
         XCTAssertEqual(result.schema?.project?.name, "second")
     }
+
+    // AC-PRJ-010
+    func test_AC_PRJ_010_namesOfSettings() {
+        // The names of settings are in small letters in the model, and a text can have every kind of quote
+        let source = """
+        Project p {
+          Database_Type: "PostgreSQL"
+          version: 1.5
+          offset: -1
+          about: '''
+            text
+          '''
+        }
+        """
+        let result = parser.parse(source)
+        XCTAssertEqual(result.diagnostics.map(\.message), [])
+        XCTAssertEqual(result.schema?.project?.settings.map(\.key), ["database_type", "version", "offset", "about"])
+        XCTAssertEqual(result.schema?.project?.settings.map(\.value), [.string("PostgreSQL"), .number(1.5), .number(-1), .string("text")])
+    }
 }

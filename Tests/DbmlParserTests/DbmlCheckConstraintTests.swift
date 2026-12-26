@@ -39,4 +39,27 @@ final class DbmlCheckConstraintTests: XCTestCase {
     XCTAssertTrue(chk.range.start.line >= 0)
     XCTAssertTrue(chk.range.end.offset > chk.range.start.offset)
   }
+
+  // AC-CHK-005
+  func test_AC_CHK_005_checksBlock() {
+    let source = """
+      Table orders {
+        amount decimal
+        checks {
+          `amount > 0` [name: 'positive']
+          `amount < 100`
+        }
+        note varchar
+        `note <> ''`
+      }
+      """
+    let result = parser.parse(source)
+    let table = result.schema!.tables.first!
+    XCTAssertEqual(result.diagnostics.map(\.message), [])
+    XCTAssertEqual(table.columns.map(\.name), ["amount", "note"])
+    XCTAssertEqual(table.checkConstraints.map(\.expression), ["amount > 0", "amount < 100", "note <> ''"])
+    XCTAssertEqual(table.checkConstraints.map(\.name), ["positive", nil, nil])
+    XCTAssertEqual(table.checkConstraints.first?.range.substring(from: source), "`amount > 0` [name: 'positive']")
+    XCTAssertEqual(result.ast!.children.first?.children.map(\.kind), [.column, .checkConstraint, .checkConstraint, .column, .checkConstraint])
+  }
 }

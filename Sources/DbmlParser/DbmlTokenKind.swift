@@ -1,5 +1,5 @@
 public enum DbmlTokenKind: String, Sendable, Equatable, Hashable, Codable {
-  // Keywords (case-sensitive)
+  // Keywords, in any case. Only `ref` and `note` have a kind of their own in small letters.
   case kwProject = "Project"
   case kwTable = "Table"
   case kwEnum = "Enum"
@@ -50,12 +50,14 @@ public enum DbmlTokenKind: String, Sendable, Equatable, Hashable, Codable {
   case dot = "."
   case semicolon = ";"
   case tilde = "~"
+  case plus = "+"
 
   // Relationship operators
   case lessThan = "<"
   case greaterThan = ">"
   case dash = "-"
   case manyToMany = "<>"
+  case questionMark = "?"
 
   // Literals
   case stringLiteral

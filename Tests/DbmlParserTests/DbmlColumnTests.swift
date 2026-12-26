@@ -178,6 +178,12 @@ final class DbmlColumnTests: XCTestCase {
         XCTAssertTrue(extracted.contains("[pk]"))
     }
 
+    func test_AC_COL_017_rangeWithoutSettings() {
+        let source = "Table t {\n  id integer\n\n  name varchar(10) // text\n  at \"a b\"\n}"
+        let columns = parser.parse(source).schema?.tables.first?.columns ?? []
+        XCTAssertEqual(columns.map { $0.range.substring(from: source) }, ["id integer", "name varchar(10)", "at \"a b\""])
+    }
+
     // AC-COL-018
     func test_AC_COL_018_primaryKeyTwoWordForm() {
         // id integer [primary key] (two-word form) parses as .primaryKey
@@ -207,5 +213,93 @@ final class DbmlColumnTests: XCTestCase {
             if case .check(let expr) = $0 { return expr == "amount > 0" }
             return false
         }))
+    }
+
+    // AC-COL-022
+    func test_AC_COL_022_typeOfASchema() {
+        // status v2.job_status [not null] parses with type.schema == "v2" and type.name == "job_status"
+        let types = [
+            "v2.job_status [not null]": ("v2", "job_status", nil),
+            "\"my schema\".\"my type\" [not null]": ("my schema", "my type", nil),
+            "v2.amount(10, 2) [not null]": ("v2", "amount", ["10", "2"]),
+        ] as [String: (String, String, [String]?)]
+        for (text, (schema, name, args)) in types {
+            let result = parser.parse("Table t {\n  a \(text)\n  b int\n}")
+            let columns = result.schema?.tables.first?.columns ?? []
+            XCTAssertEqual(result.diagnostics.map(\.message), [], text)
+            XCTAssertEqual(columns.map(\.name), ["a", "b"], text)
+            XCTAssertEqual(columns.map(\.type.schema), [schema, nil], text)
+            XCTAssertEqual(columns.first?.type.name, name)
+            XCTAssertEqual(columns.first?.type.args, args)
+            XCTAssertEqual(columns.first?.settings, [.notNull], text)
+        }
+    }
+
+    // AC-COL-023
+    func test_AC_COL_023_arrayTypes() {
+        // tags text[] [not null] parses with type.name == "text[]"
+        let names = ["text[]", "int[3][3]", "varchar(10)[]", "decimal(10, 2)[][]", "\"double precision\"[]", "table[]"]
+        for name in names {
+            let source = "Table t {\n  a \(name) [not null]\n  b s.\(name)\n  c int\n}"
+            let result = parser.parse(source)
+            let columns = result.schema?.tables.first?.columns ?? []
+            XCTAssertEqual(result.diagnostics.map(\.message), [], name)
+            XCTAssertEqual(columns.map(\.type.name), [name.filter { $0 != "\"" }, name.filter { $0 != "\"" }, "int"])
+            XCTAssertEqual(columns.map(\.type.args), [nil, nil, nil])
+            XCTAssertEqual(columns.map(\.settings), [[.notNull], [], []])
+            XCTAssertEqual(columns.first?.type.range.substring(from: source), name)
+        }
+        // These are settings
+        XCTAssertEqual(parseColumn("a int[pk]")?.type.name, "int")
+        XCTAssertEqual(parseColumnSettings("a int[pk]"), [.primaryKey])
+        XCTAssertEqual(parseColumn("a int []")?.type.name, "int")
+    }
+
+    // AC-COL-024
+    func test_AC_COL_024_argumentsAsWritten() {
+        // Each argument has its text as written, between two commas
+        let args = [
+            "(10, -2)": ["10", "-2"], "(10 byte)": ["10 byte"], "('a', 'b, c')": ["'a'", "'b, c'"], "(MAX)": ["MAX"], " (10)": ["10"],
+            "(\n10,\n 2 // digits\n)": ["10", "2"],
+        ]
+        for (text, args) in args {
+            XCTAssertEqual(parseColumn("a number\(text) [pk]")?.type.args, args, text)
+            XCTAssertEqual(parseColumnSettings("a number\(text) [pk]"), [.primaryKey], text)
+        }
+        XCTAssertNil(parseColumn("a number()")?.type.args)
+    }
+
+    // AC-COL-025
+    func test_AC_COL_025_numbersOfADefault() {
+        // default: -5 parses with .default(.number(-5))
+        let numbers = ["-5": -5, "+5": 5, "- 5": -5, "--5": 5, "+-+0.5": -0.5, "-.5": -0.5, "5.": 5, "1e3": 1000, "-2.5E-1": -0.25]
+        for (text, number) in numbers {
+            let result = parser.parse("Table t { a int [default: \(text), pk] }")
+            XCTAssertEqual(result.diagnostics.map(\.message), [], text)
+            XCTAssertEqual(result.schema?.tables.first?.columns.first?.settings, [.default(.number(number)), .primaryKey], text)
+        }
+    }
+
+    // AC-COL-026
+    func test_AC_COL_026_otherDefaults() {
+        // A quoted text, a value of an enum, and words in any case
+        let values: [String: DefaultValue] = [
+            "\"text\"": .string("text"), "'''text'''": .string("text"), "active": .string("active"), "TRUE": .boolean(true), "faLse": .boolean(false),
+            "NULL": .null, "status.active": .string("active"), "s.\"my status\".\"not active\"": .string("not active"), "Note": .string("Note"),
+        ]
+        for (text, value) in values {
+            let result = parser.parse("Table t { a int [default: \(text), pk] }")
+            XCTAssertEqual(result.diagnostics.map(\.message), [], text)
+            XCTAssertEqual(result.schema?.tables.first?.columns.first?.settings, [.default(value), .primaryKey], text)
+        }
+    }
+
+    // AC-COL-027
+    func test_AC_COL_027_settingsWithoutBrackets() {
+        // Old texts have pk and unique without brackets
+        let result = parser.parse("Table t {\n  id int pk\n  a int UNIQUE pk [not null]\n  b int unique // text\n}")
+        XCTAssertEqual(result.diagnostics.map(\.message), [])
+        XCTAssertEqual(result.schema?.tables.first?.columns.map(\.name), ["id", "a", "b"])
+        XCTAssertEqual(result.schema?.tables.first?.columns.map(\.settings), [[.primaryKey], [.unique, .primaryKey, .notNull], [.unique]])
     }
 }
