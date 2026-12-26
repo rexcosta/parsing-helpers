@@ -6,7 +6,7 @@ struct RtfDestination: Sendable {
     enum Kind: Sendable {
         case body, fontTable, colorTable, stylesheet, info
         case header(RtfHeaderFooterKind), footer(RtfHeaderFooterKind)
-        case footnote, annotation, picture, object, unknown
+        case footnote, annotation, picture, object, nestedTableBreak, unknown
     }
 
     var kind: Kind = .body
@@ -139,7 +139,7 @@ extension RtfParser {
                     currentFormat = RtfFormatState()
                     continue
 
-                case .annotation:
+                case .annotation, .nestedTableBreak:
                     skipGroupContent(&state)
                     closeGroup(&state, formatStack: &formatStack, currentFormat: &currentFormat)
                     continue
@@ -455,6 +455,7 @@ extension RtfParser {
         // Reset paragraph format
         case "pard":
             currentFormat.paraFormat = .default
+            flow.resetParagraph()
 
         // Paragraph break
         case "par":
@@ -481,21 +482,23 @@ extension RtfParser {
             flow.beginRow()
         case "intbl":
             flow.enterTable()
+        case "itap":
+            flow.setTableLevel(param ?? 1)
         case "cellx":
             if let p = param {
                 flow.addCellBorder(at: Double(p) / 20.0)
             }
         case "trrh":
             flow.setRowHeight(param.map { Double($0) / 20.0 })
+        case "lastrow":
+            flow.markLastRow()
         case "cell":
             flow.endCell(format: currentFormat)
+        case "nestcell":
+            // The model has no tables inside of a cell, so each of their cells is a line
+            flow.append("\n", format: currentFormat)
         case "row":
-            // Another row follows if the next token starts one
-            if case .controlWord("trowd", _) = state.currentToken.kind {
-                flow.endRow(anotherFollows: true)
-            } else {
-                flow.endRow(anotherFollows: false)
-            }
+            flow.endRow()
 
         // Default font
         case "deff":
@@ -577,6 +580,7 @@ extension RtfParser {
         case "annotation":  return .annotation
         case "pict":        return .picture
         case "object":      return .object
+        case "nonesttables": return .nestedTableBreak
         default:            return nil
         }
     }

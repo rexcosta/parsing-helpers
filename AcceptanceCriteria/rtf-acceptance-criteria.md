@@ -239,6 +239,7 @@
 | AC-EMB-010 | `RtfEmbeddedContent.range` spans from the start of the `\\pict` or `\\object` to the closing `}` |
 | AC-EMB-011 | The hex payload is stored as-is (not decoded to `Data`) — consumers decode on demand |
 | AC-EMB-012 | Groups inside of a picture, such as `{\\*\\picprop ...}` and `{\\*\\blipuid ...}`, are left out. The data behind them belong to the picture |
+| AC-EMB-013 | A picture or object in a table cell is in the `embeddedContent` of the cell's paragraph |
 
 ---
 
@@ -293,6 +294,11 @@
 | AC-TBL-007 | `\\trrh` sets the row height |
 | AC-TBL-008 | Cell widths are converted from twips to points (divide by 20) |
 | AC-TBL-009 | A table produces `RtfBlock.table` in the document body |
+| AC-TBL-010 | Rows are one table until something else follows: a paragraph, a page or section break, a picture or a footnote. Line breaks in the source, `\\pard`, other formats and groups that are left out may stand between two rows. A row with `\\lastrow` is the last one of its table |
+| AC-TBL-011 | A text in front of a row without a `\\par` belongs to the first cell, because the paragraph ends only with its `\\cell` |
+| AC-TBL-012 | The definition of a row (`\\trowd`, `\\cellx`, `\\trrh`) can also stand behind its cells |
+| AC-TBL-013 | A table inside of a cell (`\\itap2`) is text of this cell, with a line for each of its cells (`\\nestcell`). The definitions of its rows do not count for the row around it. `{\\nonesttables ...}` is left out |
+| AC-TBL-014 | A table without its end keeps its texts. A cell without `\\cell` is the last one of its row. A paragraph after a `\\pard` without `\\intbl` is not in the table any more, if the table has marked its other paragraphs with `\\intbl` |
 
 ---
 

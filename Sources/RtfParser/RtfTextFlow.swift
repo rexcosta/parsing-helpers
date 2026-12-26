@@ -6,16 +6,23 @@ struct RtfTextFlow: Sendable {
     /// The depth of the group that holds the text.
     let depth: Int
 
+    /// The finished paragraphs and tables. The rows of a table that can still go on are not in here.
     private(set) var blocks: [RtfBlock] = []
+    /// What has been read of a paragraph or a cell. Which of the two it is, only its end shows.
     private var runs: [RtfTextRun] = []
+    private var content: [RtfEmbeddedContent] = []
 
     // Table state
     private var inTable = false
+    /// Whether the table marks its paragraphs with \intbl. Not every program does.
+    private var hasMarks = false
+    /// 1 in a cell, 2 and more in a table inside of a cell.
+    private var tableLevel = 1
     private var tableRows: [RtfTableRow] = []
     private var currentCells: [RtfTableCell] = []
     private var cellWidths: [Double] = []
-    private var currentCellRuns: [RtfTextRun] = []
     private var rowHeight: Double? = nil
+    private var isLastRow = false
 
     init(destination: RtfDestination.Kind = .body, depth: Int = 0) {
         self.destination = destination
@@ -26,12 +33,7 @@ struct RtfTextFlow: Sendable {
 
     mutating func append(_ text: String, format: RtfFormatState) {
         guard !text.isEmpty else { return }
-        let run = RtfTextRun(text: text, format: format.charFormat, formatIndices: format.charFormatIndices)
-        if inTable {
-            currentCellRuns.append(run)
-        } else {
-            runs.append(run)
-        }
+        runs.append(RtfTextRun(text: text, format: format.charFormat, formatIndices: format.charFormatIndices))
     }
 
     mutating func endParagraph(format: RtfFormatState) {
@@ -39,87 +41,118 @@ struct RtfTextFlow: Sendable {
             // In table mode, \par creates a line break within the cell
             append("\n", format: format)
         } else {
-            blocks.append(.paragraph(RtfParagraph(runs: runs, format: format.paraFormat)))
-            runs = []
+            endTable()
+            blocks.append(.paragraph(takeParagraph(format: format)))
         }
     }
 
+    /// \pard: the paragraph is not in the table any more, unless an \intbl follows.
+    mutating func resetParagraph() {
+        if hasMarks { inTable = false }
+        tableLevel = 1
+    }
+
     mutating func endSection(format: RtfFormatState) {
-        flushRuns(format: format)
+        guard !inTable else { return }
+        endTable()
+        flushParagraph(format: format)
     }
 
     mutating func appendPageBreak(format: RtfFormatState) {
-        flushRuns(format: format)
+        endSection(format: format)
         blocks.append(.pageBreak)
     }
 
-    mutating func append(_ content: RtfEmbeddedContent, format: RtfFormatState) {
-        // Embedded content in a table cell — just skip for now
-        guard !inTable else { return }
-        // Attach to current paragraph as embedded content
-        // For simplicity, flush runs as a paragraph with the content
-        blocks.append(.paragraph(RtfParagraph(runs: runs, format: format.paraFormat, embeddedContent: [content])))
-        runs = []
+    mutating func append(_ embedded: RtfEmbeddedContent, format: RtfFormatState) {
+        content.append(embedded)
+        // Outside of a table, the paragraph ends behind it, for simplicity
+        if !inTable { endParagraph(format: format) }
     }
 
     mutating func append(footnote: RtfParagraph) {
+        if !inTable { endTable() }
         blocks.append(.footnote(footnote))
     }
 
-    private mutating func flushRuns(format: RtfFormatState) {
-        guard !runs.isEmpty else { return }
-        blocks.append(.paragraph(RtfParagraph(runs: runs, format: format.paraFormat)))
+    private mutating func flushParagraph(format: RtfFormatState) {
+        guard hasParagraph else { return }
+        blocks.append(.paragraph(takeParagraph(format: format)))
+    }
+
+    private var hasParagraph: Bool { !runs.isEmpty || !content.isEmpty }
+
+    private mutating func takeParagraph(format: RtfFormatState) -> RtfParagraph {
+        let paragraph = RtfParagraph(runs: runs, format: format.paraFormat, embeddedContent: content)
         runs = []
+        content = []
+        return paragraph
     }
 
     // MARK: - Tables
 
-    /// Begins the definition of a row.
+    /// \trowd: begins the definition of a row. It stands in front of the cells, behind them, or both.
     mutating func beginRow() {
+        guard tableLevel < 2 else { return }
         inTable = true
         cellWidths = []
         rowHeight = nil
+        isLastRow = false
     }
 
-    /// The text that follows stands in a cell.
+    /// \intbl: the paragraph is in a table.
     mutating func enterTable() {
         inTable = true
+        hasMarks = true
+    }
+
+    mutating func setTableLevel(_ level: Int) {
+        tableLevel = level
     }
 
     /// Adds the right border of a cell, in points from the left end of the row.
     mutating func addCellBorder(at position: Double) {
+        guard tableLevel < 2 else { return }
         cellWidths.append(position)
     }
 
     mutating func setRowHeight(_ height: Double?) {
+        guard tableLevel < 2 else { return }
         rowHeight = height
     }
 
-    mutating func endCell(format: RtfFormatState) {
-        let index = currentCells.count
-        // cellx values are cumulative; compute individual width
-        let width = index < cellWidths.count ? cellWidths[index] - (index > 0 ? cellWidths[index - 1] : 0) : nil
-        // In table mode, use currentCellRuns
-        let paragraph = RtfParagraph(runs: inTable ? currentCellRuns : runs, format: format.paraFormat)
-        currentCells.append(RtfTableCell(paragraphs: [paragraph], width: width))
-        if inTable {
-            currentCellRuns = []
-        } else {
-            runs = []
-        }
+    mutating func markLastRow() {
+        guard tableLevel < 2 else { return }
+        isLastRow = true
     }
 
-    mutating func endRow(anotherFollows: Bool) {
-        tableRows.append(RtfTableRow(cells: currentCells, height: rowHeight))
+    mutating func endCell(format: RtfFormatState) {
+        currentCells.append(RtfTableCell(paragraphs: [takeParagraph(format: format)], width: width(ofCell: currentCells.count)))
+    }
+
+    mutating func endRow() {
+        let cells = currentCells.enumerated().map { index, cell in
+            RtfTableCell(paragraphs: cell.paragraphs, width: cell.width ?? width(ofCell: index), borders: cell.borders)
+        }
+        tableRows.append(RtfTableRow(cells: cells, height: rowHeight))
         currentCells = []
         cellWidths = []
         rowHeight = nil
-        guard !anotherFollows else { return }
-        flushTable()
         inTable = false
+        if isLastRow { endTable() }
     }
 
-    private mutating func flushTable() {
+    /// The width that the definition of the row gives a cell, if it has been read already.
+    private func width(ofCell index: Int) -> Double? {
+        guard index < cellWidths.count else { return nil }
+        // cellx values are cumulative; compute individual width
+        return cellWidths[index] - (index > 0 ? cellWidths[index - 1] : 0)
+    }
+
+    /// Ends the table, because something follows that is not a part of it.
+    private mutating func endTable() {
+        if !currentCells.isEmpty { endRow() }
+        isLastRow = false
+        hasMarks = false
         guard !tableRows.isEmpty else { return }
         blocks.append(.table(RtfTable(rows: tableRows)))
         tableRows = []
@@ -127,11 +160,12 @@ struct RtfTextFlow: Sendable {
 
     // MARK: - End
 
-    /// Ends the table and the paragraph that are still open.
+    /// Ends the cell, the table and the paragraph that are still open.
     mutating func finish(format: RtfFormatState) {
-        if !currentCells.isEmpty { endRow(anotherFollows: true) }
-        flushTable()
-        flushRuns(format: format)
+        let isInRow = inTable && !(currentCells.isEmpty && cellWidths.isEmpty)
+        if isInRow, hasParagraph { endCell(format: format) }
+        endTable()
+        flushParagraph(format: format)
     }
 
     /// All paragraphs, for a header or footer. These have no tables, so a cell with text is a paragraph.
@@ -141,7 +175,7 @@ struct RtfTextFlow: Sendable {
             case .paragraph(let paragraph), .footnote(let paragraph):
                 [paragraph]
             case .table(let table):
-                table.rows.flatMap(\.cells).flatMap(\.paragraphs).filter { !$0.runs.isEmpty }
+                table.rows.flatMap(\.cells).flatMap(\.paragraphs).filter { !$0.runs.isEmpty || !$0.embeddedContent.isEmpty }
             default:
                 []
             }
