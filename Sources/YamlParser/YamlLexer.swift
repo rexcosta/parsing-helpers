@@ -22,6 +22,8 @@ struct YamlLexer: Sendable {
   private var anchorColumn: Int?
   /// The last token that is no blank, line break or comment.
   private var previous: YamlTokenKind?
+  /// Whether a `---` follows the directives at this place.
+  private var hasDocumentStart = false
 
   init(_ source: String) {
     utf8 = source.utf8
@@ -69,6 +71,9 @@ struct YamlLexer: Sendable {
       parents = []
       return makeToken(c == UInt8(ascii: "-") ? .documentStart : .documentEnd, from: start)
     }
+
+    // Directives
+    if c == UInt8(ascii: "%") && start.column == 0, let token = scanDirective(from: start) { return token }
 
     // What stands farther to the left closes the collections on its right.
     while let column = parents.last, column > start.column { parents.removeLast() }
@@ -147,6 +152,44 @@ struct YamlLexer: Sendable {
   private mutating func scanComment(from start: Place) -> YamlToken {
     while !isAtEnd && !isNewline(peek()) { advance() }
     return makeToken(.comment, from: start)
+  }
+
+  // MARK: - Directives
+
+  /// A line such as `%YAML 1.2` before a document. Nil if it is a text: inside of a document, or if there is no `---` behind it.
+  /// `%YAML` and `%TAG` are never a text at the beginning of a document.
+  private mutating func scanDirective(from start: Place) -> YamlToken? {
+    switch previous {
+    case nil, .documentEnd: hasDocumentStart = isBeforeDocumentStart
+    case .directive: break
+    default: return nil
+    }
+    advance() // skip %
+    let sign = SourceRange(start: start.position, end: place.position)
+    let content = place
+    skipPlainLine(isDirective: true)
+    let directive = text(from: content)
+    if hasDocumentStart || ["YAML", "TAG"].contains(directive.prefix { $0 != " " && $0 != "\t" }) {
+      return makeToken(.directive, from: start, stringValue: directive)
+    }
+    // Behind other directives, the parser reports that the `---` is missing.
+    if previous != .directive {
+      diagnostics.append(.error("A document cannot begin with '%' without a '---' before it", at: sign, code: YamlDiagnosticCode.unexpectedCharacter.rawValue))
+    }
+    place = start
+    return nil
+  }
+
+  /// Whether there is a `---` below, with nothing but directives, comments and empty lines before it.
+  private var isBeforeDocumentStart: Bool {
+    var rest = self
+    while !rest.isAtEnd && !rest.isAtDocumentMarker {
+      let isDirective = rest.peek() == UInt8(ascii: "%")
+      while !rest.isAtEnd && isBlank(rest.peek()) { rest.advance() }
+      guard isDirective || rest.isAtEnd || isNewline(rest.peek()) || rest.peek() == UInt8(ascii: "#") else { return false }
+      rest.skipLine()
+    }
+    return !rest.isAtEnd && rest.peek() == UInt8(ascii: "-")
   }
 
   private mutating func scanAnchorOrAlias(from start: Place, kind: YamlTokenKind) -> YamlToken {
@@ -358,14 +401,14 @@ struct YamlLexer: Sendable {
   }
 
   /// Goes to the end of the text in this line. The blanks behind it are no part of it.
-  private mutating func skipPlainLine() {
+  private mutating func skipPlainLine(isDirective: Bool = false) {
     var end = place
     while !isAtEnd && !isNewline(peek()) {
       let c = peek()
       if isBlank(c) { advance(); continue }
       // A comment has a blank before it.
       if c == UInt8(ascii: "#") && end.index != place.index { break }
-      if !brackets.isEmpty && isFlowIndicator(c) || isMappingValue(at: place.index) { break }
+      if !isDirective && (!brackets.isEmpty && isFlowIndicator(c) || isMappingValue(at: place.index)) { break }
       advance()
       end = place
     }

@@ -6,15 +6,10 @@ struct RtfDestination: Sendable {
     enum Kind: Sendable {
         case body, fontTable, colorTable, stylesheet, info
         case header(RtfHeaderFooterKind), footer(RtfHeaderFooterKind)
-        case footnote, annotation, picture, object, unknown
+        case footnote, annotation, picture, object, nestedTableBreak, unknown
     }
 
     var kind: Kind = .body
-
-    var isBody: Bool {
-        if case .body = kind { return true }
-        return false
-    }
 }
 
 struct RtfFormatState: Sendable {
@@ -31,8 +26,9 @@ extension RtfParser {
     func parseDocument(_ state: inout ParserState) -> (RtfDocument, RtfASTNode?) {
         var formatStack: [RtfFormatState] = []
         var currentFormat = RtfFormatState()
-        var runs: [RtfTextRun] = []
-        var blocks: [RtfBlock] = []
+        // The text that is read, and the texts around it: the body waits while a footnote is read
+        var flow = RtfTextFlow()
+        var outerFlows: [RtfTextFlow] = []
         var astChildren: [RtfASTNode] = []
         var defaultFontIndex: Int? = nil
 
@@ -44,18 +40,40 @@ extension RtfParser {
         var headers: [RtfHeaderFooter] = []
         var footers: [RtfHeaderFooter] = []
 
-        // Table state
-        var inTable = false
-        var tableRows: [RtfTableRow] = []
-        var currentCells: [RtfTableCell] = []
-        var cellWidths: [Double] = []
-        var currentCellRuns: [RtfTextRun] = []
-        var rowHeight: Double? = nil
+        /// Adds a node for a token of the body.
+        func addNode(_ kind: RtfASTNodeKind, _ token: RtfToken) {
+            guard outerFlows.isEmpty else { return }
+            astChildren.append(makeASTNode(kind: kind, range: token.range))
+        }
+
+        /// Ends a header, footer or footnote, and goes on with the text around it.
+        func closeFlow() {
+            flow.finish(format: currentFormat)
+            switch flow.destination {
+            case .header(let kind):
+                headers.append(RtfHeaderFooter(kind: kind, paragraphs: flow.paragraphs))
+                flow = outerFlows.removeLast()
+            case .footer(let kind):
+                footers.append(RtfHeaderFooter(kind: kind, paragraphs: flow.paragraphs))
+                flow = outerFlows.removeLast()
+            default:
+                let footnote = flow.joinedParagraph
+                flow = outerFlows.removeLast()
+                flow.append(footnote: footnote)
+            }
+        }
 
         let docStart = state.isAtEnd ? SourceRange.empty.start : state.currentToken.range.start
 
         while !state.isAtEnd {
             let token = state.currentToken
+
+            if let text = state.readText() {
+                if let kind = astKind(ofText: token) { addNode(kind, token) }
+                flow.append(text, format: currentFormat)
+                continue
+            }
+
             switch token.kind {
             case .groupOpen:
                 state.advance()
@@ -75,8 +93,8 @@ extension RtfParser {
                 formatStack.append(currentFormat)
 
                 // Detect destination from the next token
-                if !state.isAtEnd {
-                    detectDestination(&state, currentFormat: &currentFormat, astChildren: &astChildren)
+                if !state.isAtEnd, let word = detectDestination(&state, currentFormat: &currentFormat) {
+                    if case .controlWord(let name, let param) = word.kind { addNode(.controlWord(name, param), word) }
                 }
 
                 // After detection, check if this is a known destination to parse
@@ -105,49 +123,24 @@ extension RtfParser {
                     continue
 
                 case .picture:
-                    let pic = parsePicture(&state)
-                    if inTable {
-                        // Embedded picture in a table cell — just skip for now
-                    } else {
-                        // Attach to current paragraph as embedded content
-                        // For simplicity, flush runs as a paragraph with the picture
-                        let para = RtfParagraph(runs: runs, format: currentFormat.paraFormat, embeddedContent: [pic])
-                        blocks.append(.paragraph(para))
-                        runs = []
-                    }
+                    flow.append(parsePicture(&state), format: currentFormat)
                     closeGroup(&state, formatStack: &formatStack, currentFormat: &currentFormat)
                     continue
 
                 case .object:
-                    let obj = parseObject(&state)
-                    if !inTable {
-                        let para = RtfParagraph(runs: runs, format: currentFormat.paraFormat, embeddedContent: [obj])
-                        blocks.append(.paragraph(para))
-                        runs = []
-                    }
+                    flow.append(parseObject(&state), format: currentFormat)
                     closeGroup(&state, formatStack: &formatStack, currentFormat: &currentFormat)
                     continue
 
-                case .header(let kind):
-                    let hdr = parseHeaderFooter(&state, kind: kind)
-                    headers.append(hdr)
-                    closeGroup(&state, formatStack: &formatStack, currentFormat: &currentFormat)
+                case .header, .footer, .footnote:
+                    // A text of its own up to the end of this group. It begins with the default format
+                    outerFlows.append(flow)
+                    flow = RtfTextFlow(destination: currentFormat.destination.kind, depth: state.depth)
+                    currentFormat = RtfFormatState()
                     continue
 
-                case .footer(let kind):
-                    let ftr = parseHeaderFooter(&state, kind: kind)
-                    footers.append(ftr)
-                    closeGroup(&state, formatStack: &formatStack, currentFormat: &currentFormat)
-                    continue
-
-                case .footnote:
-                    let fn = parseFootnote(&state)
-                    blocks.append(.footnote(fn))
-                    closeGroup(&state, formatStack: &formatStack, currentFormat: &currentFormat)
-                    continue
-
-                case .annotation:
-                    skipToGroupClose(&state)
+                case .annotation, .nestedTableBreak:
+                    skipGroupContent(&state)
                     closeGroup(&state, formatStack: &formatStack, currentFormat: &currentFormat)
                     continue
 
@@ -157,7 +150,7 @@ extension RtfParser {
                         at: state.currentToken.range,
                         code: RtfDiagnosticCode.skippedUnknownDestination.rawValue
                     ))
-                    skipToGroupClose(&state)
+                    skipGroupContent(&state)
                     closeGroup(&state, formatStack: &formatStack, currentFormat: &currentFormat)
                     continue
 
@@ -174,6 +167,7 @@ extension RtfParser {
                         code: RtfDiagnosticCode.unmatchedClosingBrace.rawValue
                     ))
                 } else {
+                    if state.depth == flow.depth { closeFlow() }
                     let restored = formatStack.removeLast()
                     state.depth -= 1
                     // Only restore format when closing an inner group. When closing
@@ -186,139 +180,29 @@ extension RtfParser {
 
             case .controlWord(let name, let param):
                 state.advance()
-                let astNode = makeASTNode(kind: .controlWord(name, param), range: token.range)
-                astChildren.append(astNode)
-
-                // Handle table control words in the main loop
-                switch name {
-                case "trowd":
-                    inTable = true
-                    cellWidths = []
-                    rowHeight = nil
-                    continue
-
-                case "cellx":
-                    if let p = param {
-                        cellWidths.append(Double(p) / 20.0)
-                    }
-                    continue
-
-                case "trrh":
-                    rowHeight = param.map { Double($0) / 20.0 }
-                    continue
-
-                case "cell":
-                    // Flush current runs into a cell
-                    let cellIndex = currentCells.count
-                    let cellWidth: Double?
-                    if cellIndex < cellWidths.count {
-                        // cellx values are cumulative; compute individual width
-                        let prev = cellIndex > 0 ? cellWidths[cellIndex - 1] : 0
-                        cellWidth = cellWidths[cellIndex] - prev
-                    } else {
-                        cellWidth = nil
-                    }
-                    // In table mode, use currentCellRuns
-                    let cellPara = RtfParagraph(runs: inTable ? currentCellRuns : runs, format: currentFormat.paraFormat)
-                    currentCells.append(RtfTableCell(paragraphs: [cellPara], width: cellWidth))
-                    if inTable {
-                        currentCellRuns = []
-                    } else {
-                        runs = []
-                    }
-                    continue
-
-                case "row":
-                    // Flush current row
-                    let row = RtfTableRow(cells: currentCells, height: rowHeight)
-                    tableRows.append(row)
-                    currentCells = []
-                    cellWidths = []
-                    rowHeight = nil
-
-                    // Check if next meaningful token starts another row
-                    if !state.isAtEnd, case .controlWord("trowd", _) = state.currentToken.kind {
-                        // More rows coming — continue
-                        continue
-                    } else {
-                        // End of table — flush
-                        let table = RtfTable(rows: tableRows)
-                        blocks.append(.table(table))
-                        tableRows = []
-                        inTable = false
-                        continue
-                    }
-
-                case "intbl":
-                    inTable = true
-                    continue
-
-                default:
-                    // Delegate to handleControlWord for formatting/paragraph
-                    handleControlWord(
-                        name: name,
-                        param: param,
-                        token: token,
-                        currentFormat: &currentFormat,
-                        runs: &runs,
-                        blocks: &blocks,
-                        defaultFontIndex: &defaultFontIndex,
-                        state: &state,
-                        inTable: inTable,
-                        currentCellRuns: &currentCellRuns
-                    )
-                }
+                addNode(.controlWord(name, param), token)
+                handleControlWord(
+                    name: name,
+                    param: param,
+                    token: token,
+                    currentFormat: &currentFormat,
+                    flow: &flow,
+                    defaultFontIndex: &defaultFontIndex,
+                    state: &state
+                )
 
             case .controlSymbol(let ch):
                 state.advance()
-                let astNode = makeASTNode(kind: .controlSymbol(ch), range: token.range)
-                astChildren.append(astNode)
-                handleControlSymbol(
-                    ch: ch,
-                    token: token,
-                    currentFormat: &currentFormat,
-                    runs: &runs
-                )
+                addNode(.controlSymbol(ch), token)
+                // A backslash at the end of a line is the same as \par
+                if ch == "\n" || ch == "\r" { flow.endParagraph(format: currentFormat) }
 
-            case .text(let text):
-                state.advance()
-                if currentFormat.destination.isBody {
-                    let run = RtfTextRun(
-                        text: text,
-                        format: currentFormat.charFormat,
-                        formatIndices: currentFormat.charFormatIndices
-                    )
-                    if inTable {
-                        currentCellRuns.append(run)
-                    } else {
-                        runs.append(run)
-                    }
-                    let astNode = makeASTNode(kind: .text, range: token.range)
-                    astChildren.append(astNode)
-                }
-
-            case .hexByte(let value):
-                state.advance()
-                if currentFormat.destination.isBody {
-                    let ch = String(UnicodeScalar(value))
-                    let run = RtfTextRun(
-                        text: ch,
-                        format: currentFormat.charFormat,
-                        formatIndices: currentFormat.charFormatIndices
-                    )
-                    if inTable {
-                        currentCellRuns.append(run)
-                    } else {
-                        runs.append(run)
-                    }
-                    let astNode = makeASTNode(kind: .hexByte, range: token.range)
-                    astChildren.append(astNode)
-                }
+            case .text, .hexByte:
+                state.advance() // `readText` has read them
 
             case .binaryData:
                 state.advance()
-                let astNode = makeASTNode(kind: .binaryData, range: token.range)
-                astChildren.append(astNode)
+                addNode(.binaryData, token)
 
             case .newline:
                 // RTF newlines are generally ignored (they're formatting-only in the source)
@@ -329,22 +213,9 @@ extension RtfParser {
             }
         }
 
-        // Flush remaining table state
-        if !currentCells.isEmpty {
-            let row = RtfTableRow(cells: currentCells, height: rowHeight)
-            tableRows.append(row)
-        }
-        if !tableRows.isEmpty {
-            let table = RtfTable(rows: tableRows)
-            blocks.append(.table(table))
-        }
-
-        // Flush remaining runs as a final paragraph
-        if !runs.isEmpty {
-            let para = RtfParagraph(runs: runs, format: currentFormat.paraFormat)
-            blocks.append(.paragraph(para))
-            runs = []
-        }
+        // End the texts that are still open
+        while !outerFlows.isEmpty { closeFlow() }
+        flow.finish(format: currentFormat)
 
         // Emit unclosed group diagnostics
         if state.depth > 0 {
@@ -362,7 +233,9 @@ extension RtfParser {
         let docRange = SourceRange(start: docStart, end: docEnd)
 
         // Resolve font names and colors on text runs
-        let resolvedBlocks = resolveIndices(blocks: blocks, fontTable: fontTable, colorTable: colorTable, diagnostics: &state.diagnostics)
+        let resolvedBlocks = resolveIndices(blocks: flow.blocks, fontTable: fontTable, colorTable: colorTable, diagnostics: &state.diagnostics)
+        let resolvedHeaders = resolveIndices(headers, fontTable: fontTable, colorTable: colorTable, diagnostics: &state.diagnostics)
+        let resolvedFooters = resolveIndices(footers, fontTable: fontTable, colorTable: colorTable, diagnostics: &state.diagnostics)
 
         let document = RtfDocument(
             metadata: metadata,
@@ -371,8 +244,8 @@ extension RtfParser {
             stylesheet: stylesheet,
             defaultFontIndex: defaultFontIndex,
             body: resolvedBlocks,
-            headers: headers,
-            footers: footers
+            headers: resolvedHeaders,
+            footers: resolvedFooters
         )
 
         let ast = RtfASTNode(kind: .document, range: docRange, children: astChildren)
@@ -413,6 +286,18 @@ extension RtfParser {
         return result
     }
 
+    private func resolveIndices(_ headers: [RtfHeaderFooter], fontTable: RtfFontTable, colorTable: RtfColorTable, diagnostics: inout DiagnosticCollection) -> [RtfHeaderFooter] {
+        var result: [RtfHeaderFooter] = []
+        for header in headers {
+            var paragraphs: [RtfParagraph] = []
+            for paragraph in header.paragraphs {
+                paragraphs.append(resolveParagraph(paragraph, fontTable: fontTable, colorTable: colorTable, diagnostics: &diagnostics))
+            }
+            result.append(RtfHeaderFooter(kind: header.kind, paragraphs: paragraphs))
+        }
+        return result
+    }
+
     private func resolveParagraph(_ para: RtfParagraph, fontTable: RtfFontTable, colorTable: RtfColorTable, diagnostics: inout DiagnosticCollection) -> RtfParagraph {
         var resolvedRuns: [RtfTextRun] = []
         resolvedRuns.reserveCapacity(para.runs.count)
@@ -432,7 +317,7 @@ extension RtfParser {
             if let fgIdx = run.formatIndices.foregroundColorIndex {
                 if let color = colorTable.color(at: fgIdx) {
                     format.foregroundColor = color
-                } else if let range = run.formatIndices.foregroundColorIndexRange {
+                } else if !colorTable.isAutomatic(at: fgIdx), let range = run.formatIndices.foregroundColorIndexRange {
                     diagnostics.append(.warning(
                         "Color index \(fgIdx) not found in color table",
                         at: range,
@@ -443,7 +328,7 @@ extension RtfParser {
             if let bgIdx = run.formatIndices.backgroundColorIndex {
                 if let color = colorTable.color(at: bgIdx) {
                     format.backgroundColor = color
-                } else if let range = run.formatIndices.backgroundColorIndexRange {
+                } else if !colorTable.isAutomatic(at: bgIdx), let range = run.formatIndices.backgroundColorIndexRange {
                     diagnostics.append(.warning(
                         "Color index \(bgIdx) not found in color table",
                         at: range,
@@ -463,12 +348,9 @@ extension RtfParser {
         param: Int?,
         token: RtfToken,
         currentFormat: inout RtfFormatState,
-        runs: inout [RtfTextRun],
-        blocks: inout [RtfBlock],
+        flow: inout RtfTextFlow,
         defaultFontIndex: inout Int?,
-        state: inout ParserState,
-        inTable: Bool,
-        currentCellRuns: inout [RtfTextRun]
+        state: inout ParserState
     ) {
         switch name {
         // Character formatting toggles
@@ -573,61 +455,50 @@ extension RtfParser {
         // Reset paragraph format
         case "pard":
             currentFormat.paraFormat = .default
+            flow.resetParagraph()
 
         // Paragraph break
         case "par":
-            if inTable {
-                // In table mode, \par creates a line break within the cell
-                let run = RtfTextRun(
-                    text: "\n",
-                    format: currentFormat.charFormat,
-                    formatIndices: currentFormat.charFormatIndices
-                )
-                currentCellRuns.append(run)
-            } else {
-                let para = RtfParagraph(runs: runs, format: currentFormat.paraFormat)
-                blocks.append(.paragraph(para))
-                runs = []
-            }
+            flow.endParagraph(format: currentFormat)
+
+        // End of a section, and of its last paragraph
+        case "sect":
+            flow.endSection(format: currentFormat)
 
         // Line break (soft return) — add newline character to current runs
         case "line":
-            if currentFormat.destination.isBody {
-                let run = RtfTextRun(
-                    text: "\n",
-                    format: currentFormat.charFormat,
-                    formatIndices: currentFormat.charFormatIndices
-                )
-                if inTable {
-                    currentCellRuns.append(run)
-                } else {
-                    runs.append(run)
-                }
-            }
+            flow.append("\n", format: currentFormat)
 
         // Tab
         case "tab":
-            if currentFormat.destination.isBody {
-                let run = RtfTextRun(
-                    text: "\t",
-                    format: currentFormat.charFormat,
-                    formatIndices: currentFormat.charFormatIndices
-                )
-                if inTable {
-                    currentCellRuns.append(run)
-                } else {
-                    runs.append(run)
-                }
-            }
+            flow.append("\t", format: currentFormat)
 
         // Page break
         case "page":
-            if !runs.isEmpty {
-                let para = RtfParagraph(runs: runs, format: currentFormat.paraFormat)
-                blocks.append(.paragraph(para))
-                runs = []
+            flow.appendPageBreak(format: currentFormat)
+
+        // Tables
+        case "trowd":
+            flow.beginRow()
+        case "intbl":
+            flow.enterTable()
+        case "itap":
+            flow.setTableLevel(param ?? 1)
+        case "cellx":
+            if let p = param {
+                flow.addCellBorder(at: Double(p) / 20.0)
             }
-            blocks.append(.pageBreak)
+        case "trrh":
+            flow.setRowHeight(param.map { Double($0) / 20.0 })
+        case "lastrow":
+            flow.markLastRow()
+        case "cell":
+            flow.endCell(format: currentFormat)
+        case "nestcell":
+            // The model has no tables inside of a cell, so each of their cells is a line
+            flow.append("\n", format: currentFormat)
+        case "row":
+            flow.endRow()
 
         // Default font
         case "deff":
@@ -639,29 +510,9 @@ extension RtfParser {
         case "rtf":
             break
 
-        // ANSI code page — just skip
+        // Character sets — `RtfTextDecoder` reads them
         case "ansi", "mac", "pc", "pca":
             break
-
-        // Unicode
-        case "uc":
-            // Unicode skip count — will be handled more fully later
-            break
-        case "u":
-            // Unicode character
-            if let p = param, currentFormat.destination.isBody {
-                let scalar = unicodeScalar(p) ?? "\u{FFFD}"
-                let run = RtfTextRun(
-                    text: String(scalar),
-                    format: currentFormat.charFormat,
-                    formatIndices: currentFormat.charFormatIndices
-                )
-                if inTable {
-                    currentCellRuns.append(run)
-                } else {
-                    runs.append(run)
-                }
-            }
 
         default:
             if !RtfKnownControlWords.all.contains(name) {
@@ -674,44 +525,10 @@ extension RtfParser {
         }
     }
 
-    // MARK: - Control Symbol Handling
-
-    private func handleControlSymbol(
-        ch: Character,
-        token: RtfToken,
-        currentFormat: inout RtfFormatState,
-        runs: inout [RtfTextRun]
-    ) {
-        guard currentFormat.destination.isBody else { return }
-
-        let text: String?
-        switch ch {
-        case "~":   text = "\u{00A0}" // Non-breaking space
-        case "-":   text = "\u{00AD}" // Optional hyphen (soft hyphen)
-        case "_":   text = "\u{2011}" // Non-breaking hyphen
-        case "{":   text = "{"
-        case "}":   text = "}"
-        case "\\":  text = "\\"
-        default:     text = nil
-        }
-
-        if let text {
-            let run = RtfTextRun(
-                text: text,
-                format: currentFormat.charFormat,
-                formatIndices: currentFormat.charFormatIndices
-            )
-            runs.append(run)
-        }
-    }
-
     // MARK: - Destination Detection
 
-    private func detectDestination(
-        _ state: inout ParserState,
-        currentFormat: inout RtfFormatState,
-        astChildren: inout [RtfASTNode]
-    ) {
+    /// Consumes the word that names the destination of a group, and returns it, unless it stands behind a `\*`.
+    private func detectDestination(_ state: inout ParserState, currentFormat: inout RtfFormatState) -> RtfToken? {
         let token = state.currentToken
 
         // Check for \* (ignorable destination marker)
@@ -719,7 +536,7 @@ extension RtfParser {
             state.advance()
             // The next token should be a control word with the actual destination name
             guard !state.isAtEnd, case .controlWord(let name, _) = state.currentToken.kind else {
-                return
+                return nil
             }
             state.advance()
             if let kind = mapDestination(name) {
@@ -727,23 +544,22 @@ extension RtfParser {
             } else {
                 currentFormat.destination.kind = .unknown
             }
-            return
+            return nil
         }
 
         // Check for direct destination control words
-        if case .controlWord(let name, let param) = token.kind {
+        if case .controlWord(let name, _) = token.kind {
             if let kind = mapDestination(name) {
                 currentFormat.destination.kind = kind
                 state.advance()
-                let astNode = makeASTNode(kind: .controlWord(name, param), range: token.range)
-                astChildren.append(astNode)
+                return token
             } else if name == "rtf" {
                 // \rtf is the document group — stay in body
                 state.advance()
-                let astNode = makeASTNode(kind: .controlWord(name, param), range: token.range)
-                astChildren.append(astNode)
+                return token
             }
         }
+        return nil
     }
 
     private func mapDestination(_ name: String) -> RtfDestination.Kind? {
@@ -764,6 +580,7 @@ extension RtfParser {
         case "annotation":  return .annotation
         case "pict":        return .picture
         case "object":      return .object
+        case "nonesttables": return .nestedTableBreak
         default:            return nil
         }
     }
@@ -799,6 +616,17 @@ extension RtfParser {
     }
 
     // MARK: - AST Helper
+
+    /// The kind of node for a token that is a text.
+    private func astKind(ofText token: RtfToken) -> RtfASTNodeKind? {
+        switch token.kind {
+        case .text: .text
+        case .hexByte: .hexByte
+        case .controlWord(let name, let param): .controlWord(name, param)
+        case .controlSymbol(let ch): .controlSymbol(ch)
+        default: nil
+        }
+    }
 
     func makeASTNode(kind: RtfASTNodeKind, range: SourceRange, children: [RtfASTNode] = []) -> RtfASTNode {
         RtfASTNode(kind: kind, range: range, children: children)

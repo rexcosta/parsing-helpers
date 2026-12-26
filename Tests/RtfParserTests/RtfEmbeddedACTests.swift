@@ -66,4 +66,21 @@ final class RtfEmbeddedACTests: XCTestCase {
         let embedded = firstEmbedded("{\\rtf1{\\pict\\pngblip\\picw10\\pich20 89504e470d0a1a0a}}")
         XCTAssertEqual(embedded?.hexPayload, "89504e470d0a1a0a")
     }
+
+    // AC-EMB-012: groups inside of a picture, as Word writes them, are left out. The data behind them belong to the picture
+    func test_groupsInsideOfAPicture() {
+        let picture = "{\\pict{\\*\\picprop\\shplid1025{\\sp{\\sn shapeType}{\\sv 75}}}\\picw10\\pich20\\pngblip\\bliptag-5{\\*\\blipuid 0a1b2c}89504e47}"
+        let result = parser.parse("{\\rtf1 a\(picture)b}")
+        assertNoErrors(result.diagnostics)
+        let paragraphs = (result.value?.body ?? []).compactMap { block -> RtfParagraph? in
+            if case .paragraph(let para) = block { return para }; return nil
+        }
+        XCTAssertEqual(paragraphs.map { $0.runs.map(\.text) }, [["a"], ["b"]])
+        let embedded = paragraphs.first?.embeddedContent.first
+        XCTAssertEqual(embedded?.hexPayload, "89504e47")
+        XCTAssertEqual(embedded?.pictureType, .png)
+        XCTAssertEqual(embedded?.width, 10)
+        XCTAssertEqual(embedded?.height, 20)
+        if let embedded { assertRangeSubstring(embedded.range, in: "{\\rtf1 a\(picture)b}", equals: String(picture.dropFirst(6))) }
+    }
 }

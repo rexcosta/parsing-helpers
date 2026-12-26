@@ -12,7 +12,9 @@ public struct RtfDocumentMetadata: Sendable, Equatable, Codable {
     public let author: String?
     public let subject: String?
     public let keywords: String?
+    /// In the form of ISO 8601, without a time zone: `2026-12-26T13:05:00`. If the text has no time, only `2026-12-26`.
     public let creationDate: String?
+    /// In the same form as `creationDate`.
     public let revisionDate: String?
     public init(title: String? = nil, author: String? = nil, subject: String? = nil, keywords: String? = nil, creationDate: String? = nil, revisionDate: String? = nil) {
         self.title = title; self.author = author; self.subject = subject; self.keywords = keywords; self.creationDate = creationDate; self.revisionDate = revisionDate

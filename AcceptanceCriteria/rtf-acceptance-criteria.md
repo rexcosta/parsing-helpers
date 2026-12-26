@@ -109,6 +109,8 @@
 | AC-PAR-004 | Text at the end of a document without a trailing `\\par` is still captured as a final paragraph |
 | AC-PAR-005 | An empty paragraph (consecutive `\\par\\par`) produces an empty paragraph block |
 | AC-PAR-006 | `\\line` inserts a line break (soft return) within the current paragraph, without ending the paragraph |
+| AC-PAR-007 | A `\` at the end of a line is the same as `\\par`. The files of macOS end their paragraphs like this |
+| AC-PAR-008 | `\\sect` ends a section and its last paragraph. If a `\\par` stands in front of it, there is no empty paragraph |
 
 ---
 
@@ -186,6 +188,8 @@
 | AC-FNT-007 | `\\f99` referencing a non-existent font index sets `formatIndices.fontIndex` to 99 but `format.fontName` remains nil; a warning diagnostic with code `unresolvedFontIndex` is produced |
 | AC-FNT-008 | Font table entries with duplicate indices produce a warning diagnostic with code `duplicateFontTableEntry` |
 | AC-FNT-009 | An empty font table `{\\fonttbl}` produces a font table with zero entries and no errors |
+| AC-FNT-010 | A font name is written in the code page of its own font (AC-SYM-012): `{\\f0\\fcharset128 \\'82\\'6c\\'82\\'72 \\'96\\'be\\'92\\'a9;}` is "ＭＳ 明朝" |
+| AC-FNT-011 | The entries need no braces: `{\\fonttbl\\f0\\fswiss Helvetica;\\f1\\fnil Menlo;}`, as macOS writes it, has 2 entries |
 
 ---
 
@@ -203,6 +207,7 @@
 | AC-CLR-008 | `\\cf99` referencing a non-existent color index sets `formatIndices.foregroundColorIndex` to 99 but `format.foregroundColor` remains nil; a warning diagnostic with code `unresolvedColorIndex` is produced |
 | AC-CLR-009 | Color values are clamped to 0–255 range |
 | AC-CLR-010 | An empty color table `{\\colortbl}` produces a color table with zero entries |
+| AC-CLR-011 | An index of a nil entry is the automatic color, and so is 0 without a color table: `\\cf0` leaves `format.foregroundColor` nil and gives no diagnostic |
 
 ---
 
@@ -215,6 +220,7 @@
 | AC-STY-003 | Formatting control words inside a style entry (e.g., `\\b`, `\\fs28`, `\\qc`) are captured in the style's `characterFormat` and `paragraphFormat` |
 | AC-STY-004 | The trailing semicolon in style names is stripped |
 | AC-STY-005 | An empty stylesheet `{\\stylesheet}` produces a stylesheet with zero styles |
+| AC-STY-006 | A style name is written in the code page of the document. The font of the style (`\\fN`) does not change that |
 
 ---
 
@@ -233,6 +239,8 @@
 | AC-EMB-009 | `{\\object ...}` produces an `RtfEmbeddedContent` with `kind == .object` |
 | AC-EMB-010 | `RtfEmbeddedContent.range` spans from the start of the `\\pict` or `\\object` to the closing `}` |
 | AC-EMB-011 | The hex payload is stored as-is (not decoded to `Data`) — consumers decode on demand |
+| AC-EMB-012 | Groups inside of a picture, such as `{\\*\\picprop ...}` and `{\\*\\blipuid ...}`, are left out. The data behind them belong to the picture |
+| AC-EMB-013 | A picture or object in a table cell is in the `embeddedContent` of the cell's paragraph |
 
 ---
 
@@ -249,6 +257,12 @@
 | AC-HDF-007 | Header/footer content is parsed into `paragraphs` array with text runs |
 | AC-HDF-008 | `{\\footnote Footnote text}` appends an `RtfBlock.footnote` to the document body |
 | AC-HDF-009 | Header/footer content does NOT appear in the document body |
+| AC-HDF-010 | Text in groups inside of a header, footer or footnote belongs to it, with its format: `{\\header {\\b Page }{\\i 1}}` has a bold run "Page " and an italic run "1" |
+| AC-HDF-011 | A header, footer or footnote is read like the body, with fonts, colors and paragraph formats. It begins with the default format, and the text behind it goes on with the format it had before |
+| AC-HDF-012 | `\\par` ends a paragraph of a header or footer. A footnote has only one, so there it is a line break: `{\\footnote one\\par two\\par }` is "one", a line break and "two" |
+| AC-HDF-013 | Headers, footers and footnotes have no tables. Each cell with text is a paragraph there |
+| AC-HDF-014 | A picture in a header, footer or footnote is in the `embeddedContent` of a paragraph |
+| AC-HDF-015 | A header, footer or footnote without its `}` keeps the text up to the end of the document |
 
 ---
 
@@ -260,10 +274,12 @@
 | AC-MTA-002 | `{\\info{\\author Jane Doe}}` sets `metadata.author` to `"Jane Doe"` |
 | AC-MTA-003 | `{\\info{\\subject ...}}` sets `metadata.subject` |
 | AC-MTA-004 | `{\\info{\\keywords ...}}` sets `metadata.keywords` |
-| AC-MTA-005 | `{\\info{\\creatim ...}}` sets `metadata.creationDate` |
-| AC-MTA-006 | `{\\info{\\revtim ...}}` sets `metadata.revisionDate` |
+| AC-MTA-005 | `{\\info{\\creatim\\yr2026\\mo12\\dy26\\hr13\\min5}}` sets `metadata.creationDate` to `"2026-12-26T13:05:00"`, the form of ISO 8601 without a time zone. A number that is missing or not valid is left out, and so is what would stand behind it: `"2026-12-26"` without a time. In a time, a missing number is 0, so `\\hr10` is `10:00:00`. Without a year, the text of the group is the date. Without a text there is none |
+| AC-MTA-006 | `{\\info{\\revtim ...}}` sets `metadata.revisionDate` in the same form |
 | AC-MTA-007 | A document with no `{\\info}` group has `metadata == nil` |
 | AC-MTA-008 | Metadata fields are trimmed of leading/trailing whitespace |
+| AC-MTA-009 | Metadata fields are written in the code page of the document. Where a field is there twice, `{\\upr{\\title ?}{\\*\\ud{\\title \\u1055 }}}`, the one in `\\ud` counts |
+| AC-MTA-010 | The text of nested groups in a metadata field belongs to the field: `{\\title A {\\b bold} title}` is `"A bold title"`. A group that begins with `\\*` is left out |
 
 ---
 
@@ -280,10 +296,15 @@
 | AC-TBL-007 | `\\trrh` sets the row height |
 | AC-TBL-008 | Cell widths are converted from twips to points (divide by 20) |
 | AC-TBL-009 | A table produces `RtfBlock.table` in the document body |
+| AC-TBL-010 | Rows are one table until something else follows: a paragraph, a page or section break, a picture or a footnote. Line breaks in the source, `\\pard`, other formats and groups that are left out may stand between two rows. A row with `\\lastrow` is the last one of its table |
+| AC-TBL-011 | A text in front of a row without a `\\par` belongs to the first cell, because the paragraph ends only with its `\\cell` |
+| AC-TBL-012 | The definition of a row (`\\trowd`, `\\cellx`, `\\trrh`) can also stand behind its cells |
+| AC-TBL-013 | A table inside of a cell (`\\itap2`) is text of this cell, with a line for each of its cells (`\\nestcell`). The definitions of its rows do not count for the row around it. `{\\nonesttables ...}` is left out |
+| AC-TBL-014 | A table without its end keeps its texts. A cell without `\\cell` is the last one of its row. A paragraph after a `\\pard` without `\\intbl` is not in the table any more, if the table has marked its other paragraphs with `\\intbl` |
 
 ---
 
-## 17. Parser — Control Symbols in Body Text
+## 17. Parser — Characters and Control Symbols in Body Text
 
 | ID | Expected Behavior |
 |----|-------------------|
@@ -295,7 +316,17 @@
 | AC-SYM-006 | `\\\\` in body text produces a text run containing literal `\` |
 | AC-SYM-007 | `\\'41` in body text produces a text run containing `A` (character from hex byte 0x41) |
 | AC-SYM-008 | Control symbols inside non-body destinations do not produce body text runs |
-| AC-SYM-009 | `\\uN` in body text produces the Unicode character N; a negative N is a signed 16-bit value. A number that stands for no character produces U+FFFD |
+| AC-SYM-009 | `\\uN` in body text produces the Unicode character N; a negative N is a signed 16-bit value. A number that stands for no character, such as half of a pair (AC-SYM-016), leaves the text for old readers behind it, or U+FFFD if there is none. A warning with code `undecodableCharacter` says so |
+| AC-SYM-010 | `\\'hh` is a byte in the code page of the current font, or else of the document. From 0x80 on it is not the character with that number: `{\\rtf1\\ansi\\ansicpg1252 It\\'92s 5 \\'80 \\'96 x}` gives "It’s 5 € – x", and `{\\rtf1\\ansi\\ansicpg1251 \\'cf\\'f0\\'e8}` gives "При" |
+| AC-SYM-011 | The code page of the document is the N of `\\ansicpgN`. If that is missing or 0, it is 1252 for `\\ansi`, 10000 for `\\mac`, 437 for `\\pc`, 850 for `\\pca`, and 1252 without any of them |
+| AC-SYM-012 | The code page of a font comes from its `\\fcharsetN`. If that is missing or 1 (default), it is the N of `\\cpgN`, or else the one of the document. `\\fN` holds for its group, and `\\plain` goes back to the font of `\\deffN`. In front of the first of them the code page of the document counts |
+| AC-SYM-013 | In the code pages 932, 936, 949 and 950 two bytes can make one character. The second may be written as a plain character or a symbol: with 932, `\\'83\\'41`, `\\'83A` and `\\'83\\\\` are "ア", "ア" and "ソ". The run is at the first byte. In 65001 (UTF-8) up to four `\\'hh` make one character |
+| AC-SYM-014 | In a font with `\\fcharset2` each byte, also as a plain character, is a sign and not a letter. For the font Symbol it is a Unicode character: `m` is "μ" and `\\'b7` is "•". For other fonts, such as Wingdings, it is U+F000 + the byte, the place where these fonts have it. `\\uN` and spaces stay as they are |
+| AC-SYM-015 | Behind `\\uN` stands a text for old readers, which is skipped. `\\ucN` gives its length for its group; without one it is 1. Each plain character, `\\'hh`, symbol of AC-SYM-001 to 006 and word of AC-SYM-017 counts as one. A brace and every other word end it, so nothing but text gets lost |
+| AC-SYM-016 | A character beyond U+FFFF is a pair of numbers: `\\u-10179?\\u-8704?` is one run "😀". Between them may stand words and braces, but no text |
+| AC-SYM-017 | These words produce a character: `\\lquote` ‘, `\\rquote` ’, `\\ldblquote` “, `\\rdblquote` ”, `\\endash` –, `\\emdash` —, `\\bullet` •, `\\enspace` U+2002, `\\emspace` U+2003, `\\qmspace` U+2005, `\\zwbo` U+200B, `\\zwnj` U+200C, `\\zwj` U+200D, `\\ltrmark` U+200E, `\\rtlmark` U+200F, `\\zwnbo` U+2060 |
+| AC-SYM-018 | A byte that stands for no character produces U+FFFD and a warning with code `undecodableCharacter`. A code page that is not supported (708 to 711, 720, 1361) counts as missing; one warning with code `unsupportedCodePage` says so if a byte needs it |
+| AC-SYM-019 | AC-SYM-001 to 018 hold in table cells, headers, footers, footnotes and metadata, and in the names of fonts and styles, too |
 
 ---
 
@@ -324,6 +355,7 @@
 | AC-DST-009 | `{\\*\\unknowndest ...}` — unknown destinations prefixed with `\\*` are skipped gracefully with an info diagnostic with code `skippedUnknownDestination` |
 | AC-DST-010 | Destination content does not leak into the document body (except footnotes, which become body blocks) |
 | AC-DST-011 | Destination groups can contain nested sub-groups |
+| AC-DST-012 | The group around a destination that is left out ends with its own `}`: in `{\\rtf1 {\\b a{\\*\\unknowndest x}}b}` only the "a" is bold, and there is no error |
 
 ---
 
@@ -338,7 +370,7 @@
 | AC-REC-005 | Multiple errors in a single document are all collected — the parser does not stop at the first error |
 | AC-REC-006 | A truncated document (e.g., `{\\rtf1 Hello{`) produces partial results with appropriate diagnostics |
 | AC-REC-007 | Malformed font table entries do not prevent parsing of subsequent document content |
-| AC-REC-008 | Malformed color table entries do not prevent parsing of subsequent document content |
+| AC-REC-008 | Malformed color table entries do not prevent parsing of subsequent document content. A group inside of the table does not end it: its colors count like the others, and a group that begins with `\\*` is left out. If no color follows a closing brace, it ends the table; each group that is still open there gives an `unclosedGroup` error |
 
 ---
 
@@ -369,6 +401,8 @@
 | `unresolvedStyleIndex` | warning | `\\s` references index not in stylesheet |
 | `duplicateFontTableEntry` | warning | AC-FNT-008 |
 | `duplicateColorTableEntry` | warning | Same color index defined twice |
+| `undecodableCharacter` | warning | AC-SYM-009, AC-SYM-018 |
+| `unsupportedCodePage` | warning | AC-SYM-018 |
 | `skippedUnknownDestination` | info | AC-DST-009 |
 | `ignoredControlWord` | info | Known but unsupported in current context |
 

@@ -136,10 +136,10 @@ struct YamlBlockTextTests {
     #expect(result.diagnostics.map(\.code) == Array(repeating: YamlDiagnosticCode.unexpectedCharacter.rawValue, count: 5))
   }
 
-  @Test("PR-09: signs that may begin a text if something stands right behind them, and % at the beginning of a line")
+  @Test("PR-09: signs that may begin a text if something stands right behind them, and % at the beginning of a line inside of a document")
   func allowedSigns() {
     #expect(texts("- -[x]\n- -,\n- -x\n- :x\n- ?x\n- x|\n- x, y\n- [-x, -1]") == ["-[x]", "-,", "-x", ":x", "?x", "x|", "x, y", nil])
-    #expect(value("%x") == .scalar("%x", .plain))
+    #expect(value("---\n%x") == .scalar("%x", .plain))
   }
 
   @Test("Example 8.3 of the specification: an empty line that is too long, a line that is indented less, and one less than the number says")

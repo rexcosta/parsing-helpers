@@ -30,13 +30,14 @@
 | TL-06 | `timeline TD` declares a timeline diagram with direction `.topDown` (vertical layout) |
 | TL-07 | Timeline keywords are case-insensitive: `Timeline`, `TIMELINE`, `timeline` are all valid |
 
-### 12.3 Title
+### 12.3 Title and Accessibility
 
 | ID | Criteria |
 |----|----------|
 | TL-08 | `title <text>` sets the diagram title; the text extends from after `title ` to end of line |
 | TL-09 | The title is stored in `TimelineDiagram.title` as a `String?`; if no `title` statement is present, the field is `nil` |
 | TL-10 | Title text may contain special characters including semicolons, hashes, and Unicode |
+| TL-39 | `accTitle: <text>`, `accDescr: <text>` and `accDescr { … }` are read as in the other diagrams (GP-42 to GP-44). The lines between the braces are text, not periods, events or sections. Without a `}` they reach to the end, and an `unclosedBlock` error says so |
 
 ### 12.4 Section Parsing
 
@@ -45,7 +46,7 @@
 | TL-11 | `section <name>` creates a `TimelineSection` with the given name; the name extends from after `section ` to end of line |
 | TL-12 | Section names may not contain colons (`:` is reserved for event delimiters); colons in section names are not parsed |
 | TL-13 | Multiple sections are supported; each `section` statement begins a new section scope |
-| TL-14 | All periods and events following a `section` statement belong to that section until the next `section` or end of input |
+| TL-14 | All periods and events following a `section` statement belong to that section until the next `section` or end of input. A `title`, `accTitle` or `accDescr` between them does not end the section |
 | TL-15 | Section names may contain `<br>` tags for line breaks in rendered output; these are preserved as-is in the AST |
 
 ### 12.5 Period Parsing
@@ -61,9 +62,9 @@
 
 | ID | Criteria |
 |----|----------|
-| TL-20 | Events are delimited by `: ` (colon followed by space) and are associated with the most recently declared period |
+| TL-20 | Events are delimited by `: ` (colon followed by space) and are associated with the most recently declared period. Quotes do not change that: `5.25" disk : 3.5" disk` are two events |
 | TL-21 | Multiple events on the same line as a period: `2004 : Facebook : Google : Twitter` produces period `"2004"` with events `["Facebook", "Google", "Twitter"]` |
-| TL-22 | Continuation events on subsequent lines start with `: `: a line beginning with `: event text` appends the event to the current period |
+| TL-22 | Continuation events on subsequent lines start with `: `: a line beginning with `: event text` appends the event to the current period. It can have several events, as in TL-21 |
 | TL-23 | Events are trimmed of leading and trailing whitespace |
 | TL-24 | Event text may contain `<br>` tags for line breaks; these are preserved as-is in the AST |
 | TL-25 | Event text may contain markdown links: `[text](url)` is preserved as-is |
@@ -76,14 +77,16 @@
 |----|----------|
 | TL-28 | An event line (`: text`) before any period has been declared produces a `syntaxError` diagnostic ("Event has no associated period") |
 | TL-29 | Very long event text (>500 characters) is accepted without truncation; text length limits are a rendering concern |
-| TL-30 | Empty event text (`: ` with nothing after) is **not valid** — the Mermaid jison grammar requires at least one character after `: ` (the event regex uses `+` quantifier). Such a line is treated as unrecognized and produces a `syntaxError` diagnostic |
+| TL-30 | Empty event text (`: ` with nothing after) is **not valid** — the Mermaid jison grammar requires at least one character after `: ` (the event regex uses `+` quantifier). It produces a `syntaxError` diagnostic, also at the end of a line; the period and the other events of the line are kept |
+| TL-41 | A `:` without a space behind it begins no event. Mermaid allows it only inside of an event (TL-26), so elsewhere it produces a `syntaxError` diagnostic: in the name of a period (`12:30 : lunch`, `2004:x`), which keeps it, and at the beginning of a line (`:x`), which is skipped |
+| TL-40 | The time for the events of one period grows with their number, not with its square (PP-02) |
 
 ### 12.7 Comment Handling
 
 | ID | Criteria |
 |----|----------|
 | TL-31 | `%%` begins a line comment (standard Mermaid comment syntax) |
-| TL-32 | `#` at the start of a token position begins a line comment (timeline-specific) |
+| TL-32 | A line that begins with `#` is a comment (timeline-specific), also if a color could begin there, as in `#added later` |
 | TL-33 | `%%{` is a directive opening, not a comment (standard Mermaid behavior) |
 | TL-34 | Comments do not produce AST nodes and are skipped during parsing |
 
@@ -275,3 +278,22 @@ timeline
 
 ---
 
+#### TC-TL-13: Statements inside of a Section
+
+```mermaid
+timeline
+    section Research
+        2020 : Ideation
+        accDescr {
+            From the first idea : to the prototype
+            section by section
+        }
+        2021 : Prototyping
+        title Product Lifecycle
+             : User testing
+```
+
+**Expected AST:** `title: "Product Lifecycle"`, `accessibilityDescription: "From the first idea : to the prototype\nsection by section"`. One section with the periods `"2020"` (1 event) and `"2021"` (2 events).
+**Expected Diagnostics:** None
+
+---

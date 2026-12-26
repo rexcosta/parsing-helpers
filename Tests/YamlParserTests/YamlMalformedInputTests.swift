@@ -51,7 +51,7 @@ struct YamlMalformedInputTests {
 
   @Test("Every input of up to three YAML characters returns")
   func everyShortInput() {
-    let alphabet = "[]{},:-?#&*!|>'\"a \n".map(String.init)
+    let alphabet = "[]{},:-?#&*!|>'\"%a \n".map(String.init)
     var inputs = [""]
     for _ in 1...3 {
       inputs = inputs.flatMap { head in alphabet.map { head + $0 } }

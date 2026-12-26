@@ -1,5 +1,6 @@
 public enum YamlTokenKind: String, Sendable, Equatable, Hashable, Codable {
   // Structure
+  case directive           // %YAML 1.2
   case documentStart       // ---
   case documentEnd         // ...
   case mappingValue        // :

@@ -116,6 +116,19 @@ final class RtfParserTests: XCTestCase {
         XCTAssertFalse(result.ast!.children.isEmpty)
     }
 
+    /// A node for each token of the body, also for the text for old readers behind `\u233`. Tables and headers have only one.
+    func test_astNodesOfTheBody() {
+        let source = "{\\rtf1 a\\'e9\\b\\|\\bin0 {\\info{\\title T}}{\\header h\\i }\\u233\\'e9\\bullet}"
+        let nodes = parser.parse(source).ast?.children ?? []
+        XCTAssertEqual(nodes.map(\.kind), [
+            .controlWord("rtf", 1), .text, .hexByte, .controlWord("b", nil), .controlSymbol("|"), .binaryData, .controlWord("info", nil), .controlWord("header", nil),
+            .controlWord("u", 233), .hexByte, .controlWord("bullet", nil),
+        ])
+        XCTAssertEqual(nodes.map { String($0.range.substring(from: source)) }, [
+            "\\rtf1 ", "a", "\\'e9", "\\b", "\\|", "\\bin0 ", "\\info", "\\header ", "\\u233", "\\'e9", "\\bullet",
+        ])
+    }
+
     // MARK: - Task 9: Font Table Parsing
 
     func test_fontTableParsing() {

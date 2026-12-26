@@ -25,6 +25,62 @@ public struct TimelineParser: Sendable {
   }
 }
 
+// MARK: - Internal Types
+
+/// A section while it is read. Its periods and events are added in place, because a copy for each one takes too long.
+private struct OpenSection {
+  /// `nil` for the periods in front of the first `section`.
+  let name: String?
+  /// The range of the `section` keyword, or of the first period if there is none.
+  let start: SourceRange
+  var periods: [OpenPeriod] = []
+
+  var section: TimelineSection {
+    let end = periods.last?.range ?? start
+    return TimelineSection(
+      name: name ?? "",
+      periods: periods.map { TimelinePeriod(name: $0.name, events: $0.events, range: $0.range) },
+      range: SourceRange(start: start.start, end: end.end)
+    )
+  }
+}
+
+private struct OpenPeriod {
+  let name: String
+  private(set) var events: [TimelineEvent]
+  private(set) var range: SourceRange
+
+  mutating func append(_ event: TimelineEvent) {
+    events.append(event)
+    range = SourceRange(start: range.start, end: event.range.end)
+  }
+}
+
+private extension MermaidToken {
+  /// The lexer makes one token of `"a : b"`, but in a timeline a `"` is a sign like any other. So its colons become tokens again.
+  var withoutString: [MermaidToken] {
+    switch kind {
+    case .stringLiteral, .markdownStringLiteral: break
+    default: return [self]
+    }
+    guard lexeme.contains(":") else { return [self] }
+    var tokens: [MermaidToken] = []
+    var start = range.start
+    var rest = lexeme.unicodeScalars[...]
+    while let first = rest.first {
+      let isBlank = first.properties.isWhitespace
+      let part = first == ":" ? rest.prefix(1) : rest.prefix { $0 != ":" && $0.properties.isWhitespace == isBlank }
+      let text = String(part)
+      let end = SourcePosition(offset: start.offset + text.utf8.count, line: start.line, column: start.column + part.count)
+      let kind: MermaidTokenKind = first == ":" ? .colon : isBlank ? .whitespace(text) : .identifier(text)
+      tokens.append(MermaidToken(kind: kind, lexeme: text, range: SourceRange(start: start, end: end)))
+      start = end
+      rest = rest[part.endIndex...]
+    }
+    return tokens
+  }
+}
+
 // MARK: - Internal Parser State
 
 private struct TimelineParserState {
@@ -36,6 +92,12 @@ private struct TimelineParserState {
   /// The parsed direction for the timeline.
   var direction: TimelineDirection = .leftToRight
 
+  /// The title of the timeline.
+  var title: String?
+
+  /// The sections up to here. Periods and events belong to the last one.
+  var sections: [OpenSection] = []
+
   /// Accessibility title.
   var accessibilityTitle: String?
 
@@ -43,7 +105,7 @@ private struct TimelineParserState {
   var accessibilityDescription: String?
 
   init(tokens: [MermaidToken], source: String) {
-    self.tokens = tokens.endingWithEOF
+    self.tokens = tokens.endingWithEOF.flatMap(\.withoutString)
     self.source = source
   }
 
@@ -176,29 +238,7 @@ private struct TimelineParserState {
     }
     if case .newline = current.kind { advance() }
 
-    // Parse body
-    var title: String?
-    var sections: [TimelineSection] = []
-    var implicitPeriods: [TimelinePeriod] = []
-    var implicitSectionStart: SourceRange?
-
-    parseBody(
-      title: &title,
-      sections: &sections,
-      implicitPeriods: &implicitPeriods,
-      implicitSectionStart: &implicitSectionStart
-    )
-
-    // If there are implicit periods (no section declared), wrap them in a default section
-    if !implicitPeriods.isEmpty {
-      let sectionStart = implicitSectionStart ?? startRange
-      let sectionEnd = implicitPeriods.last?.range ?? sectionStart
-      let sectionRange = SourceRange(start: sectionStart.start, end: sectionEnd.end)
-      sections.insert(
-        TimelineSection(name: "", periods: implicitPeriods, range: sectionRange),
-        at: 0
-      )
-    }
+    parseBody()
 
     let endRange = position > 0 ? tokens[position - 1].range : startRange
     let diagramRange = SourceRange(start: startRange.start, end: endRange.end)
@@ -206,7 +246,7 @@ private struct TimelineParserState {
     return TimelineDiagram(
       direction: direction,
       title: title,
-      sections: sections,
+      sections: sections.map(\.section),
       range: diagramRange,
       accessibilityTitle: accessibilityTitle,
       accessibilityDescription: accessibilityDescription
@@ -234,260 +274,132 @@ private struct TimelineParserState {
 
   // MARK: - Body Parsing
 
-  mutating func parseBody(
-    title: inout String?,
-    sections: inout [TimelineSection],
-    implicitPeriods: inout [TimelinePeriod],
-    implicitSectionStart: inout SourceRange?
-  ) {
-    // Track whether any period has been declared (for event-before-period detection).
-    var currentPeriodExists = false
-
+  mutating func parseBody() {
     while !isAtEnd {
       skipTriviaAndNewlines()
       if isAtEnd { break }
 
-      // Handle # comments (TL-32): `#` at the start of a token position begins a line comment
-      if case .hash = current.kind {
-        skipToEndOfLine()
-        continue
-      }
-
       switch current.kind {
+      case .hash, .colorLiteral:
+        // A line that begins with `#` is a comment (TL-32). The lexer takes the beginning of `#added later` for a color.
+        skipToEndOfLine()
       case .kwTitle:
-        let titleStartRange = current.range
-        advance() // consume 'title'
-        skipTrivia()
-        // Optional colon after title
-        if case .colon = current.kind { advance() }
-        let (text, _) = consumeRestOfLine()
-        if !text.isEmpty {
-          title = text
-        } else {
-          diagnostics.append(.warning(
-            "Empty title",
-            at: titleStartRange,
-            code: MermaidDiagnosticCode.syntaxError.rawValue
-          ))
-        }
-
-      case .kwAccTitle:
-        parseAccTitle()
-
-      case .kwAccDescr:
-        parseAccDescr()
-
-      case .kwAccDescrMultiline:
-        parseAccDescrMultiline()
-
+        parseTitle()
+      case .kwAccTitle, .kwAccDescr:
+        parseAccessibility()
       case .kwSection:
-        let section = parseSection()
-        sections.append(section)
-        // After a section, periods within it are tracked by parseSection itself
-        currentPeriodExists = !section.periods.isEmpty
-
+        parseSection()
       case .colon:
-        // Continuation event line (`: text`) — check if we have a period
-        if !currentPeriodExists && implicitPeriods.isEmpty {
-          // TL-28: Event before any period
-          diagnostics.append(.error(
-            "Event has no associated period",
-            at: current.range,
-            code: MermaidDiagnosticCode.syntaxError.rawValue
-          ))
-          skipToEndOfLine()
-        } else {
-          // This is a continuation event — append to the last period in the
-          // most recent context (implicit periods or last section)
-          let evStart = current.range
-          advance() // consume colon
-          skipTrivia()
-          let (evText, evRange) = consumeRestOfLine()
-          if evText.isEmpty {
-            // TL-30: Empty event text
-            diagnostics.append(.error(
-              "Empty event text is not valid",
-              at: evStart,
-              code: MermaidDiagnosticCode.syntaxError.rawValue
-            ))
-          } else {
-            let combinedRange = SourceRange(start: evStart.start, end: evRange.end)
-            let event = TimelineEvent(text: evText, range: combinedRange)
-            if !sections.isEmpty {
-              appendEventToLastPeriod(in: &sections[sections.count - 1], event: event)
-            } else if !implicitPeriods.isEmpty {
-              appendEventToPeriod(&implicitPeriods[implicitPeriods.count - 1], event: event)
-            }
-          }
-        }
-
+        parseContinuationEvents()
       default:
-        // Try to parse as a period (text followed by optional colon + events)
-        if let period = tryParsePeriod() {
-          if implicitSectionStart == nil {
-            implicitSectionStart = period.range
-          }
-          implicitPeriods.append(period)
-          currentPeriodExists = true
-        } else {
-          // Unrecognized line — skip with error (TL-37)
-          diagnostics.append(.error(
-            "Unrecognized timeline content",
-            at: current.range,
-            code: MermaidDiagnosticCode.syntaxError.rawValue
-          ))
-          skipToEndOfLine()
-        }
+        parsePeriodLine()
       }
     }
   }
 
-  // MARK: - Accessibility Parsing
-
-  mutating func parseAccTitle() {
-    advance() // consume 'accTitle'
+  mutating func parseTitle() {
+    let titleStartRange = current.range
+    advance() // consume 'title'
     skipTrivia()
+    // Optional colon after title
     if case .colon = current.kind { advance() }
-    skipTrivia()
-    var title = ""
-    while !isAtEnd {
-      if case .newline = current.kind { break }
-      if current.isEOF { break }
-      title += current.lexeme
-      advance()
+    let (text, _) = consumeRestOfLine()
+    if !text.isEmpty {
+      title = text
+    } else {
+      diagnostics.append(.warning(
+        "Empty title",
+        at: titleStartRange,
+        code: MermaidDiagnosticCode.syntaxError.rawValue
+      ))
     }
-    accessibilityTitle = title.trimmingCharacters(in: .whitespaces)
   }
 
-  mutating func parseAccDescr() {
-    advance() // consume 'accDescr'
-    skipTrivia()
-    if case .colon = current.kind { advance() }
-    skipTrivia()
-    var descr = ""
-    while !isAtEnd {
-      if case .newline = current.kind { break }
-      if current.isEOF { break }
-      descr += current.lexeme
-      advance()
+  /// `accTitle: text`, `accDescr: text` or `accDescr { lines }`. The colon may be missing.
+  mutating func parseAccessibility() {
+    let isTitle = current.kind == .kwAccTitle
+    let text: String
+    if let (statement, end) = tokens[position...].accessibilityStatement(&diagnostics) {
+      text = statement
+      position = end
+    } else {
+      advance() // consume the keyword
+      text = consumeRestOfLine().0
     }
-    accessibilityDescription = descr.trimmingCharacters(in: .whitespaces)
-  }
-
-  mutating func parseAccDescrMultiline() {
-    advance() // consume 'accDescr {'
-    var descr = ""
-    while !isAtEnd {
-      if case .braceClose = current.kind {
-        advance()
-        break
-      }
-      if current.isEOF { break }
-      descr += current.lexeme
-      advance()
+    if isTitle {
+      accessibilityTitle = text
+    } else {
+      accessibilityDescription = text
     }
-    accessibilityDescription = descr.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   // MARK: - Section Parsing
 
-  mutating func parseSection() -> TimelineSection {
+  mutating func parseSection() {
     let startRange = current.range
     advance() // consume 'section'
     skipTrivia()
     let (sectionName, _) = consumeRestOfLine()
+    sections.append(OpenSection(name: sectionName, start: startRange))
+  }
 
-    var periods: [TimelinePeriod] = []
-
-    // Parse periods until we hit another section, title, or EOF
-    while !isAtEnd {
-      skipTriviaAndNewlines()
-      if isAtEnd { break }
-
-      // Handle # comments in sections
-      if case .hash = current.kind {
-        skipToEndOfLine()
-        continue
-      }
-
-      // Stop at next section, title, or accessibility keywords
-      switch current.kind {
-      case .kwSection, .kwTitle, .kwAccTitle, .kwAccDescr, .kwAccDescrMultiline:
-        let endRange = periods.last?.range ?? startRange
-        let sectionRange = SourceRange(start: startRange.start, end: endRange.end)
-        return TimelineSection(name: sectionName, periods: periods, range: sectionRange)
-      case .colon:
-        // Continuation event line: `: EventText`
-        if periods.isEmpty {
-          // TL-28: Event before any period in this section
-          diagnostics.append(.error(
-            "Event has no associated period",
-            at: current.range,
-            code: MermaidDiagnosticCode.syntaxError.rawValue
-          ))
-          skipToEndOfLine()
-        } else {
-          let evStart = current.range
-          advance() // consume colon
-          skipTrivia()
-          let (evText, evRange) = consumeRestOfLine()
-          if evText.isEmpty {
-            // TL-30: Empty event text
-            diagnostics.append(.error(
-              "Empty event text is not valid",
-              at: evStart,
-              code: MermaidDiagnosticCode.syntaxError.rawValue
-            ))
-          } else {
-            let combinedRange = SourceRange(start: evStart.start, end: evRange.end)
-            let event = TimelineEvent(text: evText, range: combinedRange)
-            appendEventToPeriod(&periods[periods.count - 1], event: event)
-          }
-        }
-      default:
-        // Try to parse as a period
-        if let period = tryParsePeriod() {
-          periods.append(period)
-        } else {
-          // Unrecognized line — skip with error (TL-37)
-          diagnostics.append(.error(
-            "Unrecognized timeline content in section",
-            at: current.range,
-            code: MermaidDiagnosticCode.syntaxError.rawValue
-          ))
-          skipToEndOfLine()
-        }
-      }
+  /// A line `: EventText : EventText2`. The events belong to the last period of the section.
+  mutating func parseContinuationEvents() {
+    guard isAtEvent else {
+      // TL-41: No event begins here
+      diagnostics.append(.error(
+        "An event begins with ': '",
+        at: current.range,
+        code: MermaidDiagnosticCode.syntaxError.rawValue
+      ))
+      return skipToEndOfLine()
     }
-
-    let endRange = periods.last?.range ?? startRange
-    let sectionRange = SourceRange(start: startRange.start, end: endRange.end)
-    return TimelineSection(name: sectionName, periods: periods, range: sectionRange)
+    guard let lastPeriod = sections.last?.periods.indices.last else {
+      // TL-28: Event before any period
+      diagnostics.append(.error(
+        "Event has no associated period",
+        at: current.range,
+        code: MermaidDiagnosticCode.syntaxError.rawValue
+      ))
+      return skipToEndOfLine()
+    }
+    for event in parseEvents(rangeWithColon: true) {
+      sections[sections.count - 1].periods[lastPeriod].append(event)
+    }
   }
 
   // MARK: - Period Parsing
 
+  /// Adds the period of a line to the section. The first one without a `section` in front of it opens one without a name.
+  mutating func parsePeriodLine() {
+    if let period = tryParsePeriod() {
+      if sections.isEmpty { sections.append(OpenSection(name: nil, start: period.range)) }
+      sections[sections.count - 1].periods.append(period)
+    } else {
+      // Unrecognized line — skip with error (TL-37)
+      diagnostics.append(.error(
+        sections.last?.name == nil ? "Unrecognized timeline content" : "Unrecognized timeline content in section",
+        at: current.range,
+        code: MermaidDiagnosticCode.syntaxError.rawValue
+      ))
+      skipToEndOfLine()
+    }
+  }
+
   /// Try to parse a period line: `PeriodName : EventText : EventText2`
   /// A period line is any non-keyword text potentially followed by `:` and events.
   /// Multiple events on the same line are split by ` : ` (colon with surrounding context).
-  mutating func tryParsePeriod() -> TimelinePeriod? {
+  mutating func tryParsePeriod() -> OpenPeriod? {
     let startRange = current.range
     let savedPosition = position
 
-    // Collect the period name (text before colon or end of line)
+    // Collect the period name (text before the first event or end of line)
     var nameParts: [String] = []
-    var foundColon = false
     var endRange = startRange
+    var colon: SourceRange?
 
-    while !isAtEnd {
-      if case .newline = current.kind { break }
-      if current.isEOF { break }
-      if case .colon = current.kind {
-        foundColon = true
-        endRange = current.range
-        advance() // consume colon
-        break
-      }
+    while !isAtEnd && current.kind != .newline && !isAtEvent {
+      if case .colon = current.kind { colon = colon ?? current.range }
       nameParts.append(current.lexeme)
       endRange = current.range
       advance()
@@ -500,99 +412,61 @@ private struct TimelineParserState {
       position = savedPosition
       return nil
     }
-
-    var events: [TimelineEvent] = []
-
-    if foundColon {
-      // Parse events on same line — split by colon (TL-21)
-      // e.g. `2004 : Facebook : Google : LinkedIn`
-      // After consuming the first colon above, we parse the rest of the line
-      // splitting at each colon to get individual events.
-      parseEventsOnLine(&events)
+    if let colon {
+      // TL-41: `12:30 : lunch` or `2004:x`
+      diagnostics.append(.error(
+        "A period name cannot contain ':'; an event begins with ': '",
+        at: colon,
+        code: MermaidDiagnosticCode.syntaxError.rawValue
+      ))
     }
 
-    // No longer greedily consume subsequent lines here; continuation events
-    // (`: text` lines) are handled by the body/section parser which appends
-    // them to the last period.
+    // Continuation events (`: text` lines) are handled by `parseContinuationEvents`.
+    if isAtEvent { endRange = current.range }
+    let events = parseEvents(rangeWithColon: false)
 
     let periodEnd = events.last?.range ?? endRange
     let periodRange = SourceRange(start: startRange.start, end: periodEnd.end)
-    return TimelinePeriod(name: periodName, events: events, range: periodRange)
+    return OpenPeriod(name: periodName, events: events, range: periodRange)
   }
 
-  /// Parse the remaining tokens on the current line as colon-delimited events.
-  /// Called after the first colon of a period line has been consumed.
-  /// `2004 : Facebook : Google` — after consuming `2004 :`, this parses `Facebook : Google`
-  /// producing events ["Facebook", "Google"].
-  mutating func parseEventsOnLine(_ events: inout [TimelineEvent]) {
-    skipTrivia()
+  // MARK: - Event Parsing
 
-    // Accumulate tokens for the current event
-    var eventParts: [String] = []
-    var eventStartRange = current.range
-    var eventEndRange = current.range
+  /// Whether an event begins here: a colon with a blank or the end of the line behind it. Any other colon is text (TL-26).
+  var isAtEvent: Bool {
+    guard case .colon = current.kind, position + 1 < tokens.count else { return false }
+    return tokens[position + 1].lexeme.first?.isWhitespace ?? true
+  }
 
-    while !isAtEnd {
-      if case .newline = current.kind { break }
-      if current.isEOF { break }
+  /// Reads the events from here to the end of the line: `: Facebook : Google` gives `Facebook` and `Google` (TL-21).
+  mutating func parseEvents(rangeWithColon: Bool) -> [TimelineEvent] {
+    var events: [TimelineEvent] = []
+    while isAtEvent {
+      let colon = current.range
+      advance() // consume colon
+      skipTrivia()
 
-      if case .colon = current.kind {
-        // Flush the current event
-        let eventText = eventParts.joined().trimmingCharacters(in: .whitespaces)
-        if !eventText.isEmpty {
-          let evRange = SourceRange(start: eventStartRange.start, end: eventEndRange.end)
-          events.append(TimelineEvent(text: eventText, range: evRange))
-        } else {
-          // TL-30: Empty event text
-          diagnostics.append(.error(
-            "Empty event text is not valid",
-            at: current.range,
-            code: MermaidDiagnosticCode.syntaxError.rawValue
-          ))
-        }
-        advance() // consume colon
-        skipTrivia()
-        eventParts = []
-        eventStartRange = current.range
-        eventEndRange = current.range
-        continue
+      let textStart = current.range.start
+      var parts: [String] = []
+      var end = textStart
+      while !isAtEnd && current.kind != .newline && !isAtEvent {
+        parts.append(current.lexeme)
+        end = current.range.end
+        advance()
       }
 
-      eventParts.append(current.lexeme)
-      eventEndRange = current.range
-      advance()
+      let text = parts.joined().trimmingCharacters(in: .whitespaces)
+      if text.isEmpty {
+        // TL-30: Empty event text
+        diagnostics.append(.error(
+          "Empty event text is not valid",
+          at: isAtEvent ? current.range : colon,
+          code: MermaidDiagnosticCode.syntaxError.rawValue
+        ))
+      } else {
+        events.append(TimelineEvent(text: text, range: SourceRange(start: rangeWithColon ? colon.start : textStart, end: end)))
+      }
     }
-
-    // Flush the last event
-    let eventText = eventParts.joined().trimmingCharacters(in: .whitespaces)
-    if !eventText.isEmpty {
-      let evRange = SourceRange(start: eventStartRange.start, end: eventEndRange.end)
-      events.append(TimelineEvent(text: eventText, range: evRange))
-    }
-    // Note: trailing colon with nothing after (`: `) is already handled above
-    // as an empty event — diagnosed at flush time.
-  }
-
-  // MARK: - Helpers
-
-  /// Append an event to the last period in a section (mutating the section's periods array).
-  mutating func appendEventToLastPeriod(in section: inout TimelineSection, event: TimelineEvent) {
-    guard !section.periods.isEmpty else { return }
-    var periods = section.periods
-    var lastPeriod = periods[periods.count - 1]
-    var events = lastPeriod.events
-    events.append(event)
-    let newRange = SourceRange(start: lastPeriod.range.start, end: event.range.end)
-    lastPeriod = TimelinePeriod(name: lastPeriod.name, events: events, range: newRange)
-    periods[periods.count - 1] = lastPeriod
-    section = TimelineSection(name: section.name, periods: periods, range: section.range)
-  }
-
-  /// Append an event to a period (mutating).
-  mutating func appendEventToPeriod(_ period: inout TimelinePeriod, event: TimelineEvent) {
-    var events = period.events
-    events.append(event)
-    let newRange = SourceRange(start: period.range.start, end: event.range.end)
-    period = TimelinePeriod(name: period.name, events: events, range: newRange)
+    return events
   }
 }

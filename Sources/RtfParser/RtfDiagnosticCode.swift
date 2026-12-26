@@ -17,6 +17,8 @@ public enum RtfDiagnosticCode: String, Sendable, Equatable, Codable {
     case unresolvedStyleIndex
     case duplicateFontTableEntry
     case duplicateColorTableEntry
+    case undecodableCharacter
+    case unsupportedCodePage
 
     // Info
     case skippedUnknownDestination

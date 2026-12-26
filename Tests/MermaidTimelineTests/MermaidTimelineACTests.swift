@@ -2,6 +2,7 @@ import XCTest
 import MermaidCore
 import MermaidTimeline
 import ParserCore
+import ParserTestUtilities
 
 // MARK: - AC-Traced Tests for Mermaid Timeline Parser
 // Acceptance criteria from: AcceptanceCriteria/mermaid-timeline-acceptance-criteria.md
@@ -670,5 +671,224 @@ final class MermaidTimelineACTests: XCTestCase {
         XCTAssertEqual(diagram?.sections[0].name, "2023 Q1 <br> Release", "TC-TL-12: <br> preserved in section name")
         XCTAssertEqual(diagram?.sections[0].periods.count, 1)
         XCTAssertEqual(diagram?.sections[0].periods[0].events.count, 1)
+    }
+
+    /// TC-TL-13: Statements inside of a section
+    func test_TC_TL13_statementsInsideOfASection() {
+        let (diagram, diag) = parse("""
+        timeline
+            section Research
+                2020 : Ideation
+                accDescr {
+                    From the first idea : to the prototype
+                    section by section
+                }
+                2021 : Prototyping
+                title Product Lifecycle
+                     : User testing
+        """)
+        XCTAssertTrue(diag.isEmpty)
+        XCTAssertEqual(diagram?.title, "Product Lifecycle")
+        XCTAssertEqual(diagram?.accessibilityDescription, "From the first idea : to the prototype\nsection by section")
+        XCTAssertEqual(outline(diagram), ["Research[2020: Ideation; 2021: Prototyping, User testing]"])
+    }
+
+    // MARK: - Statements Between Periods (TL-14, TL-39, TL-40)
+
+    /// The sections with their periods and events, such as `A[2020: x, y; 2021]`.
+    private func outline(_ diagram: TimelineDiagram?) -> [String] {
+        (diagram?.sections ?? []).map { section in
+            section.name + "[" + section.periods.map { period in
+                period.events.isEmpty ? period.name : period.name + ": " + period.events.map(\.text).joined(separator: ", ")
+            }.joined(separator: "; ") + "]"
+        }
+    }
+
+    /// TL-39: The lines of an `accDescr { … }` are the description, not periods.
+    func test_TL39_descriptionInBraces() {
+        for (statement, text) in [
+            ("accDescr {\n  one : two\n\n  section three\n}", "one : two\nsection three"), ("accDescr { one }", "one"), ("accDescr{\n}", ""),
+            ("accDescr {\n  title x\n  : y\n  }", "title x\n: y")
+        ] {
+            for source in ["timeline\n\(statement)\n2024 : event", "timeline\nsection A\n\(statement)\n2024 : event"] {
+                let (diagram, diag) = parse(source)
+                XCTAssertTrue(diag.isEmpty, "TL-39: \(diag)")
+                XCTAssertEqual(diagram?.accessibilityDescription, text)
+                XCTAssertNil(diagram?.title)
+                XCTAssertEqual(outline(diagram), [(source.contains("section A") ? "A" : "") + "[2024: event]"])
+            }
+        }
+    }
+
+    /// TL-39: Without a `}` the description reaches to the end, and an error says so.
+    func test_TL39_descriptionWithoutEnd() {
+        let (diagram, diag) = parse("timeline\n2023 : a\naccDescr {\none\n2024 : b")
+        XCTAssertEqual(diagram?.accessibilityDescription, "one\n2024 : b")
+        XCTAssertEqual(outline(diagram), ["[2023: a]"])
+        XCTAssertEqual(diag.errors.map(\.code), [MermaidDiagnosticCode.unclosedBlock.rawValue])
+    }
+
+    /// TL-14: A title and the accessibility statements do not end a section.
+    func test_TL14_statementsInsideOfASection() {
+        for statement in ["title T", "accTitle: T", "accDescr: D", "accDescr {\nD\n}"] {
+            let source = "timeline\n0 : z\nsection A\n\(statement)\n1 : a\n\(statement)\n: b\n2 : c\nsection B\n\(statement)\n3 : d"
+            let (diagram, diag) = parse(source)
+            XCTAssertTrue(diag.isEmpty, "TL-14: \(statement): \(diag)")
+            XCTAssertEqual(outline(diagram), ["[0: z]", "A[1: a, b; 2: c]", "B[3: d]"], statement)
+            // The range of a section reaches from its name to its last event
+            let ranges = (diagram?.sections ?? []).map { String(source.utf8.dropFirst($0.range.start.offset).prefix($0.range.end.offset - $0.range.start.offset))! }
+            XCTAssertEqual(ranges.map { String($0.prefix(9)) }, ["0 : z", "section A", "section B"])
+            XCTAssertEqual(ranges.map { String($0.suffix(5)) }, ["0 : z", "2 : c", "3 : d"])
+        }
+    }
+
+    /// TL-28: Neither does a title take over the event of an earlier section.
+    func test_TL28_eventBehindATitle() {
+        let (diagram, diag) = parse("timeline\n1 : a\nsection A\ntitle T\n: lost")
+        XCTAssertEqual(outline(diagram), ["[1: a]", "A[]"])
+        XCTAssertEqual(diag.errors.map(\.message), ["Event has no associated period"])
+    }
+
+    /// TL-40: The time for many events of one period grows with their number, not with its square.
+    func test_TL40_manyEvents() {
+        let count = 30_000
+        for head in ["timeline\n2024 : a\n", "timeline\nsection A\n2024 : a\n"] {
+            let source = head + String(repeating: ": b\n", count: count)
+            let tokens = lexer.tokenize(source)
+            var events = 0
+            let time = computingTime { events = parser.parse(tokens: tokens, source: source).0?.sections[0].periods[0].events.count ?? 0 }
+            XCTAssertEqual(events, count + 1)
+            XCTAssertLessThan(time, .seconds(2))
+        }
+    }
+
+    // MARK: - What Stands Alone in Its Line (TL-09, TL-16, TL-32, TL-37)
+
+    /// TL-16: Without an event, a period ends with its name or its colon, and not with the line.
+    func test_TL16_rangeOfAPeriodWithoutEvents() {
+        for (lines, length) in [("2020", 4), ("2020\n2021 : a", 4), ("2020:", 5), ("2020:\n2021 : a", 5)] {
+            let period = parse("timeline\n\(lines)").0?.sections.first?.periods.first
+            XCTAssertEqual(period?.name, "2020", lines)
+            XCTAssertEqual(period?.range.end, SourcePosition(offset: 9 + length, line: 1, column: length), lines)
+        }
+    }
+
+    /// TL-09: A `title` without a text sets none.
+    func test_TL09_titleWithoutText() {
+        let (diagram, diag) = parse("timeline\ntitle\n2020 : a")
+        XCTAssertNotNil(diagram)
+        XCTAssertNil(diagram?.title)
+        XCTAssertEqual(diag.map(\.message), ["Empty title"])
+        XCTAssertEqual(diag.map(\.range.start), [SourcePosition(offset: 9, line: 1, column: 0)])
+        XCTAssertEqual(outline(diagram), ["[2020: a]"])
+    }
+
+    /// TL-32: A line that begins with `#` is a comment.
+    func test_TL32_hashComment() {
+        let (diagram, diag) = parse("timeline\n# a : b\n2020 : c #1\n#added later : d\n  #2\n: e\n#")
+        XCTAssertEqual(outline(diagram), ["[2020: c #1, e]"])
+        XCTAssertTrue(diag.isEmpty)
+    }
+
+    /// TL-37: A no-break space alone is no name for a period. The next line is read again.
+    func test_TL37_lineWithoutAName() {
+        let (diagram, diag) = parse("timeline\n\u{A0}\nsection A\n\u{A0}\n2020 : a")
+        XCTAssertEqual(outline(diagram), ["A[2020: a]"])
+        XCTAssertEqual(diag.map(\.message), ["Unrecognized timeline content", "Unrecognized timeline content in section"])
+        XCTAssertEqual(diag.map(\.range.start.line), [1, 3])
+    }
+
+    // MARK: - Colons (TL-20 to TL-26, TL-30, TL-41)
+
+    /// TL-25, TL-26: Only a colon with a blank behind it divides events.
+    func test_TL26_colonsInEvents() {
+        for (line, expected) in [
+            ("2004 : see http://a.b", "2004: see http://a.b"),
+            ("2004 : [event](http://example.com/a:b) : c", "2004: [event](http://example.com/a:b), c"),
+            ("2002 : x::y : z: w", "2002: x::y, z, w"), // from the tests of Mermaid
+            ("2002 : a:b : c::d", "2002: a:b, c::d"),
+            ("2002 : 10:30:45\t:\tb", "2002: 10:30:45, b"),
+            ("2002 : a :b : c", "2002: a :b, c"),
+            ("2002 : :a", "2002: :a"),
+            ("2002: a", "2002: a"),
+            ("2002 :\u{A0}a", "2002: a"), // a no-break space
+        ] {
+            let (diagram, diag) = parse("timeline\n\(line)")
+            XCTAssertEqual(outline(diagram), ["[\(expected)]"], line)
+            XCTAssertEqual(diag.map(\.message), [], line)
+        }
+    }
+
+    /// TL-20: A `"` is a sign like any other. It does not keep a colon from beginning an event.
+    func test_TL20_quotes() {
+        for (line, expected) in [
+            ("1981 : 5.25\" é disk : 3.5\" disk", "1981: 5.25\" é disk, 3.5\" disk"),
+            ("12\" record : released", "12\" record: released"),
+            ("\"2004 : a\" : \"b : c:d\"", "\"2004: a\", \"b, c:d\""),
+            ("2004 : \"a b\" : \"http://x.y\"", "2004: \"a b\", \"http://x.y\""),
+            ("2004 : \"`a : b`\"", "2004: \"`a, b`\""),
+            ("\"2004: a: b\"", "\"2004: a, b\""),
+        ] {
+            let source = "timeline\n\(line)"
+            let (diagram, diag) = parse(source)
+            XCTAssertEqual(outline(diagram), ["[\(expected)]"], line)
+            XCTAssertTrue(diag.isEmpty, line)
+            for event in diagram?.sections[0].periods[0].events ?? [] {
+                let text = String(source.utf8.dropFirst(event.range.start.offset).prefix(event.range.end.offset - event.range.start.offset))!
+                XCTAssertEqual(text.trimmingCharacters(in: .whitespaces), event.text, line)
+                XCTAssertNotEqual(text.first, " ", line)
+                let before = String(source.utf8.dropFirst(9).prefix(event.range.start.offset - 9))!
+                XCTAssertEqual(event.range.start.column, before.unicodeScalars.count, line)
+            }
+        }
+        XCTAssertEqual(parse("timeline\ntitle a \"b : c\"\nsection \"d : e\"").0?.title, "a \"b : c\"")
+        XCTAssertEqual(outline(parse("timeline\ntitle a \"b : c\"\nsection \"d : e\"").0), ["\"d : e\"[]"])
+    }
+
+    /// TL-22: A line that begins with an event can have more of them.
+    func test_TL22_severalEventsInALine() {
+        let (diagram, diag) = parse("timeline\n2004 : a\n     : b : http://x.y : c\n     : d")
+        XCTAssertEqual(outline(diagram), ["[2004: a, b, http://x.y, c, d]"])
+        XCTAssertTrue(diag.isEmpty)
+        let period = diagram?.sections[0].periods[0]
+        // On such a line, the range of an event begins with its colon.
+        XCTAssertEqual(period?.events.map(\.range.start.column), [7, 5, 9, 22, 5])
+        XCTAssertEqual(period?.range.end, period?.events.last?.range.end)
+    }
+
+    /// TL-41: A colon without a blank behind it begins no event, and only an event can contain it.
+    func test_TL41_colonsWithoutABlank() {
+        for (line, expected, column) in [
+            ("12:30 : lunch", "12:30: lunch", 2),
+            ("12:30:15 : lunch : http://a.b", "12:30:15: lunch, http://a.b", 2),
+            ("2004:x", "2004:x", 4),
+            ("2004 :x", "2004 :x", 5),
+            ("a::b", "a::b", 1),
+        ] {
+            let (diagram, diag) = parse("timeline\n\(line)\n2005 : a")
+            XCTAssertEqual(outline(diagram), ["[\(expected); 2005: a]"], line)
+            XCTAssertEqual(diag.errors.map(\.message), ["A period name cannot contain ':'; an event begins with ': '"], line)
+            XCTAssertEqual(diag.errors.map(\.code), [MermaidDiagnosticCode.syntaxError.rawValue], line)
+            XCTAssertEqual(diag.errors.first?.range.start.column, column, line)
+        }
+        let (diagram, diag) = parse("timeline\n2004 : a\n  :b : c\n  : d")
+        XCTAssertEqual(outline(diagram), ["[2004: a, d]"])
+        XCTAssertEqual(diag.errors.map(\.message), ["An event begins with ': '"])
+        XCTAssertEqual(diag.errors.first?.range.start, SourcePosition(offset: 20, line: 2, column: 2))
+    }
+
+    /// TL-30: An event without a text is an error, also at the end of a line.
+    func test_TL30_eventsWithoutText() {
+        for (line, expected, column) in [
+            ("2002 :", "2002: b", 5), ("2002 : ", "2002: b", 5), ("2002 : a : ", "2002: a, b", 9), ("2002 : : a", "2002: a, b", 7), ("2002 : a:", "2002: a, b", 8),
+        ] {
+            let (diagram, diag) = parse("timeline\n\(line)\n: b")
+            XCTAssertEqual(outline(diagram), ["[\(expected)]"], line)
+            XCTAssertEqual(diag.errors.map(\.message), ["Empty event text is not valid"], line)
+            XCTAssertEqual(diag.errors.first?.range.start.column, column, line)
+        }
+        let (diagram, diag) = parse("timeline\n2002\n:\n: a : : b")
+        XCTAssertEqual(outline(diagram), ["[2002: a, b]"])
+        XCTAssertEqual(diag.errors.map(\.range.start), [SourcePosition(offset: 14, line: 2, column: 0), SourcePosition(offset: 22, line: 3, column: 6)])
     }
 }
