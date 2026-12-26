@@ -8,10 +8,13 @@ Multi-format parser package with diagram layout and rendering. Zero external dep
 2. **Format parsers** — JSON, CSV, XML, YAML, SQL, Markdown, DBML, RTF. Each depends only on ParserCore.
 3. **Mermaid** — MermaidCore (shared lexer, tokens, result, all diagram models), eight diagram modules (Flowchart, Sequence, Class, State, ER, Gitgraph, Timeline, Gantt), and MermaidParser, which detects the diagram type and dispatches.
 4. **LayoutEngine** — graph layout (layered, stress, force, MRTree). No parser dependency.
-5. **DiagramRenderer** — draws a `LayoutResult` to a SwiftUI `Canvas`. Depends on LayoutEngine.
-6. **MermaidRenderer** — a Mermaid text as a picture. Turns the model of `MermaidParser` into a `LayoutGraph`, or lays it out itself (sequence diagrams), and hands the result to DiagramRenderer. The only module that knows both the parsers and the drawing.
+5. **DiagramRenderer** — draws a `LayoutResult` to a SwiftUI `Canvas`. Depends on LayoutEngine. With `package` access it also holds what the two modules below share: the graph that becomes a drawing, and the sizes of texts and shapes.
+6. **MermaidRenderer** — a Mermaid text as a picture. Turns the model of `MermaidParser` into a `LayoutGraph`, or lays it out itself (sequence diagrams), and hands the result to DiagramRenderer.
+7. **DbmlRenderer** — a DBML text as a picture, in the same way. It finds out what partials, aliases and names mean, because `DbmlParser` only reads the text.
 
-Library products, one per module: `ParserCore`, `JsonParser`, `CsvParser`, `XmlParser`, `YamlParser`, `SqlParser`, `MarkdownParser`, `DbmlParser`, `RtfParser`, `MermaidCore`, `MermaidFlowchart`, `MermaidSequence`, `MermaidClass`, `MermaidState`, `MermaidER`, `MermaidGitgraph`, `MermaidTimeline`, `MermaidGantt`, `MermaidParser`, `LayoutEngine`, `DiagramRenderer`, `MermaidRenderer`.
+MermaidRenderer and DbmlRenderer are the only modules that know both a parser and the drawing. Neither depends on the other, so an app builds only the parsers that it uses.
+
+Library products, one per module: `ParserCore`, `JsonParser`, `CsvParser`, `XmlParser`, `YamlParser`, `SqlParser`, `MarkdownParser`, `DbmlParser`, `RtfParser`, `MermaidCore`, `MermaidFlowchart`, `MermaidSequence`, `MermaidClass`, `MermaidState`, `MermaidER`, `MermaidGitgraph`, `MermaidTimeline`, `MermaidGantt`, `MermaidParser`, `LayoutEngine`, `DiagramRenderer`, `MermaidRenderer`, `DbmlRenderer`.
 
 ## Parser Families
 
@@ -25,8 +28,8 @@ Library products, one per module: `ParserCore`, `JsonParser`, `CsvParser`, `XmlP
 
 **Types**
 - Model types (values, tokens, AST nodes, results, diagnostic codes, options) are structs or enums and are `Sendable`, `Equatable` and `Codable`.
-- Service types (parsers, lexers, the layout engine, `MermaidRenderer`, SQL dialect configurations, the file reader) are structs or enums and need only `Sendable`.
-- DiagramRenderer's style types (`DiagramStyle`, `NodeStyleOverride`, `EdgeStyleOverride`, `ArrowStyle`, `EdgeCurveMode`, `GroupStrokePattern`) are `Sendable` and `Equatable`; they are exempt from `Codable` because they hold SwiftUI `Color`. The same goes for `MermaidDrawing`, which holds a style. `DiagramRenderer` is a namespace of drawing functions. `DiagramView` and `MermaidView` are SwiftUI views.
+- Service types (parsers, lexers, the layout engine, `MermaidRenderer`, `DbmlRenderer`, SQL dialect configurations, the file reader) are structs or enums and need only `Sendable`.
+- DiagramRenderer's style types (`DiagramStyle`, `NodeStyleOverride`, `EdgeStyleOverride`, `ArrowStyle`, `EdgeCurveMode`, `GroupStrokePattern`) are `Sendable` and `Equatable`; they are exempt from `Codable` because they hold SwiftUI `Color`. The same goes for `MermaidDrawing` and `DbmlDrawing`, which hold a style. `DiagramRenderer` is a namespace of drawing functions. `DiagramView`, `MermaidView` and `DbmlView` are SwiftUI views.
 - No classes.
 
 **Names**
@@ -42,6 +45,7 @@ Library products, one per module: `ParserCore`, `JsonParser`, `CsvParser`, `XmlP
 
 **Robustness**
 - A function that calls itself once per nesting level checks `StackLimit` (ParserCore) first. Past the limit it reports `depthLimitExceeded` (Markdown keeps the text instead) and goes on after the over-deep part. YAML is the exception: its fixed limit of 64 levels always fits.
+- `==` calls itself once per level too. If a type can contain itself, also through other types, one `==` on the way asks `DeepComparison` (ParserCore), unless the parser stops at a depth that fits. Each parser has a test that compares its deepest results.
 - A loop that reads tokens consumes at least one per round.
 
 ## Adding a Token-Based Parser
@@ -75,7 +79,7 @@ The optimizer can make mistakes that a debug build does not show. So before a PR
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test -c release -Xswiftc -enable-testing
 ```
 
-Specifications live in `AcceptanceCriteria/`, one document per parser module, and one for MermaidRenderer. LayoutEngine, DiagramRenderer and MermaidParser have no document of their own. Test fixtures live in `Tests/<Module>Tests/Fixtures/` and are loaded by path with `FixtureLoader`.
+Specifications live in `AcceptanceCriteria/`, one document per parser module, and one each for MermaidRenderer and DbmlRenderer. LayoutEngine, DiagramRenderer and MermaidParser have no document of their own. Test fixtures live in `Tests/<Module>Tests/Fixtures/` and are loaded by path with `FixtureLoader`.
 
 ## Docs
 

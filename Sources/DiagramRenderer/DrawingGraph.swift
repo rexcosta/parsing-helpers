@@ -1,20 +1,20 @@
-import DiagramRenderer
 import LayoutEngine
-import ParserCore
-import SwiftUI
 
 /// The boxes and arrows of a diagram, with their texts and looks but without their places.
-struct DrawingGraph {
+///
+/// The modules that turn a text into a picture fill it. It draws each text as it is, with `\n` between two lines.
+package struct DrawingGraph {
   /// The style of the app.
-  let style: DiagramStyle
-  var direction: LayoutFlowDirection
+  package let style: DiagramStyle
+  package var direction: LayoutFlowDirection
   /// The title above the picture. Empty if there is none.
-  var title: String
-  var nodes: [LayoutNode] = []
+  package var title: String
+  package var nodes: [LayoutNode] = []
 
   private var spacing = SpacingOptions.default
   private var edges: [LayoutEdge] = []
   private var hiddenEdges: Set<String> = []
+  private var blocks: Set<String> = []
   private var nodeIDs: Set<String> = []
   private var nodeLabels: [String: String] = [:]
   private var nodeTables: [String: NodeTable] = [:]
@@ -25,10 +25,10 @@ struct DrawingGraph {
   private var edgeStyles: [String: EdgeStyleOverride] = [:]
 
   /// - Parameter headWidth: the width of the widest head in such diagrams, as a multiple of `DiagramStyle.arrowSize`.
-  init(style: DiagramStyle, direction: LayoutFlowDirection, title: String?, headWidth: Double = 1) {
+  package init(style: DiagramStyle, direction: LayoutFlowDirection, title: String, headWidth: Double = 1) {
     self.style = style
     self.direction = direction
-    self.title = LabelText.plain(title ?? "")
+    self.title = title
     // Heads beside each other do not touch.
     spacing.edgeSpacing = max(spacing.edgeSpacing, 1.25 * headWidth * style.arrowSize)
   }
@@ -36,35 +36,35 @@ struct DrawingGraph {
   // MARK: - Parts
 
   /// A box around a text.
-  mutating func box(_ id: String, text: String, shape: NodeShape, look: NodeStyleOverride? = nil) -> LayoutNode {
+  package mutating func box(_ id: String, text: String, shape: NodeShape, look: NodeStyleOverride? = nil) -> LayoutNode {
     let size = shape.size(around: keep(text, look, of: id), fontSize: style.nodeFontSize)
     return LayoutNode(id: id, width: size.width, height: size.height, shape: shape)
   }
 
   /// A box with rows.
-  mutating func box(_ id: String, table: NodeTable) -> LayoutNode {
+  package mutating func box(_ id: String, table: NodeTable) -> LayoutNode {
     nodeTables[id] = table
     let size = table.size(fontSize: style.nodeFontSize)
     return LayoutNode(id: id, width: size.width, height: size.height, shape: .rectangle)
   }
 
   /// The box of a note.
-  mutating func note(_ number: Int, text: String) -> LayoutNode {
+  package mutating func note(_ number: Int, text: String) -> LayoutNode {
     let look = NodeStyleOverride(fillColor: style.groupFillColor, strokeColor: style.groupStrokeColor)
-    return box(Self.noteID(number), text: LabelText.plain(text), shape: .rectangle, look: look)
+    return box(Self.noteID(number), text: text, shape: .rectangle, look: look)
   }
 
   /// Nothing that a text names has the same id.
   private static func noteID(_ number: Int) -> String { "\nnote \(number)" }
 
   /// A small sign without a text. Its size is in font sizes.
-  mutating func sign(_ id: String, shape: NodeShape, width: Double, height: Double, look: NodeStyleOverride? = nil) -> LayoutNode {
+  package mutating func sign(_ id: String, shape: NodeShape, width: Double, height: Double, look: NodeStyleOverride? = nil) -> LayoutNode {
     _ = keep("", look, of: id)
     return LayoutNode(id: id, width: width * style.nodeFontSize, height: height * style.nodeFontSize, shape: shape)
   }
 
   /// A frame around boxes, with a title. Without boxes it is a box that looks like a frame.
-  mutating func group(
+  package mutating func group(
     _ id: String, title: String, direction: LayoutFlowDirection?, children: [LayoutNode], strokePattern: GroupStrokePattern? = nil
   ) -> LayoutNode {
     guard !children.isEmpty else {
@@ -80,6 +80,15 @@ struct DrawingGraph {
     )
   }
 
+  /// Boxes that stand together, without a frame around them. Only at the top level.
+  package mutating func block(_ boxes: [LayoutNode]) -> LayoutNode {
+    let id = "\nblock \(blocks.count)"
+    blocks.insert(id)
+    var spacing = spacing
+    spacing.groupPadding = 0
+    return LayoutNode(id: id, width: 0, height: 0, shape: .rectangle, children: boxes, options: NodeOptions(spacing: spacing))
+  }
+
   private mutating func keep(_ text: String, _ look: NodeStyleOverride?, of id: String) -> Size {
     nodeIDs.insert(id)
     nodeStyles[id] = look
@@ -88,7 +97,7 @@ struct DrawingGraph {
   }
 
   /// An arrow, with texts in its middle, at its start and at its end. One that is hidden only holds its boxes in order.
-  mutating func connect(
+  package mutating func connect(
     _ edge: LayoutEdge, text: String = "", sourceText: String = "", targetText: String = "", style own: EdgeStyleOverride = EdgeStyleOverride(),
     isHidden: Bool = false
   ) {
@@ -109,7 +118,7 @@ struct DrawingGraph {
 
   /// The dotted line between a note and the box that it is about. The note comes before this box or behind it, in the
   /// direction of the flow.
-  mutating func connectNote(_ number: Int, to box: String, isBefore: Bool) {
+  package mutating func connectNote(_ number: Int, to box: String, isBefore: Bool) {
     let id = Self.noteID(number)
     connect(
       LayoutEdge(id: id, source: isBefore ? id : box, target: isBefore ? box : id, sourceKind: "note", targetKind: "note"),
@@ -117,12 +126,22 @@ struct DrawingGraph {
     )
   }
 
+  /// Holds a box behind another one, in the direction of the flow.
+  package mutating func put(_ box: LayoutNode, behind other: LayoutNode) {
+    connect(LayoutEdge(id: "\nhidden \(hiddenEdges.count)", source: other.id, target: box.id), isHidden: true)
+  }
+
+  /// Holds boxes without lines in about as many rows as columns. Without this they would all stand side by side.
+  package mutating func putInRows(_ boxes: [LayoutNode]) {
+    let columns = Int(Double(boxes.count).squareRoot().rounded(.up))
+    for (box, next) in zip(boxes, boxes.dropFirst(columns)) { put(next, behind: box) }
+  }
+
   // MARK: - The drawing
 
-  /// Finds the places. Without a box there is no layout.
-  func drawing(diagnostics: DiagnosticCollection) -> MermaidDrawing {
-    var drawing = MermaidDrawing(layout: nil, style: style, diagnostics: diagnostics)
-    guard !nodes.isEmpty else { return drawing }
+  /// Finds the places, and puts everything into a drawing that is empty yet. Without a box it stays empty.
+  package func fill(_ drawing: inout some DrawingParts) {
+    guard !nodes.isEmpty else { return }
 
     // The whole picture is a group of its own. So the layout makes room at the edge and for the title.
     let margin = 8.0, titleSize = TextSize.of(title, fontSize: style.nodeFontSize)
@@ -134,7 +153,7 @@ struct DrawingGraph {
       children: nodes, options: NodeOptions(spacing: spacing)
     )
     var layout = LayoutEngine().layout(LayoutGraph(nodes: [picture], edges: edges, options: LayoutOptions(direction: direction)))
-    layout.nodes = layout.nodes[0].children
+    layout.nodes = layout.nodes[0].children.flatMap { blocks.contains($0.id) ? $0.children : [$0] }
     layout.edges.removeAll { hiddenEdges.contains($0.id) }
 
     drawing.nodeLabels = nodeLabels
@@ -146,7 +165,6 @@ struct DrawingGraph {
     drawing.style.edgeStyles.merge(edgeStyles) { app, own in own.replaced(by: app) }
     drawing.layout = layout
     drawing.addTitle(title, size: titleSize, top: margin, id: unusedID("title"))
-    return drawing
   }
 
   /// An id for a box that the text does not name. Ids in a text hardly ever begin with a line break.
@@ -157,21 +175,9 @@ struct DrawingGraph {
   }
 }
 
-extension MermaidDrawing {
-  /// Puts a title into the middle above the picture, where the layout has room for it.
-  mutating func addTitle(_ title: String, size: Size, top: Double, id: String) {
-    guard !title.isEmpty, let width = layout?.size.width else { return }
-    layout?.nodes.append(PositionedNode(
-      id: id, x: (width - size.width) / 2, y: top, width: size.width, height: size.height, shape: .rectangle, children: []
-    ))
-    nodeLabels[id] = title
-    style.nodeStyles[id] = NodeStyleOverride(fillColor: style.edgeLabelBackground, strokeColor: .clear, fontColor: style.edgeFontColor)
-  }
-}
-
 extension NodeStyleOverride {
   /// This look with the fields of another one in front.
-  func replaced(by other: Self) -> Self {
+  package func replaced(by other: Self) -> Self {
     Self(
       fillColor: other.fillColor ?? fillColor, strokeColor: other.strokeColor ?? strokeColor, strokeWidth: other.strokeWidth ?? strokeWidth,
       fontColor: other.fontColor ?? fontColor, strokePattern: other.strokePattern ?? strokePattern,
@@ -182,7 +188,7 @@ extension NodeStyleOverride {
 
 extension EdgeStyleOverride {
   /// This look with the fields of another one in front.
-  func replaced(by other: Self) -> Self {
+  package func replaced(by other: Self) -> Self {
     Self(
       strokeColor: other.strokeColor ?? strokeColor, strokeWidth: other.strokeWidth ?? strokeWidth, arrowStyle: other.arrowStyle ?? arrowStyle,
       sourceArrowStyle: other.sourceArrowStyle ?? sourceArrowStyle, strokePattern: other.strokePattern ?? strokePattern

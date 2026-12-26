@@ -6,7 +6,7 @@ extension DrawingGraph {
 
   init(_ diagram: ERDiagram, style: DiagramStyle) {
     self.init(
-      style: style, direction: LayoutFlowDirection(diagram.direction ?? .topToBottom), title: diagram.frontmatter?.title, headWidth: 1.5
+      style: style, direction: LayoutFlowDirection(diagram.direction ?? .topToBottom), title: LabelText.plain(diagram.frontmatter?.title ?? ""), headWidth: 1.5
     )
     nodes = diagram.entities.map { box($0.id, table: Self.table(of: $0)) }
     for (number, relationship) in diagram.relationships.enumerated() {
@@ -32,8 +32,7 @@ extension DrawingGraph {
       let keys = attribute.keys.map(\.rawValue).joined(separator: ", ")
       return [attribute.type.withAngleBrackets, attribute.name, keys, attribute.comment ?? ""].map(LabelText.plain)
     }
-    let columns = (0..<4).filter { column in rows.contains { !$0[column].isEmpty } }
-    return NodeTable(title: [name], blocks: rows.isEmpty ? [] : [rows.map { row in columns.map { .init(row[$0]) } }])
+    return NodeTable(title: [name], rows: rows)
   }
 }
 

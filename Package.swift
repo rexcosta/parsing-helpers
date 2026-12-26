@@ -31,6 +31,7 @@ let package = Package(
         .library(name: "LayoutEngine", targets: ["LayoutEngine"]),
         .library(name: "DiagramRenderer", targets: ["DiagramRenderer"]),
         .library(name: "MermaidRenderer", targets: ["MermaidRenderer"]),
+        .library(name: "DbmlRenderer", targets: ["DbmlRenderer"]),
     ],
     targets: [
         // MARK: - Library Targets
@@ -66,6 +67,7 @@ let package = Package(
         .target(name: "LayoutEngine"),
         .target(name: "DiagramRenderer", dependencies: ["LayoutEngine"]),
         .target(name: "MermaidRenderer", dependencies: ["MermaidParser", "MermaidCore", "ParserCore", "LayoutEngine", "DiagramRenderer"]),
+        .target(name: "DbmlRenderer", dependencies: ["DbmlParser", "ParserCore", "LayoutEngine", "DiagramRenderer"]),
 
         // MARK: - Test Utility Target
         .target(name: "ParserTestUtilities", dependencies: ["ParserCore"], path: "Tests/ParserTestUtilities"),
@@ -96,6 +98,7 @@ let package = Package(
             "MermaidRenderer", "MermaidParser", "MermaidCore", "ParserCore", "LayoutEngine", "DiagramRenderer",
             "ParserTestUtilities",
         ]),
+        .testTarget(name: "DbmlRendererTests", dependencies: ["DbmlRenderer", "DbmlParser", "ParserCore", "LayoutEngine", "DiagramRenderer"]),
     ],
     swiftLanguageModes: [.v6]
 )

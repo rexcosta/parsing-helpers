@@ -46,4 +46,29 @@ final class TextSizeTests: XCTestCase {
         XCTAssertEqual(TextSize.of("", fontSize: 14).width, 0)
         XCTAssertEqual(TextSize.of("", fontSize: 14).height, 0)
     }
+
+    /// Breaks are between two words, and each line has as many words as fit.
+    func test_DR19_brokenLines() {
+        let text = (0..<50).map { "The day on which customer \($0) has paid the whole bill." }.joined(separator: " ")
+        func width(_ text: some StringProtocol) -> Double { TextSize.of(String(text), fontSize: 14).width }
+        for limit in [70.0, 100, 200] {
+            let lines = TextSize.broken(text, fontSize: 14, width: limit).split(separator: "\n")
+            XCTAssertEqual(lines.joined(separator: " "), text)
+            XCTAssertGreaterThan(lines.count, 1)
+            for line in lines { XCTAssertLessThanOrEqual(width(line), limit) }
+            for (line, next) in zip(lines, lines.dropFirst()) { XCTAssertGreaterThan(width("\(line) \(next.split(separator: " ")[0])"), limit) }
+        }
+        for short in ["", "short", "a\n\n b\n"] { XCTAssertEqual(TextSize.broken(short, fontSize: 14, width: 100), short) }
+    }
+
+    /// Something without blanks is broken anywhere, but not inside of a character.
+    func test_DR19_brokenWords() {
+        for text in [String(repeating: "W", count: 50), String(repeating: "日本語", count: 20), String(repeating: "👩‍👩‍👧", count: 20)] {
+            let lines = TextSize.broken(text, fontSize: 14, width: 100).split(separator: "\n")
+            XCTAssertEqual(lines.joined(), text)
+            XCTAssertGreaterThan(lines.count, 1)
+            for line in lines { XCTAssertLessThanOrEqual(TextSize.of(String(line), fontSize: 14).width, 100) }
+        }
+        XCTAssertEqual(TextSize.broken("👩‍👩‍👧👩‍👩‍👧", fontSize: 14, width: 1).replacing("\n", with: ""), "👩‍👩‍👧👩‍👩‍👧")
+    }
 }

@@ -33,6 +33,12 @@ public struct NodeTable: Sendable, Equatable, Codable {
     self.blocks = blocks
   }
 
+  /// A box with one block of rows. Columns without any text are left out.
+  package init(title: [Cell], rows: [[String]]) {
+    let columns = (rows.first ?? []).indices.filter { column in rows.contains { !$0[column].isEmpty } }
+    self.init(title: title, blocks: rows.isEmpty ? [] : [rows.map { row in columns.map { Cell(row[$0]) } }])
+  }
+
   /// The size of a box with room for everything. In a larger one, the rows stay on the left and at the top.
   public func size(fontSize: Double) -> Size { contents(fontSize: fontSize).size }
 

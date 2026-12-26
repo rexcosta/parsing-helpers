@@ -1,6 +1,6 @@
 # Parsing Helpers
 
-A Swift package of parsers for common text formats and Mermaid diagrams, plus a graph layout engine and SwiftUI views that draw the diagrams. It has no external dependencies. No parser throws on malformed input: every parser except Markdown reports problems as diagnostics with source positions, and Markdown falls back to plain text.
+A Swift package of parsers for common text formats and Mermaid diagrams, plus a graph layout engine and SwiftUI views that draw Mermaid diagrams and DBML schemas. It has no external dependencies. No parser throws on malformed input: every parser except Markdown reports problems as diagnostics with source positions, and Markdown falls back to plain text.
 
 ## Requirements
 
@@ -35,6 +35,7 @@ Each module is its own library product, so you only link what you use.
 | `LayoutEngine` | Graph layout: layered, stress, force and tree algorithms. All four lay out nested groups too |
 | `DiagramRenderer` | Draws a laid-out graph in a SwiftUI `Canvas` |
 | `MermaidRenderer` | Shows a Mermaid text as a picture: reads it, lays it out and draws it. Flowcharts, state, class, ER and sequence diagrams |
+| `DbmlRenderer` | Shows a DBML text as a picture in the same way: tables, relationships, enums, table groups and notes |
 
 ## Usage
 
@@ -108,6 +109,32 @@ It also draws state diagrams, class diagrams, ER diagrams and sequence diagrams:
 
 `MermaidRenderer().render(text)` returns the same picture without a view: the places, the texts, the style and the diagnostics. Gitgraphs, timelines and Gantt charts give no picture and a warning.
 
+`DbmlRenderer` does the same for a DBML text. An app that uses only one of the two does not build the parsers of the other:
+
+```swift
+import DbmlRenderer
+
+DbmlView("""
+    Table customers {
+      id integer [pk, increment]
+      email varchar(255) [unique, not null, note: 'For the bill']
+    }
+
+    Table orders {
+      id integer [pk, increment]
+      customer_id integer [not null, ref: > customers.id]
+      status order_status
+    }
+
+    Enum order_status {
+      open
+      paid
+    }
+    """)
+```
+
+`DbmlRenderer().render(text)` returns a `DbmlDrawing`, with the same parts.
+
 Every format parser, and `MermaidParser`, also has `parseFile(at:)`, which throws `SourceFileError` when the file cannot be read.
 
 ## Build and test
@@ -125,7 +152,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 |---|---|
 | `Sources/` | One folder per module |
 | `Tests/` | One test target per module, with fixtures under `Fixtures/`, and the shared `ParserTestUtilities` |
-| `AcceptanceCriteria/` | The specifications, one document per parser module, and one for `MermaidRenderer` |
+| `AcceptanceCriteria/` | The specifications, one document per parser module, and one each for `MermaidRenderer` and `DbmlRenderer` |
 | `images/` | The pictures in this file |
 
 The structural rules every module follows are in `CLAUDE.md`.
