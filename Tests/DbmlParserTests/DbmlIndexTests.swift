@@ -146,4 +146,28 @@ final class DbmlIndexTests: XCTestCase {
         XCTAssertEqual(columns[0], .column("col1"))
         XCTAssertEqual(columns[1], .expression("lower(col2)"))
     }
+
+    // AC-IDX-015
+    func test_AC_IDX_015_namesInOneLine() {
+        // id name [unique] is one index of two columns, as (id, name) [unique] is
+        let result = parser.parse("Table t { id int\n indexes {\n id name [unique]\n (id, name)\n id\n `a` name\n } }")
+        let indexes = result.schema?.tables.first?.indexes ?? []
+        XCTAssertEqual(result.diagnostics.map(\.message), [])
+        XCTAssertEqual(indexes.map(\.columns), [
+            [.column("id"), .column("name")], [.column("id"), .column("name")], [.column("id")], [.expression("a"), .column("name")],
+        ])
+        XCTAssertEqual(indexes.map(\.settings), [[.unique], [], [], []])
+    }
+
+    // AC-IDX-014
+    func test_AC_IDX_014_sortOrder() {
+        // (id [asc], name [desc]) has two columns. The order is not kept
+        for (first, second) in [("asc", "desc"), ("DESC", "Asc")] {
+            let result = parser.parse("Table t { id int\n indexes { (id [\(first)], `name` [\(second)], asc) [unique]\n desc } }")
+            let indexes = result.schema?.tables.first?.indexes ?? []
+            XCTAssertEqual(result.diagnostics.map(\.message), [])
+            XCTAssertEqual(indexes.map(\.columns), [[.column("id"), .expression("name"), .column("asc")], [.column("desc")]])
+            XCTAssertEqual(indexes.map(\.settings), [[.unique], []])
+        }
+    }
 }

@@ -118,4 +118,15 @@ final class DbmlEnumTests: XCTestCase {
         XCTAssertEqual(values[1].name, "published")
         XCTAssertEqual(values[2].name, "archived")
     }
+
+    // AC-ENM-009
+    func test_AC_ENM_009_alias() {
+        // enum v2.job_status as JobStatus { created } parses with alias == "JobStatus"
+        let result = parser.parse("enum v2.job_status as JobStatus { created }\nenum status { created }")
+        XCTAssertEqual(result.diagnostics.map(\.message), [])
+        XCTAssertEqual(result.schema?.enums.map(\.name), ["job_status", "status"])
+        XCTAssertEqual(result.schema?.enums.map(\.schema), ["v2", nil])
+        XCTAssertEqual(result.schema?.enums.map(\.alias), ["JobStatus", nil])
+        XCTAssertEqual(result.schema?.enums.map(\.values.count), [1, 1])
+    }
 }

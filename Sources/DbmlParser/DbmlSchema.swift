@@ -10,6 +10,8 @@ public struct DbmlSchema: Sendable, Equatable, Codable {
   public let tableGroups: [TableGroupDefinition]
   public let tablePartials: [TablePartialDefinition]
   public let notes: [NoteContent]
+  /// The `Records` blocks outside of the tables. The ones inside are in `TableDefinition.records`.
+  public let records: [RecordBlock]
 
   public init(
     project: ProjectDefinition? = nil,
@@ -18,7 +20,8 @@ public struct DbmlSchema: Sendable, Equatable, Codable {
     relationships: [RelationshipDefinition] = [],
     tableGroups: [TableGroupDefinition] = [],
     tablePartials: [TablePartialDefinition] = [],
-    notes: [NoteContent] = []
+    notes: [NoteContent] = [],
+    records: [RecordBlock] = []
   ) {
     self.project = project
     self.tables = tables
@@ -27,6 +30,7 @@ public struct DbmlSchema: Sendable, Equatable, Codable {
     self.tableGroups = tableGroups
     self.tablePartials = tablePartials
     self.notes = notes
+    self.records = records
   }
 }
 
@@ -129,11 +133,14 @@ public struct ColumnDefinition: Sendable, Equatable, Hashable, Codable {
 }
 
 public struct ColumnType: Sendable, Equatable, Hashable, Codable {
+  public let schema: String?
+  /// The name of an array has its brackets, and then the arguments too: `text[]`, `varchar(10)[]`.
   public let name: String
   public let args: [String]?
   public let range: SourceRange
 
-  public init(name: String, args: [String]? = nil, range: SourceRange) {
+  public init(schema: String? = nil, name: String, args: [String]? = nil, range: SourceRange) {
+    self.schema = schema
     self.name = name
     self.args = args
     self.range = range
@@ -208,11 +215,14 @@ public enum DefaultValue: Sendable, Equatable, Hashable, Codable {
 public struct InlineRef: Sendable, Equatable, Hashable, Codable {
   public let `operator`: RelOperator
   public let endpoint: RelEndpoint
+  /// Whether the side of this column is optional, see `RelEndpoint.isOptional`.
+  public let isOptional: Bool
   public let range: SourceRange
 
-  public init(operator: RelOperator, endpoint: RelEndpoint, range: SourceRange) {
+  public init(operator: RelOperator, endpoint: RelEndpoint, isOptional: Bool = false, range: SourceRange) {
     self.operator = `operator`
     self.endpoint = endpoint
+    self.isOptional = isOptional
     self.range = range
   }
 }
@@ -330,14 +340,18 @@ public struct RelationshipDefinition: Sendable, Equatable, Hashable, Codable {
 
 public struct RelEndpoint: Sendable, Equatable, Hashable, Codable {
   public let schema: String?
+  /// For an inline `[ref: > id]`, the table around it. In a `TablePartial` it is the partial, which stands for each table that uses it.
   public let table: String
   public let columns: [String]
+  /// Whether the operator has a `?` on this side: a row of the other side can be without a row of this one.
+  public let isOptional: Bool
   public let range: SourceRange
 
-  public init(schema: String? = nil, table: String, columns: [String], range: SourceRange) {
+  public init(schema: String? = nil, table: String, columns: [String], isOptional: Bool = false, range: SourceRange) {
     self.schema = schema
     self.table = table
     self.columns = columns
+    self.isOptional = isOptional
     self.range = range
   }
 }
@@ -400,12 +414,14 @@ public enum ReferentialAction: String, Sendable, Equatable, Hashable, Codable {
 public struct EnumDefinition: Sendable, Equatable, Hashable, Codable {
   public let schema: String?
   public let name: String
+  public let alias: String?
   public let values: [EnumValue]
   public let range: SourceRange
 
-  public init(schema: String? = nil, name: String, values: [EnumValue] = [], range: SourceRange) {
+  public init(schema: String? = nil, name: String, alias: String? = nil, values: [EnumValue] = [], range: SourceRange) {
     self.schema = schema
     self.name = name
+    self.alias = alias
     self.values = values
     self.range = range
   }
@@ -474,6 +490,8 @@ public struct TablePartialDefinition: Sendable, Equatable, Hashable, Codable {
   public let settings: [TableSetting]
   public let columns: [ColumnDefinition]
   public let indexes: [IndexDefinition]
+  public let checkConstraints: [CheckConstraint]
+  public let note: NoteContent?
   public let range: SourceRange
 
   public init(
@@ -481,12 +499,16 @@ public struct TablePartialDefinition: Sendable, Equatable, Hashable, Codable {
     settings: [TableSetting] = [],
     columns: [ColumnDefinition] = [],
     indexes: [IndexDefinition] = [],
+    checkConstraints: [CheckConstraint] = [],
+    note: NoteContent? = nil,
     range: SourceRange
   ) {
     self.name = name
     self.settings = settings
     self.columns = columns
     self.indexes = indexes
+    self.checkConstraints = checkConstraints
+    self.note = note
     self.range = range
   }
 }
@@ -504,11 +526,14 @@ public struct PartialInjection: Sendable, Equatable, Hashable, Codable {
 // MARK: - Notes
 
 public struct NoteContent: Sendable, Equatable, Hashable, Codable {
+  /// The name of a note that stands alone: `Note reminder { 'text' }`.
+  public let name: String?
   public let text: String
   public let style: NoteStyle
   public let range: SourceRange
 
-  public init(text: String, style: NoteStyle, range: SourceRange) {
+  public init(name: String? = nil, text: String, style: NoteStyle, range: SourceRange) {
+    self.name = name
     self.text = text
     self.style = style
     self.range = range
@@ -525,10 +550,16 @@ public enum NoteStyle: String, Sendable, Equatable, Hashable, Codable {
 // MARK: - Records
 
 public struct RecordBlock: Sendable, Equatable, Hashable, Codable {
+  /// The table of a block that stands alone: `Records users(id, name) { … }`.
+  public let table: TableReference?
+  /// The columns of the values, if the block names them.
+  public let columns: [String]?
   public let rows: [RecordRow]
   public let range: SourceRange
 
-  public init(rows: [RecordRow], range: SourceRange) {
+  public init(table: TableReference? = nil, columns: [String]? = nil, rows: [RecordRow], range: SourceRange) {
+    self.table = table
+    self.columns = columns
     self.rows = rows
     self.range = range
   }

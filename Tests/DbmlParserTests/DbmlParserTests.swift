@@ -143,7 +143,7 @@ final class DbmlParserTests: XCTestCase {
         let tokens = parser.tokenize("schema.table.column")
         XCTAssertEqual(tokens[0].kind, .identifier)
         XCTAssertEqual(tokens[1].kind, .dot)
-        XCTAssertEqual(tokens[2].kind, .identifier)
+        XCTAssertEqual(tokens[2].kind, .kwTable)
         XCTAssertEqual(tokens[3].kind, .dot)
         XCTAssertEqual(tokens[4].kind, .identifier)
     }

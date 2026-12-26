@@ -107,4 +107,67 @@ final class DbmlCommentTests: XCTestCase {
             return false
         }))
     }
+
+    // AC-CMT-007
+    func test_AC_CMT_007_blockComments() {
+        let source = """
+        /* several lines
+           Table no { id int } // */
+        /* before */ Table /**/ users /* the name */ { /* in a block */
+          id /* key */ integer /* , */ [pk, /* text */ note: /* text */ 'x /* y */'] /* over
+          two lines */ name varchar(/* length */ 10)
+          /* text */ email /***/ varchar // rest /* of the line
+          indexes { /* two */ (id, /* and */ name) /* columns */ [unique] }
+        }
+        Ref /* its name */ r /* text */ : users.id /* text */ > /* text */ a.b /* end */
+        Ref: users.name - /* over
+        two lines */ a.c
+        """
+        let result = parser.parse(source)
+        XCTAssertEqual(result.diagnostics.map(\.message), [])
+        XCTAssertEqual(result.schema?.tables.map(\.name), ["users"])
+        let columns = result.schema?.tables.first?.columns ?? []
+        XCTAssertEqual(columns.map(\.name), ["id", "name", "email"])
+        XCTAssertEqual(columns.map(\.type.name), ["integer", "varchar", "varchar"])
+        XCTAssertEqual(columns.map(\.type.args), [nil, ["10"], nil])
+        XCTAssertEqual(columns.map(\.settings.count), [2, 0, 0])
+        XCTAssertEqual(columns.first?.settings.first, .primaryKey)
+        XCTAssertEqual(columns.first?.settings.last.flatMap { if case .note(let note) = $0 { note.text } else { nil } }, "x /* y */")
+        XCTAssertEqual(result.schema?.tables.first?.indexes.map(\.columns), [[.column("id"), .column("name")]])
+        XCTAssertEqual(result.schema?.relationships.map(\.name), ["r", nil])
+        XCTAssertEqual(result.schema?.relationships.map(\.rightEndpoint.columns), [["b"], ["c"]])
+        // They are tokens, with their text
+        let comments = result.tokens.filter { $0.kind == .comment }
+        XCTAssertEqual(comments.count, 23)
+        for comment in comments { XCTAssertEqual(comment.range.substring(from: source), comment.literal) }
+        XCTAssertEqual(comments.first?.literal, "/* several lines\n   Table no { id int } // */")
+    }
+
+    // AC-CMT-007
+    func test_AC_CMT_007_whereABlockCommentEnds() {
+        for (source, comments) in [
+            ("/**/Table t { id int }", ["/**/"]), ("/* a /* b */Table t { id int }", ["/* a /* b */"]), ("/* * / **/Table t { id int }", ["/* * / **/"]),
+            ("/*\r\n*/Table t { id int }", ["/*\r\n*/"]), ("// /*\nTable t { id int }", ["// /*"]), ("Table t { id int }/* é 😀 */// */", ["/* é 😀 */", "// */"]),
+        ] {
+            let result = parser.parse(source)
+            XCTAssertEqual(result.diagnostics.map(\.message), [], source)
+            XCTAssertEqual(result.tokens.filter { $0.kind == .comment }.map(\.literal), comments, source)
+            XCTAssertEqual(result.schema?.tables.map(\.columns.count), [1], source)
+        }
+        // The lines go on behind it
+        XCTAssertEqual(parser.parse("/*\n\r\n\r*/ Table t { }").schema?.tables.first?.range.start, SourcePosition(offset: 9, line: 3, column: 3))
+    }
+
+    // AC-CMT-008
+    func test_AC_CMT_008_unterminatedBlockComment() {
+        for comment in ["/* text\nTable u { id int }", "/*", "/*/", "/* *"] {
+            let source = "Table t { id int }\n" + comment
+            let result = parser.parse(source)
+            XCTAssertEqual(result.diagnostics.map(\.code), [DbmlDiagnosticCode.unterminatedComment.rawValue], comment)
+            XCTAssertEqual(result.diagnostics.map { $0.range.substring(from: source) }, [comment])
+            XCTAssertEqual(result.diagnostics.map(\.severity), [.error])
+            XCTAssertEqual(result.schema?.tables.map(\.name), ["t"], comment)
+        }
+        XCTAssertEqual(parser.parse("Table t {\n id int /* text\n}").diagnostics.map(\.code), ["unterminatedComment", "unclosedBlock"])
+    }
 }

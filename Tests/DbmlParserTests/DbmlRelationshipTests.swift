@@ -195,4 +195,108 @@ final class DbmlRelationshipTests: XCTestCase {
         XCTAssertEqual(range?.start.offset, 0)
         XCTAssertEqual(range?.end.offset, source.utf8.count)
     }
+
+    func test_AC_REL_018_rangeInFrontOfOtherText() {
+        let source = "Ref: a.id > b.id // text\n\nRef: a.(id, at) > b.(id, at)\n\nRef: a.id > b.id [delete: cascade]\n\nTable t { id int }"
+        let ranges = parser.parse(source).schema?.relationships.map { $0.range.substring(from: source) }
+        XCTAssertEqual(ranges, ["Ref: a.id > b.id", "Ref: a.(id, at) > b.(id, at)", "Ref: a.id > b.id [delete: cascade]"])
+    }
+
+    // AC-REL-019
+    func test_AC_REL_019_optionalSides() {
+        // A ? in front of the operator or behind it makes the side there optional
+        let operators: [(String, RelOperator)] = [("<", .oneToMany), (">", .manyToOne), ("-", .oneToOne), ("<>", .manyToMany)]
+        for (sign, relOperator) in operators {
+            for (left, right) in [("", ""), ("?", ""), ("", "?"), ("?", "?")] {
+                let text = left + sign + right
+                let result = parser.parse("Ref: a.x \(text) b.y\nRef { a.x\(text)b.y }\nTable a { x int [ref: \(text) b.y, pk] }")
+                let refs = result.schema?.relationships ?? []
+                XCTAssertEqual(result.diagnostics.map(\.message), [], text)
+                XCTAssertEqual(refs.map(\.operator), [relOperator, relOperator, relOperator], text)
+                XCTAssertEqual(refs.map(\.leftEndpoint.isOptional), Array(repeating: !left.isEmpty, count: 3), text)
+                XCTAssertEqual(refs.map(\.rightEndpoint.isOptional), Array(repeating: !right.isEmpty, count: 3), text)
+                XCTAssertEqual(refs.map(\.rightEndpoint.table), ["b", "b", "b"], text)
+                guard case .ref(let ref) = result.schema?.tables.first?.columns.first?.settings.first else { return XCTFail(text) }
+                XCTAssertEqual([ref.isOptional, ref.endpoint.isOptional], [!left.isEmpty, !right.isEmpty], text)
+            }
+        }
+    }
+
+    // AC-REL-020
+    func test_AC_REL_020_severalLinesInABlock() {
+        // Only one relationship is allowed. The others are kept, each with a message
+        let source = """
+        Ref name_fk {
+          a.x > b.y
+          a.z < c.w [delete: cascade]
+          s.a.(x, z) - d.(v, w)
+        }
+        Table t { id int }
+        """
+        let result = parser.parse(source)
+        let refs = result.schema?.relationships ?? []
+        XCTAssertEqual(refs.map(\.rightEndpoint.table), ["b", "c", "d"])
+        XCTAssertEqual(refs.map(\.name), ["name_fk", "name_fk", "name_fk"])
+        XCTAssertEqual(refs.map(\.form), [.longBlock, .longBlock, .longBlock])
+        XCTAssertEqual(refs.map(\.settings), [[], [.onDelete(.cascade)], []])
+        XCTAssertEqual(refs.first?.range.substring(from: source).last, "}")
+        XCTAssertEqual(refs.dropFirst().map { $0.range.substring(from: source) }, ["a.z < c.w [delete: cascade]", "s.a.(x, z) - d.(v, w)"])
+        XCTAssertEqual(result.schema?.tables.count, 1)
+        XCTAssertEqual(result.diagnostics.map(\.code), Array(repeating: DbmlDiagnosticCode.malformedRelationship.rawValue, count: 2))
+        XCTAssertEqual(result.diagnostics.map(\.range), refs.dropFirst().map(\.range))
+    }
+
+    // AC-REL-021
+    func test_AC_REL_021_tooManyNames() {
+        // s.t.x.id is no endpoint, and no other one is made from it
+        let texts = ["Ref: s.t.x.id > b.id", "Ref: b.id > s.t.x.id [delete: cascade]", "Ref { s.t.x.(id, at) - b.(id, at) }", "Table a { id int [ref: > s.t.x.id, pk] }"]
+        for text in texts {
+            let source = text + "\nRef: c.id > d.id"
+            let result = parser.parse(source)
+            XCTAssertEqual(result.diagnostics.map(\.code), [DbmlDiagnosticCode.malformedRelationship.rawValue], text)
+            XCTAssertEqual(result.diagnostics.all.first?.range.substring(from: source).hasPrefix("s.t.x."), true, text)
+            XCTAssertEqual(result.schema?.relationships.map(\.leftEndpoint.table), ["c"], text)
+        }
+        XCTAssertEqual(parser.parse(texts[3]).schema?.tables.first?.columns.first?.settings, [.primaryKey])
+    }
+
+    // AC-REL-022
+    func test_AC_REL_022_columnOfTheSameTable() {
+        // A ref with only one name is to a column of the table around it
+        let result = parser.parse("Table core.staff {\n  id int\n  boss int [ref: > id]\n  deputy int [ref: ?-? boss, pk]\n}")
+        let ends = result.schema?.relationships.map(\.rightEndpoint) ?? []
+        XCTAssertEqual(result.diagnostics.map(\.message), [])
+        XCTAssertEqual(ends.map(\.schema), ["core", "core"])
+        XCTAssertEqual(ends.map(\.table), ["staff", "staff"])
+        XCTAssertEqual(ends.map(\.columns), [["id"], ["boss"]])
+        XCTAssertEqual(ends.map(\.isOptional), [false, true])
+        guard case .ref(let ref) = result.schema?.tables.first?.columns.last?.settings.first else { return XCTFail("No ref") }
+        XCTAssertEqual(ref.endpoint, ends.last)
+    }
+
+    func test_AC_REL_022_columnOfTheSamePartial() {
+        let result = parser.parse("TablePartial tree {\n  id int\n  parent int [ref: > id]\n}\nTable t { a int [ref: > b] }")
+        XCTAssertEqual(result.diagnostics.map(\.message), [])
+        guard case .ref(let ref) = result.schema?.tablePartials.first?.columns.last?.settings.first else { return XCTFail("No ref") }
+        XCTAssertEqual([ref.endpoint.table] + ref.endpoint.columns, ["tree", "id"])
+        XCTAssertEqual(result.schema?.relationships.map(\.rightEndpoint.table), ["t"])
+    }
+
+    func test_AC_REL_022_endpointWithoutColumn() {
+        let texts: [(String, ends: [String])] = [
+            ("Ref: users < posts", ["users", "posts"]), ("Ref: users.id < blog.posts.()", ["blog.posts.()"]),
+            ("Ref {\n  users < posts.user_id [delete: cascade]\n}", ["users"]), ("Table t { id int }\nRef: id > t.id", ["id"]),
+        ]
+        for (text, ends) in texts {
+            let source = text + "\nRef: c.id > d.id"
+            let result = parser.parse(source)
+            XCTAssertEqual(result.diagnostics.map(\.code), ends.map { _ in DbmlDiagnosticCode.malformedRelationship.rawValue }, text)
+            XCTAssertEqual(result.diagnostics.map { $0.range.substring(from: source) }, ends, text)
+            XCTAssertEqual(result.schema?.relationships.last?.leftEndpoint.table, "c", text)
+        }
+        // The rest of the relationship is kept
+        let ref = parser.parse(texts[0].0).schema?.relationships.first
+        XCTAssertEqual([ref?.leftEndpoint.table, ref?.rightEndpoint.table], ["users", "posts"])
+        XCTAssertEqual([ref?.leftEndpoint.columns, ref?.rightEndpoint.columns], [[], []])
+    }
 }

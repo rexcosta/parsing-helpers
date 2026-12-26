@@ -62,4 +62,17 @@ final class DbmlTableGroupTests: XCTestCase {
     XCTAssertEqual(result.schema!.tableGroups[0].name, "a")
     XCTAssertEqual(result.schema!.tableGroups[1].name, "b")
   }
+
+  // AC-GRP-008
+  func test_AC_GRP_008_noteSetting() {
+    let source = "TableGroup g [note: 'text', color: #FFF] { users }\nTableGroup h [note: 'a'] {\n  note\n  note.users\n  Note { 'b' }\n}"
+    let result = parser.parse(source)
+    let groups = result.schema!.tableGroups
+    XCTAssertEqual(result.diagnostics.map(\.message), [])
+    XCTAssertEqual(groups.map(\.note?.text), ["text", "b"])
+    XCTAssertEqual(groups.map(\.note?.style), [.inlineSetting, .standaloneBlock])
+    XCTAssertEqual(groups.map(\.settings), [[.color("#FFF")], []])
+    XCTAssertEqual(groups.map { $0.tables.map(\.name) }, [["users"], ["note", "users"]])
+    XCTAssertEqual(groups.map { $0.tables.map(\.schema) }, [[nil], [nil, "note"]])
+  }
 }

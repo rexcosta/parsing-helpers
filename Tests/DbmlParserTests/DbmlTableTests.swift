@@ -218,4 +218,47 @@ final class DbmlTableTests: XCTestCase {
         let result = parser.parse(source)
         XCTAssertEqual(result.schema?.tables.first?.note?.text, "User accounts")
     }
+
+    // AC-TBL-015
+    func test_AC_TBL_015_blocksAndColumnsOfTheSameName() {
+        // A block begins with a brace, and a note also with a colon. All other lines are columns
+        let source = """
+        Table t {
+          indexes int
+          checks int [pk]
+          records int
+          note varchar [not null]
+          Note: 'text'
+          indexes { note }
+          checks
+          { `note > 0` }
+          records { 1, 2, 3, 'a' }
+          id int
+        }
+        """
+        let result = parser.parse(source)
+        let table = result.schema?.tables.first
+        XCTAssertEqual(result.diagnostics.map(\.message), [])
+        XCTAssertEqual(table?.columns.map(\.name), ["indexes", "checks", "records", "note", "id"])
+        XCTAssertEqual(table?.columns.map(\.settings), [[], [.primaryKey], [], [.notNull], []])
+        XCTAssertEqual(table?.note?.text, "text")
+        XCTAssertEqual(table?.indexes.map(\.columns), [[.column("note")]])
+        XCTAssertEqual(table?.checkConstraints.map(\.expression), ["note > 0"])
+        XCTAssertEqual(table?.records?.rows.count, 1)
+    }
+
+    // AC-TBL-016
+    func test_AC_TBL_016_namesOfSettings() {
+        // The names of settings are in small letters in the model, and a text can have every kind of quote
+        let source = """
+        Table a [HeaderColor: #FFF, Note: "text"] { id int }
+        Table b [note: '''text''', owner: "team", level: -2] { id int }
+        """
+        let result = parser.parse(source)
+        let tables = result.schema?.tables ?? []
+        XCTAssertEqual(result.diagnostics.map(\.message), [])
+        XCTAssertEqual(tables.map(\.note?.text), ["text", "text"])
+        XCTAssertEqual(tables.map { $0.settings.map(\.key) }, [["headercolor", "note"], ["note", "owner", "level"]])
+        XCTAssertEqual(tables.last?.settings.map(\.value), [.string("text"), .string("team"), .number(-2)])
+    }
 }

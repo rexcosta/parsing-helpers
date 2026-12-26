@@ -52,15 +52,28 @@ final class DbmlLexerTests: XCTestCase {
         }
     }
 
+    func test_AC_TOK_001_keywordsInAnyCase() {
+        let texts: [(String, DbmlTokenKind)] = [
+            ("project", .kwProject), ("TABLE", .kwTable), ("enum", .kwEnum), ("REF", .kwRef), ("tablegroup", .kwTableGroup),
+            ("Tablepartial", .kwTablePartial), ("NOTE", .kwNote), ("Indexes", .kwIndexes), ("CHECKS", .kwChecks), ("records", .kwRecords),
+            ("As", .kwAs), ("NOT", .kwNot), ("PK", .kwPk), ("Primary", .kwPrimary), ("CASCADE", .kwCascade), ("headerColor", .kwHeadercolor),
+        ]
+        for (text, kind) in texts {
+            XCTAssertEqual(parser.tokenize(text)[0].kind, kind, text)
+            XCTAssertEqual(parser.tokenize(text)[0].literal, text)
+        }
+        XCTAssertEqual(parser.tokenize("tables \"table\" table_1").map(\.kind), [.identifier, .quotedIdentifier, .identifier, .eof])
+    }
+
     // AC-TOK-002
     func test_AC_TOK_002_punctuationTokens() {
-        let tokens = parser.tokenize("{ } [ ] ( ) : , . ; ~")
+        let tokens = parser.tokenize("{ } [ ] ( ) : , . ; ~ +")
         let kinds = tokens.filter { $0.kind != .whitespace && $0.kind != .eof }.map(\.kind)
         XCTAssertEqual(kinds, [
             .leftBrace, .rightBrace,
             .leftBracket, .rightBracket,
             .leftParen, .rightParen,
-            .colon, .comma, .dot, .semicolon, .tilde,
+            .colon, .comma, .dot, .semicolon, .tilde, .plus,
         ])
     }
 
@@ -69,6 +82,13 @@ final class DbmlLexerTests: XCTestCase {
         let tokens = parser.tokenize("< > - <>")
         let kinds = tokens.filter { $0.kind != .whitespace && $0.kind != .eof }.map(\.kind)
         XCTAssertEqual(kinds, [.lessThan, .greaterThan, .dash, .manyToMany])
+    }
+
+    func test_AC_TOK_003_optionalSides() {
+        let tokens = parser.tokenize("?< -? ?<>?")
+        XCTAssertEqual(tokens.map(\.kind), [
+            .questionMark, .lessThan, .dash, .questionMark, .questionMark, .manyToMany, .questionMark, .eof,
+        ])
     }
 
     // AC-TOK-004
@@ -92,6 +112,15 @@ final class DbmlLexerTests: XCTestCase {
         XCTAssertEqual(tokens[0].stringValue, "NOW()")
     }
 
+    func test_AC_TOK_006_expressionOfSeveralLines() {
+        let tokens = parser.tokenize("`a > 0\r\n  AND b` c")
+        XCTAssertEqual(tokens.map(\.kind), [.expressionLiteral, .identifier, .eof])
+        XCTAssertEqual(tokens[0].stringValue, "a > 0\n  AND b")
+        XCTAssertEqual(tokens[1].range.start, SourcePosition(offset: 17, line: 1, column: 9))
+        // Without the closing `, it ends with its line
+        XCTAssertEqual(parser.tokenize("`a > 0\nb").map(\.kind), [.expressionLiteral, .newline, .identifier, .eof])
+    }
+
     // AC-TOK-007
     func test_AC_TOK_007_multiLineString() {
         let tokens = parser.tokenize("'''line1\nline2\nline3'''")
@@ -100,6 +129,26 @@ final class DbmlLexerTests: XCTestCase {
         XCTAssertTrue(value.contains("line1"))
         XCTAssertTrue(value.contains("line2"))
         XCTAssertTrue(value.contains("line3"))
+    }
+
+    func test_AC_TOK_007_lineBreaks() {
+        for lineBreak in ["\n", "\r", "\r\n"] {
+            let tokens = parser.tokenize("'''a\(lineBreak)b''' x")
+            XCTAssertEqual(tokens[0].stringValue, "a\nb")
+            XCTAssertEqual(tokens[1].range.start.line, 1)
+            XCTAssertEqual(tokens[1].range.start.column, 5)
+        }
+    }
+
+    func test_AC_TOK_007_indentation() {
+        // The indentation of all lines goes away, and the lines without a text at both ends, also the one of the closing quotes
+        let texts = [
+            "\n    a\n  ": "a", "\n\n    a\n      b\n\n    c\n\n  ": "a\n  b\n\nc", "\n\t\ta\n\t\tb\n\t": "a\nb",
+            "a\n  b": "a\n  b", "  a": "a", "\n      \n  \n    a\n      \n    b\n      \n  ": "a\n  \nb", "   ": "", "\n  \n": "", "": "",
+        ]
+        for (text, value) in texts {
+            XCTAssertEqual(parser.tokenize("'''\(text)'''").map(\.stringValue), [value, nil], text)
+        }
     }
 
     // AC-TOK-008
@@ -113,6 +162,12 @@ final class DbmlLexerTests: XCTestCase {
         XCTAssertEqual(nonTrivia[0].literal, "users")
         XCTAssertEqual(nonTrivia[1].literal, "my_table")
         XCTAssertEqual(nonTrivia[2].literal, "_private")
+    }
+
+    func test_AC_TOK_008_digitsInFront() {
+        let tokens = parser.tokenize("2fa_secret 1st.id 1_000 0x1F 1e 12年 1e21e2 5E2fa 1e12年").dropLast()
+        XCTAssertEqual(tokens.map(\.literal), ["2fa_secret", "1st", ".", "id", "1_000", "0x1F", "1e", "12年", "1e21e2", "5E2fa", "1e12年"])
+        XCTAssertEqual(Set(tokens.map(\.kind)), [.identifier, .dot])
     }
 
     // AC-TOK-009
@@ -142,6 +197,21 @@ final class DbmlLexerTests: XCTestCase {
         XCTAssertEqual(tokens[0].literal, "3.14")
     }
 
+    func test_AC_TOK_011_decimalForms() {
+        let texts = [".5", "5.", "1e2", "1.5E-3", "2e+10", ".5e1"]
+        for text in texts {
+            let tokens = parser.tokenize("(\(text), 1)")
+            XCTAssertEqual(tokens.map(\.literal), ["(", text, ",", "1", ")", ""], text)
+            XCTAssertEqual(tokens[1].kind, .decimalLiteral, text)
+        }
+        XCTAssertEqual(parser.tokenize(".5").map(\.kind), [.decimalLiteral, .eof])
+        // The dot between two names
+        XCTAssertEqual(parser.tokenize("a.5 \"a\".5 5.id 5.\"id\" 5.(id) café.5 (a).5 5.é").map(\.literal), [
+            "a", ".", "5", "\"a\"", ".", "5", "5", ".", "id", "5", ".", "\"id\"", "5", ".", "(", "id", ")",
+            "café", ".", "5", "(", "a", ")", ".", "5", "5", ".", "é", "",
+        ])
+    }
+
     // AC-TOK-012
     func test_AC_TOK_012_booleanLiterals() {
         let tokens = parser.tokenize("true false")
@@ -150,12 +220,14 @@ final class DbmlLexerTests: XCTestCase {
         XCTAssertEqual(nonTrivia[0].literal, "true")
         XCTAssertEqual(nonTrivia[1].kind, .boolLiteral)
         XCTAssertEqual(nonTrivia[1].literal, "false")
+        XCTAssertEqual(parser.tokenize("TRUE False").map(\.kind), [.boolLiteral, .boolLiteral, .eof])
+        XCTAssertEqual(parser.tokenize("TRUE False").map(\.stringValue), ["true", "false", nil])
     }
 
     // AC-TOK-013
     func test_AC_TOK_013_nullLiteral() {
-        let tokens = parser.tokenize("null")
-        XCTAssertEqual(tokens[0].kind, .nullLiteral)
+        let tokens = parser.tokenize("null NULL")
+        XCTAssertEqual(tokens.map(\.kind), [.nullLiteral, .nullLiteral, .eof])
     }
 
     // AC-TOK-014
@@ -172,7 +244,7 @@ final class DbmlLexerTests: XCTestCase {
     func test_AC_TOK_015_dotToken() {
         let tokens = parser.tokenize("schema.table.column")
         let kinds = tokens.filter { $0.kind != .whitespace && $0.kind != .eof }.map(\.kind)
-        XCTAssertEqual(kinds, [.identifier, .dot, .identifier, .dot, .identifier])
+        XCTAssertEqual(kinds, [.identifier, .dot, .kwTable, .dot, .identifier])
     }
 
     // AC-TOK-016
@@ -203,6 +275,38 @@ final class DbmlLexerTests: XCTestCase {
         XCTAssertEqual(tokens.last!.kind, .eof)
     }
 
+    // AC-TOK-038
+    func test_AC_TOK_038_escapes() {
+        let texts = [
+            #"it\'s"#: "it's",
+            #"a\\"#: #"a\"#,
+            #"\"a\" \`b\`"#: "\"a\" `b`",
+            #"1\n2\t3\r4\05\b6\v7\f8"#: "1\n2\t3\r4\u{0}5\u{8}6\u{B}7\u{C}8",
+            #"\u0041\u00e9\uD83D\uDE00"#: "Aé😀",
+            #"\uD83D-\uDE00"#: "\u{FFFD}-\u{FFFD}",
+            #"\uD83D\uD83D\uDE00"#: "\u{FFFD}😀",
+            #"\uD83D-uDE00"#: "\u{FFFD}-uDE00",
+            #"\uD83D\tDE00"#: "\u{FFFD}\tDE00",
+            #"\u+123\u-000"#: #"\u+123\u-000"#,
+            #"\users"#: #"\users"#,
+            #"a\ b\qc\年"#: #"a\ bqc年"#,
+            "a\\\nb\\\r\nc": "abc",
+        ]
+        for (text, value) in texts {
+            for quote in ["'", "\"", "'''"] {
+                let source = quote + text + quote
+                var lexer = DbmlLexer(source + " x")
+                let tokens = lexer.tokenize()
+                XCTAssertEqual(tokens.map(\.literal), [source, "x", ""])
+                XCTAssertEqual(tokens[0].stringValue, value, source)
+                XCTAssertEqual(tokens[1].range.start.line, text.contains("\n") ? 2 : 0, source)
+                XCTAssertTrue(lexer.diagnostics.isEmpty, source)
+            }
+        }
+        XCTAssertEqual(parser.tokenize(#"`a\n\'`"#)[0].stringValue, #"a\n\'"#)
+        XCTAssertEqual(parser.tokenize(#"'\u12"#)[0].stringValue, #"\u12"#)
+    }
+
     // MARK: - AC-TOK: Source Position Tracking
 
     // AC-TOK-019
@@ -224,6 +328,14 @@ final class DbmlLexerTests: XCTestCase {
         XCTAssertEqual(tokens[0].range.substring(from: source), "Table")
         let usersToken = tokens.first { $0.kind == .identifier }!
         XCTAssertEqual(usersToken.range.substring(from: source), "users")
+    }
+
+    // AC-TOK-020
+    func test_AC_TOK_020_everyToken() {
+        let source = "Table \"a b\" {\r id int [note: 'it\\'s', default: `now()`] // é\r\n /* 😀\r */ x.y #3498db 1.5\n\r}\r"
+        let tokens = parser.tokenize(source)
+        XCTAssertEqual(tokens.filter { $0.kind == .newline }.map(\.literal), ["\r", "\r\n", "\n", "\r", "\r"])
+        for token in tokens { XCTAssertEqual(token.range.substring(from: source), token.literal, "\(token.kind)") }
     }
 
     // AC-TOK-021
@@ -362,12 +474,14 @@ final class DbmlLexerTests: XCTestCase {
 
     // AC-TOK-035
     func test_AC_TOK_035_unexpectedCharacter() {
-        var lexer = DbmlLexer("@")
-        let tokens = lexer.tokenize()
-        XCTAssertEqual(tokens[0].kind, .unknown)
-        XCTAssertTrue(lexer.diagnostics.errors.contains(where: {
-            $0.code == DbmlDiagnosticCode.unexpectedCharacter.rawValue
-        }))
+        for text in ["@", "/", "/ *"] {
+            var lexer = DbmlLexer(text)
+            let tokens = lexer.tokenize()
+            XCTAssertEqual(tokens[0].kind, .unknown, text)
+            XCTAssertTrue(lexer.diagnostics.errors.contains(where: {
+                $0.code == DbmlDiagnosticCode.unexpectedCharacter.rawValue
+            }), text)
+        }
     }
 
     // AC-TOK-036

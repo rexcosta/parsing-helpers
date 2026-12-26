@@ -83,4 +83,25 @@ final class DbmlTablePartialTests: XCTestCase {
     XCTAssertEqual(result.diagnostics.all.first?.severity, .warning)
     XCTAssertEqual(result.diagnostics.all.first?.range.substring(from: source), "~missing")
   }
+
+  // AC-PRT-009
+  func test_AC_PRT_009_checksAndNote() {
+    let source = """
+      TablePartial a [note: 'text'] {
+        id int
+        checks { `id > 0` [name: 'positive'] }
+        checks int
+        `id < 9`
+      }
+      TablePartial b { id int
+        Note: 'text' }
+      """
+    let result = parser.parse(source)
+    let partials = result.schema!.tablePartials
+    XCTAssertEqual(result.diagnostics.map(\.message), [])
+    XCTAssertEqual(partials.map { $0.columns.map(\.name) }, [["id", "checks"], ["id"]])
+    XCTAssertEqual(partials.map { $0.checkConstraints.map(\.expression) }, [["id > 0", "id < 9"], []])
+    XCTAssertEqual(partials.first?.checkConstraints.first?.name, "positive")
+    XCTAssertEqual(partials.map(\.note?.text), ["text", "text"])
+  }
 }

@@ -38,19 +38,19 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 
 | ID | Expected Behavior |
 |----|-------------------|
-| AC-TOK-001 | The lexer MUST produce keyword tokens for: `Project`, `Table`, `Enum`, `Ref`, `TableGroup`, `TablePartial`, `Note`, `indexes`, `checks`, `Records`, `as`, `not`, `unique`, `pk`, `primary`, `key`, `increment`, `default`, `ref`, `note`, `type`, `name`, `cascade`, `restrict`, `set`, `no`, `action`, `delete`, `update`, `headercolor`, `color`, `btree`, `hash` (`null`, `true`, and `false` are recognized as literal tokens per AC-TOK-012/AC-TOK-013, not as `.keyword` tokens) |
-| AC-TOK-002 | Structural punctuation tokens MUST be recognized: `{`, `}`, `[`, `]`, `(`, `)`, `:`, `,`, `.`, `;`, `~` |
-| AC-TOK-003 | Relationship operator tokens MUST be recognized: `<` (one-to-many), `>` (many-to-one), `-` (one-to-one), `<>` (many-to-many) |
-| AC-TOK-004 | Single-quoted strings `'hello world'` MUST produce a `.stringLiteral` token; `stringValue` equals the unquoted content |
-| AC-TOK-005 | Double-quoted identifiers `"my column"` MUST produce a `.quotedIdentifier` token; `stringValue` equals the unquoted content |
-| AC-TOK-006 | Backtick expressions `` `NOW()` `` MUST produce an `.expressionLiteral` token; `stringValue` equals the unquoted content |
-| AC-TOK-007 | Multi-line strings delimited by triple single quotes (`'''...'''`) MUST produce a `.multiLineString` token with content between delimiters; leading indentation common to all lines is stripped per DBML rules |
-| AC-TOK-008 | Unquoted identifiers (alphanumeric + underscore, starting with letter or underscore) MUST produce `.identifier` tokens |
+| AC-TOK-001 | The lexer MUST produce keyword tokens, in any case (`Table`, `table`, `TABLE`), for: `Project`, `Table`, `Enum`, `Ref`, `TableGroup`, `TablePartial`, `Note`, `indexes`, `checks`, `Records`, `as`, `not`, `unique`, `pk`, `primary`, `key`, `increment`, `default`, `ref`, `note`, `type`, `name`, `cascade`, `restrict`, `set`, `no`, `action`, `delete`, `update`, `headercolor`, `color`, `btree`, `hash` (`null`, `true`, and `false` are recognized as literal tokens per AC-TOK-012/AC-TOK-013, not as `.keyword` tokens). `ref` and `note` in small letters have a kind of their own |
+| AC-TOK-002 | Structural punctuation tokens MUST be recognized: `{`, `}`, `[`, `]`, `(`, `)`, `:`, `,`, `.`, `;`, `~`, `+` |
+| AC-TOK-003 | Relationship operator tokens MUST be recognized: `<` (one-to-many), `>` (many-to-one), `-` (one-to-one), `<>` (many-to-many), and `?` for an optional side of an operator |
+| AC-TOK-004 | Single-quoted strings `'hello world'` MUST produce a `.stringLiteral` token; `stringValue` equals the unquoted content, with its escapes replaced (AC-TOK-038) |
+| AC-TOK-005 | Double-quoted identifiers `"my column"` MUST produce a `.quotedIdentifier` token; `stringValue` equals the unquoted content, with its escapes replaced (AC-TOK-038) |
+| AC-TOK-006 | Backtick expressions `` `NOW()` `` MUST produce an `.expressionLiteral` token; `stringValue` equals the unquoted content. It can have several lines, and a backslash in it stays as it is |
+| AC-TOK-007 | Multi-line strings delimited by triple single quotes (`'''...'''`) MUST produce a `.multiLineString` token with content between delimiters; leading indentation common to all lines is stripped per DBML rules, and so are the lines without a text at both ends, also the one in front of the closing quotes |
+| AC-TOK-008 | Unquoted identifiers (alphanumeric + underscore) MUST produce `.identifier` tokens. They can start with a digit, if they are no number: `2fa_secret`, `1st` |
 | AC-TOK-009 | Single-line comments `// ...` MUST consume all characters to end of line and produce a `.comment` token |
 | AC-TOK-010 | Integer literals (`42`, `0`, `99999`) MUST produce `.integerLiteral` tokens |
-| AC-TOK-011 | Decimal literals (`3.14`, `.5`, `5.`) MUST produce `.decimalLiteral` tokens |
-| AC-TOK-012 | Boolean literals `true` and `false` MUST produce `.boolLiteral` tokens |
-| AC-TOK-013 | The null literal `null` MUST produce a `.nullLiteral` token |
+| AC-TOK-011 | Decimal literals (`3.14`, `.5`, `5.`, `1e10`, `1.5E-3`) MUST produce `.decimalLiteral` tokens. A dot behind or in front of a name is a `.dot` token: `users.5`, `5.id` |
+| AC-TOK-012 | Boolean literals `true` and `false`, in any case, MUST produce `.boolLiteral` tokens; their `stringValue` is in small letters |
+| AC-TOK-013 | The null literal `null`, in any case, MUST produce a `.nullLiteral` token |
 | AC-TOK-014 | Hex color literals (`#FF0000`, `#3498db`) MUST produce `.hexColorLiteral` tokens |
 | AC-TOK-015 | The dot `.` MUST produce a `.dot` token for schema-qualified names (`schema.table.column`) |
 | AC-TOK-016 | Newline characters (`\n`, `\r\n`, `\r`) MUST produce `.newline` tokens; each newline increments the line counter by exactly one |
@@ -78,6 +78,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-TOK-028 | Unicode content in identifiers and strings (CJK characters, emoji, accented characters) is tokenized with correct byte offsets |
 | AC-TOK-029 | A very long string literal (10,000+ characters) is tokenized without error or truncation |
 | AC-TOK-030 | Consecutive single-line comments on separate lines each produce their own `.comment` token |
+| AC-TOK-038 | In `'...'`, `'''...'''` and `"..."`, a backslash starts an escape: `\n`, `\t`, `\r`, `\0`, `\b`, `\v`, `\f`, `\uXXXX`. A line break behind the backslash is left out, and any other character stands for itself: `\'`, `\"`, `\\`. A `\u` without four hexadecimal digits and a backslash in front of a space stay as they are |
 
 ### AC-TOK: Lexer Error Recovery
 
@@ -85,7 +86,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 |----|-------------------|
 | AC-TOK-031 | An unterminated single-quoted string `'hello` produces a `.stringLiteral` token with partial content and an error diagnostic (`unterminatedString`) |
 | AC-TOK-032 | An unterminated double-quoted identifier `"hello` produces a `.quotedIdentifier` token with partial content and an error diagnostic (`unterminatedQuotedIdentifier`) |
-| AC-TOK-033 | An unterminated backtick expression `` `expr `` produces an `.expressionLiteral` token with partial content and an error diagnostic (`unterminatedExpression`) |
+| AC-TOK-033 | An unterminated backtick expression `` `expr `` (no closing backtick in the whole text) produces an `.expressionLiteral` token with the content up to the end of its line and an error diagnostic (`unterminatedExpression`) |
 | AC-TOK-034 | An unterminated multi-line string `'''hello` (no closing `'''`) produces a `.multiLineString` token with partial content and an error diagnostic (`unterminatedMultiLineString`) |
 | AC-TOK-035 | An unexpected character (e.g., `@`, `$`, `\`) produces an `.unknown` token and an error diagnostic (`unexpectedCharacter`) |
 | AC-TOK-036 | Input containing multiple distinct lexer errors collects all error diagnostics in a single pass; subsequent tokens after each error are still lexed |
@@ -115,6 +116,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-PRJ-007 | The AST `range` spans from the `Project` keyword through the closing `}` |
 | AC-PRJ-008 | Multi-line string notes with `'''...'''` in project definitions are parsed with indentation stripping applied |
 | AC-PRJ-009 | Multiple `Project` blocks in a single file produce a `duplicateDefinition` warning diagnostic; the last definition wins |
+| AC-PRJ-010 | The keys of settings are in small letters in the AST: `Database_Type: "PostgreSQL"` parses with the key `database_type`. A text can have any kind of quotes, and a number can have a sign |
 
 ---
 
@@ -145,6 +147,8 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-TBL-012 | Table name using double-quoted identifier `Table "my table" { }` parses with `name == "my table"` |
 | AC-TBL-013 | Multiple tables in a single DBML file parse as separate `TableDefinition` entries in the AST |
 | AC-TBL-014 | Table with standalone `Note` block (inside table body) parses the note as the table's note content |
+| AC-TBL-015 | `indexes`, `checks`, `Records` and `Note` start a part of the table only in front of a `{` (`Records` also in front of a `(` or `[`, `Note` also in front of a `:`). In all other places they are names: `note varchar` is a column |
+| AC-TBL-016 | The keys of table settings are in small letters in the AST: `[HeaderColor: #FFF]` parses with the key `headercolor`. A text can have any kind of quotes, and a number can have a sign |
 
 ---
 
@@ -155,7 +159,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AST Type | Fields |
 |----------|--------|
 | `ColumnDefinition` | `name: String`, `type: ColumnType`, `settings: [ColumnSetting]`, `range: SourceRange` |
-| `ColumnType` | `name: String`, `args: [String]?`, `range: SourceRange` |
+| `ColumnType` | `schema: String?`, `name: String`, `args: [String]?`, `range: SourceRange` |
 | `ColumnSetting` | Enum: `.primaryKey`, `.notNull`, `.null`, `.unique`, `.increment`, `.default(DefaultValue)`, `.note(NoteContent)`, `.ref(InlineRef)`, `.check(String)` |
 | `DefaultValue` | Enum: `.string(String)`, `.number(Double)`, `.boolean(Bool)`, `.expression(String)`, `.null` |
 
@@ -184,6 +188,12 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-COL-019 | `column_name "double precision"` (quoted type name with spaces) parses with `type.name == "double precision"` |
 | AC-COL-020 | `column_name varchar [null]` explicitly parses with `.null` setting |
 | AC-COL-021 | `` column_name int [check: `amount > 0`] `` parses with `.check("amount > 0")` setting |
+| AC-COL-022 | `status v2.job_status [not null]` parses with `type.schema == "v2"`, `type.name == "job_status"` and its settings |
+| AC-COL-023 | Array types keep their brackets, and then their arguments too, in the name: `text[]`, `int[3][3]`, `varchar(10)[]`. These brackets are empty or have a number inside, and there is no space in front of them. All others hold settings: `id int[pk]` |
+| AC-COL-024 | Each entry of `type.args` is the text between two commas as it is written: `numeric(10, -2)` has `["10", "-2"]`, `enum('a', 'b')` has `["'a'", "'b'"]` |
+| AC-COL-025 | A number as default can have signs in front: `[default: -5]` parses with `.default(.number(-5))` |
+| AC-COL-026 | A default in double quotes parses as `.string`, and so does a value of an enum, without the names in front of it: `[default: status.active]` parses with `.default(.string("active"))` |
+| AC-COL-027 | `pk` and `unique` can stand behind the type without brackets, as in old DBML files: `id integer pk` |
 
 ---
 
@@ -215,6 +225,8 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-IDX-011 | Multiple index entries within a single `indexes { }` block are parsed in declaration order |
 | AC-IDX-012 | The `indexes` block `range` spans from the `indexes` keyword through the closing `}` |
 | AC-IDX-013 | `` indexes { (col1, (`lower(col2)`)) } `` parses a composite index mixing column and expression entries |
+| AC-IDX-014 | `indexes { (id [asc], name [desc]) }` parses a composite index on two columns; the sort order is not in the AST |
+| AC-IDX-015 | Names in one line are one index, also without parentheses: `indexes { id name [unique] }` parses as `(id, name) [unique]` does |
 
 ---
 
@@ -234,6 +246,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-CHK-002 | `` `amount > 0` [name: 'positive_amount'] `` parses with `name == "positive_amount"` |
 | AC-CHK-003 | Multiple check constraints within a table are parsed in declaration order |
 | AC-CHK-004 | The `range` spans from the opening backtick through the end of the optional settings block |
+| AC-CHK-005 | A `checks { }` block inside a table body holds check constraints, one or more. They are in `checkConstraints` together with those of the table body, in declaration order |
 
 ---
 
@@ -244,7 +257,8 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AST Type | Fields |
 |----------|--------|
 | `RelationshipDefinition` | `name: String?`, `form: RelationshipForm`, `leftEndpoint: RelEndpoint`, `rightEndpoint: RelEndpoint`, `operator: RelOperator`, `settings: [RelSetting]`, `range: SourceRange` |
-| `RelEndpoint` | `schema: String?`, `table: String`, `columns: [String]`, `range: SourceRange` |
+| `RelEndpoint` | `schema: String?`, `table: String`, `columns: [String]`, `isOptional: Bool`, `range: SourceRange` |
+| `InlineRef` | `operator: RelOperator`, `endpoint: RelEndpoint`, `isOptional: Bool` (the side of the column), `range: SourceRange` |
 | `RelOperator` | Enum: `.oneToMany` (`<`), `.manyToOne` (`>`), `.oneToOne` (`-`), `.manyToMany` (`<>`) |
 | `RelationshipForm` | Enum: `.longBlock`, `.shortLine`, `.inline` |
 | `RelSetting` | Enum: `.onDelete(ReferentialAction)`, `.onUpdate(ReferentialAction)` |
@@ -272,6 +286,10 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-REL-016 | Multiple inline refs on a single column: `[ref: > t1.id, ref: < t2.id]` produce separate `RelationshipDefinition` entries |
 | AC-REL-017 | The AST `range` for long-form spans from the `Ref` keyword through the closing `}` |
 | AC-REL-018 | The AST `range` for short-form spans from `Ref` through the end of the settings block (or last endpoint if no settings) |
+| AC-REL-019 | A `?` beside an operator makes this side optional: `Ref: posts.user_id >? users.id` parses with `rightEndpoint.isOptional == true` (a post can be without a user), `Ref: posts.user_id ?> users.id` with `leftEndpoint.isOptional == true` (a user can be without a post). This is so in all three forms |
+| AC-REL-020 | A long form block has one relationship. Each further one in it produces a `malformedRelationship` error diagnostic at its line; it is still parsed, with this line as its `range` |
+| AC-REL-021 | An endpoint has a table, a column, and maybe a schema. One with more names, such as `s.t.x.id`, produces a `malformedRelationship` error diagnostic at the whole endpoint, and no relationship |
+| AC-REL-022 | An inline reference with only one name is to a column of the same table: in `Table users { id int\n boss int [ref: > id] }`, the right endpoint is `users.id`. In a `TablePartial`, `table` is the name of the partial; it stands for each table that uses it. In the other forms, an endpoint without a column produces a `malformedRelationship` error diagnostic; the relationship is kept, with empty `columns` |
 
 ---
 
@@ -281,7 +299,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 
 | AST Type | Fields |
 |----------|--------|
-| `EnumDefinition` | `schema: String?`, `name: String`, `values: [EnumValue]`, `range: SourceRange` |
+| `EnumDefinition` | `schema: String?`, `name: String`, `alias: String?`, `values: [EnumValue]`, `range: SourceRange` |
 | `EnumValue` | `name: String`, `settings: [EnumValueSetting]`, `range: SourceRange` |
 | `EnumValueSetting` | Enum: `.note(NoteContent)` |
 
@@ -297,6 +315,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-ENM-006 | The AST `range` spans from the `enum` keyword through the closing `}` |
 | AC-ENM-007 | Multiple enum definitions in a file parse as separate `EnumDefinition` entries |
 | AC-ENM-008 | Enum values separated by newlines (no explicit separators) parse correctly |
+| AC-ENM-009 | `enum v2.job_status as JobStatus { created }` parses with `alias == "JobStatus"` |
 
 ---
 
@@ -321,6 +340,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-GRP-005 | Empty table group `TableGroup empty { }` parses with zero table references |
 | AC-GRP-006 | The AST `range` spans from the `TableGroup` keyword through the closing `}` |
 | AC-GRP-007 | Multiple table groups in a file parse as separate `TableGroupDefinition` entries |
+| AC-GRP-008 | `TableGroup name [note: 'description'] { }` parses the setting as the note of the group. A `Note` in the body comes before it |
 
 ---
 
@@ -330,7 +350,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 
 | AST Type | Fields |
 |----------|--------|
-| `TablePartialDefinition` | `name: String`, `settings: [TableSetting]`, `columns: [ColumnDefinition]`, `indexes: [IndexDefinition]`, `range: SourceRange` |
+| `TablePartialDefinition` | `name: String`, `settings: [TableSetting]`, `columns: [ColumnDefinition]`, `indexes: [IndexDefinition]`, `checkConstraints: [CheckConstraint]`, `note: NoteContent?`, `range: SourceRange` |
 | `PartialInjection` | `partialName: String`, `range: SourceRange` |
 
 ### AC-PRT: TablePartial Parsing
@@ -345,6 +365,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-PRT-006 | The `range` for the partial definition spans from the `TablePartial` keyword through the closing `}` |
 | AC-PRT-007 | The `range` for an injection spans from the `~` through the partial name |
 | AC-PRT-008 | A `~name` without a `TablePartial` of this name, before or after the table, produces an `undefinedPartial` warning diagnostic at the injection; the injection stays in the AST |
+| AC-PRT-009 | A `TablePartialDefinition` MAY include check constraints and a note, as a setting or in its body, parsed identically to those of a table |
 
 > **Note:** Partial injection expansion (replacing `~partial_name` with the partial's columns) is NOT performed by the parser. The AST stores injections as-is; consumers must resolve them. See AC-GAP-004.
 
@@ -356,7 +377,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 
 | AST Type | Fields |
 |----------|--------|
-| `NoteContent` | `text: String`, `style: NoteStyle`, `range: SourceRange` |
+| `NoteContent` | `name: String?`, `text: String`, `style: NoteStyle`, `range: SourceRange` |
 | `NoteStyle` | Enum: `.inlineSetting`, `.standaloneShort`, `.standaloneBlock`, `.multiLine` |
 
 ### AC-NTE: Note Parsing
@@ -367,12 +388,14 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-NTE-002 | Standalone short note `Note: 'text'` parses with `style == .standaloneShort` and `text == "text"` |
 | AC-NTE-003 | Standalone block note `Note { 'text' }` parses with `style == .standaloneBlock` and `text == "text"` |
 | AC-NTE-004 | Multi-line note `Note: '''line1\nline2\nline3'''` parses with `style == .multiLine`; content preserves internal newlines |
-| AC-NTE-005 | Multi-line note with leading indentation: the minimum indentation common to all non-empty lines is stripped per DBML rules |
+| AC-NTE-005 | Multi-line note with leading indentation: the minimum indentation common to all non-empty lines is stripped per DBML rules, and so are the lines without a text at both ends |
 | AC-NTE-006 | Empty note `Note: ''` parses with `text == ""` |
-| AC-NTE-007 | Note containing escaped single quotes: `Note: 'it''s a note'` parses with `text == "it's a note"` |
-| AC-NTE-008 | Notes can appear inside: `Project`, `Table` (body-level), column settings, enum value settings, index settings, and `TableGroup` |
+| AC-NTE-007 | Note containing escaped single quotes: `Note: 'it\'s a note'` and `Note: 'it''s a note'` parse with `text == "it's a note"` |
+| AC-NTE-008 | Notes can appear inside: `Project`, `Table` (body-level), column settings, enum value settings, index settings, `TableGroup`, and `TablePartial` |
 | AC-NTE-009 | A standalone `Note` at the file top level (outside any construct) parses as a file-level note in `DbmlSchema.notes` |
 | AC-NTE-010 | Multi-line string `'''...'''` inside a `Note { ... }` block parses the multi-line content with indentation stripping |
+| AC-NTE-011 | A file-level note can have a name and settings: `Note reminder [color: #F4D03F] { 'text' }` parses with `name == "reminder"`. The settings are not in the AST |
+| AC-NTE-012 | Empty block note `Note { }` parses with `text == ""` |
 
 ---
 
@@ -382,7 +405,7 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 
 | AST Type | Fields |
 |----------|--------|
-| `RecordBlock` | `rows: [RecordRow]`, `range: SourceRange` |
+| `RecordBlock` | `table: TableReference?`, `columns: [String]?`, `rows: [RecordRow]`, `range: SourceRange` |
 | `RecordRow` | `values: [RecordValue]`, `range: SourceRange` |
 | `RecordValue` | Enum: `.string(String)`, `.number(Double)`, `.boolean(Bool)`, `.null`, `.expression(String)` |
 
@@ -397,7 +420,11 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-REC-005 | Null values `null` in records parse as `.null` |
 | AC-REC-006 | Expression values `` `now()` `` in records parse as `.expression("now()")` |
 | AC-REC-007 | An empty `Records { }` block parses with zero rows |
-| AC-REC-008 | Records with inconsistent column count (different number of values per row) produce a `raggedRecords` warning diagnostic; rows are still parsed |
+| AC-REC-008 | Records with inconsistent column count (different number of values per row) produce a `raggedRecords` warning diagnostic; rows are still parsed. A row is compared with the column list of the block, or with the first row, if there is no list |
+| AC-REC-009 | `Records (id, name) { }` inside a table parses with `columns == ["id", "name"]`. Outside a table, the block names its table too, `Records schema1.users(id, name) { }`, and is in `DbmlSchema.records`. The setting `[example]` is not in the AST |
+| AC-REC-010 | Numbers can have signs, strings can have any kind of quotes, and a value of an enum is its last name: `status.active` in records parses as `.string("active")` |
+| AC-REC-011 | Each line is a row. A field without a value parses as `.null`: `1, , 3` has three values |
+| AC-REC-012 | A token that is no value, such as a word without quotes, produces an `unexpectedToken` error diagnostic; its field is `.null`, and the other values of the row keep their places |
 
 ---
 
@@ -413,6 +440,8 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-CMT-004 | Comments inside a block construct (table, enum, etc.) do not terminate the block |
 | AC-CMT-005 | A trailing comment on the same line after a definition (e.g., `id integer [pk] // primary key`) does not affect parsing of that definition |
 | AC-CMT-006 | `//` inside a single-quoted string literal `'http://example.com'` does NOT start a comment; the full URL is part of the string value |
+| AC-CMT-007 | A block comment `/* text */` produces a `.comment` token and no AST node. It can stand wherever a blank can, also inside a line: `id /* key */ integer [pk]`. One over several lines is a line break too. It ends at the first `*/` |
+| AC-CMT-008 | A block comment without its `*/` reaches to the end of the text and produces an error diagnostic (`unterminatedComment`) |
 
 ---
 
@@ -427,18 +456,24 @@ Source String → DbmlLexer (tokens) → DbmlParser (AST) → DbmlSchema (semant
 | AC-ERR-003 | An unclosed table body `Table users { id int` produces an `unclosedBlock` error diagnostic mentioning "Expected `}`" and the parser implicitly closes the block |
 | AC-ERR-004 | An unclosed enum body `enum status { draft` produces an `unclosedBlock` error diagnostic and the parser implicitly closes the block |
 | AC-ERR-005 | An unclosed indexes block `indexes { id` produces an `unclosedBlock` error diagnostic and implicit close |
-| AC-ERR-006 | An unknown top-level keyword (e.g., `View users { }`) produces an `unexpectedToken` error diagnostic; the parser skips to the next recognizable construct |
-| AC-ERR-007 | A malformed column definition (e.g., missing type: `id [pk]`) produces a `malformedColumn` error diagnostic; subsequent columns in the same table are still parsed |
+| AC-ERR-006 | An unknown top-level keyword (e.g., `View users { }`) produces one `unexpectedToken` error diagnostic; the parser leaves out its whole block and continues with the next definition |
+| AC-ERR-007 | A malformed column definition (e.g., missing type: `id [pk]`, or more than two names in the type: `id a.b.c`) produces a `malformedColumn` error diagnostic; the rest of its line is left out, and subsequent columns in the same table are still parsed. The type is in the line of the column name |
 | AC-ERR-008 | A malformed relationship (e.g., missing operator: `Ref: users.id posts.user_id`) produces a `malformedRelationship` error diagnostic; subsequent definitions are still parsed |
-| AC-ERR-009 | Duplicate table names produce a `duplicateDefinition` warning diagnostic identifying both table definitions |
-| AC-ERR-010 | Duplicate enum names produce a `duplicateDefinition` warning diagnostic |
+| AC-ERR-009 | Duplicate table names produce a `duplicateDefinition` warning diagnostic identifying both table definitions. A name without a schema is in the schema `public`, so `users` and `public.users` are duplicates. `"a.b"` (a dot in the name) and `a.b` are not |
+| AC-ERR-010 | Duplicate enum names produce a `duplicateDefinition` warning diagnostic, and so do duplicate `TablePartial` names |
 | AC-ERR-011 | Error position accuracy: a diagnostic for an error on line 5 MUST report `range.start.line == 4` (0-based) |
 | AC-ERR-012 | Input containing multiple distinct errors collects all diagnostics in source order |
 | AC-ERR-013 | Malformed input with recoverable errors still produces a `DbmlSchema` containing all successfully parsed definitions |
-| AC-ERR-014 | An invalid column setting (e.g., `[unknown_setting]`) produces an `unknownSetting` warning diagnostic; the column itself is still parsed with other valid settings |
-| AC-ERR-015 | Missing comma between settings `[pk not null]` produces a `missingSeparator` error diagnostic at the second setting, in every settings list; both settings are still parsed |
+| AC-ERR-014 | An invalid column setting (e.g., `[unknown_setting]`) produces an `unknownSetting` warning diagnostic; the column itself is still parsed with other valid settings. The value of the unknown setting is left out |
+| AC-ERR-015 | Missing comma between settings `[pk not null]` produces a `missingSeparator` error diagnostic at the second setting, in every settings list; both settings are still parsed. It is the same for names in parentheses: `(id name)` |
 | AC-ERR-016 | An invalid referential action value (e.g., `[delete: invalid]`) produces an `invalidReferentialAction` error diagnostic |
 | AC-ERR-017 | Trailing content after a complete DBML file (e.g., random text after the last closing `}`) produces a diagnostic about unexpected trailing content |
+| AC-ERR-018 | A list without its `]` or `)` produces an `unclosedBlock` error diagnostic where it ends: in front of the next bracket, or at the end of its line. Behind a comma it goes on in the next line, if this one starts like a setting (`note: 'x'`, `pk,`, `not null`). So a list takes nothing from the next column or table |
+| AC-ERR-019 | A block without its `}` ends where the next definition starts in a new line. It produces an `unclosedBlock` error diagnostic there, and both definitions are parsed |
+| AC-ERR-020 | A token that does not fit into a block produces an `unexpectedToken` error diagnostic and is left out. If it is a bracket, everything up to its closing bracket is left out |
+| AC-ERR-021 | Duplicate column names in a table or a `TablePartial` produce a `duplicateColumnName` warning diagnostic at the later column; both columns are in the AST |
+| AC-ERR-022 | A known setting without its `:` or its value (`[default: , pk]`) produces an `expectedToken` error diagnostic, and a `ref` without its operator or endpoint a `malformedRelationship` error diagnostic. The setting is left out; the other ones are still parsed |
+| AC-ERR-023 | There is at most one `unexpectedToken` error diagnostic for each line: `Enum status { draft, published, archived }` has one, and three values |
 
 ### DbmlDiagnosticCode
 
@@ -450,22 +485,24 @@ Every diagnostic produced by the parser has a non-nil `code` field set to one of
 | `unterminatedQuotedIdentifier` | error | AC-TOK-032 | Double-quoted identifier not closed |
 | `unterminatedExpression` | error | AC-TOK-033 | Backtick expression not closed |
 | `unterminatedMultiLineString` | error | AC-TOK-034 | Triple-quoted multi-line string not closed |
+| `unterminatedComment` | error | AC-CMT-008 | Block comment `/* */` not closed |
 | `unexpectedCharacter` | error | AC-TOK-035 | Character cannot be classified into any token |
 | `invalidHexColor` | error | AC-TOK-037 | Malformed hex color literal |
-| `unexpectedToken` | error | AC-ERR-006 | Token not expected in current context |
-| `expectedToken` | error | — | A definition starts without its name, `:` or `{` |
-| `unclosedBlock` | error | AC-ERR-003/004/005 | Block construct `{ }` not closed |
+| `unexpectedToken` | error | AC-ERR-006/020/023, AC-REC-012 | Token not expected in current context |
+| `expectedToken` | error | AC-ERR-022 | A definition starts without its name, `:` or `{`, or a setting has no `:` or no value |
+| `unclosedBlock` | error | AC-ERR-003/004/005/018/019 | Block construct `{ }` or list in `[ ]` or `( )` not closed |
 | `malformedColumn` | error | AC-ERR-007 | Column definition missing required elements |
-| `malformedRelationship` | error | AC-ERR-008 | Relationship definition missing required elements |
+| `malformedRelationship` | error | AC-ERR-008/022, AC-REL-020/021/022 | Relationship definition missing required elements, or with too many of them |
 | `duplicateDefinition` | warning | AC-ERR-009/010, AC-PRJ-009 | Two definitions share the same name |
+| `duplicateColumnName` | warning | AC-ERR-021 | Two columns of one table share the same name |
 | `unknownSetting` | warning | AC-ERR-014 | Unrecognized setting key in a settings block |
-| `missingSeparator` | error | AC-ERR-015 | Missing comma between settings |
+| `missingSeparator` | error | AC-ERR-015 | Missing comma between settings, or between names in parentheses |
 | `invalidReferentialAction` | error | AC-ERR-016 | Invalid value for `delete:` or `update:` action |
 | `undefinedPartial` | warning | AC-PRT-008 | `~partial_name` references a partial not defined in this file |
 | `raggedRecords` | warning | AC-REC-008 | Record rows have inconsistent column counts |
 | `emptyInput` | info | AC-EDG-001 | Input string is empty |
 | `depthLimitExceeded` | error | — | Never produced, because no DBML text can nest deeply (AC-PERF-004) |
-| `duplicateTableName`, `duplicateEnumName`, `duplicateColumnName`, `invalidRelationshipOperator`, `invalidColumnSetting` | — | — | Never produced |
+| `duplicateTableName`, `duplicateEnumName`, `invalidRelationshipOperator`, `invalidColumnSetting` | — | — | Never produced |
 
 ---
 
@@ -521,7 +558,7 @@ let fileResult: DbmlParseResult = try parser.parseFile(at: fileURL)
 | AC-PERF-001 | **Hardware baseline:** Apple Silicon (M1 or later), Swift compiler `-O` (optimized) release build, median of 3 runs |
 | AC-PERF-002 | Lexing a 1 MB DBML file MUST complete in under 500ms |
 | AC-PERF-003 | Full parsing (lex + parse + schema construction) of a 1 MB DBML file MUST complete in under 1000ms |
-| AC-PERF-004 | No text can overflow the stack: the parser has no function that calls itself, and the depth of the AST does not depend on the text. So 100,000 brackets of one kind can be parsed on a thread with 512 KB of stack |
+| AC-PERF-004 | No text can overflow the stack: the parser has no function that calls itself once per nesting level, and the depth of the AST does not depend on the text. So 100,000 brackets of one kind can be parsed on a thread with 512 KB of stack |
 | AC-PERF-005 | Memory allocated during parsing MUST NOT exceed 10x input byte size |
 | AC-PERF-006 | Lexing time scales linearly O(n); doubling input size produces no more than 2.5x increase in time |
 | AC-PERF-007 | No global mutable state; multiple `DbmlParser` instances parse concurrently without contention |
@@ -552,6 +589,8 @@ let fileResult: DbmlParseResult = try parser.parseFile(at: fileURL)
 | AC-EDG-015 | Composite foreign key with 3+ columns: `Ref: t1.(a, b, c) > t2.(x, y, z)` parses all three columns per endpoint |
 | AC-EDG-016 | Empty string default: `[default: '']` parses as `.default(.string(""))` |
 | AC-EDG-017 | Backtick expression containing single quotes: `` `CONCAT('a', 'b')` `` parses with expression `"CONCAT('a', 'b')"` |
+| AC-EDG-018 | Keywords, the names of settings and their values can be in any case, as in the parser of the DBML project: a text all in small letters and the same text all in capital letters produce the same schema |
+| AC-EDG-019 | Every keyword can be a name: `Table table as enum { ref note }`. A definition starts only with its keyword, its name and a `{` (or `:` for a `Ref`) |
 
 ---
 
@@ -608,6 +647,7 @@ public struct DbmlSchema: Sendable, Equatable {
     public let tableGroups: [TableGroupDefinition]
     public let tablePartials: [TablePartialDefinition]
     public let notes: [NoteContent]  // file-level standalone notes
+    public let records: [RecordBlock]  // records outside of the tables
 }
 ```
 
@@ -639,11 +679,11 @@ public struct DbmlToken: Sendable, Equatable {
 }
 
 public enum DbmlTokenKind: String, Sendable, Equatable, Hashable, Codable {
-    // Keywords, with their text as the raw value
+    // Keywords, in any case, with their text as the raw value
     case kwProject, kwTable, kwEnum, kwRef, kwTableGroup, kwTablePartial, kwNote
     case kwIndexes, kwChecks, kwRecords, kwAs
     case kwNull, kwNot, kwUnique, kwPk, kwPrimary, kwKey, kwIncrement, kwDefault
-    case kwRefLower, kwNoteLower    // ref, note
+    case kwRefLower, kwNoteLower    // ref, note in small letters
     case kwType, kwName, kwHeadercolor, kwColor, kwBtree, kwHash, kwCheck
     case kwCascade, kwRestrict, kwSet, kwNo, kwAction, kwDelete, kwUpdate
     case kwTrue, kwFalse
@@ -674,17 +714,19 @@ public enum DbmlTokenKind: String, Sendable, Equatable, Hashable, Codable {
     case dot                        // .
     case semicolon                  // ;
     case tilde                      // ~
+    case plus                       // +
 
     // Relationship Operators
     case lessThan                   // <  (one-to-many)
     case greaterThan                // >  (many-to-one)
     case dash                       // -  (one-to-one)
     case manyToMany                 // <> (many-to-many)
+    case questionMark               // ?  (an optional side)
 
     // Whitespace & Comments
     case newline                    // \n, \r\n, \r
     case whitespace                 // spaces, tabs
-    case comment                    // // ...
+    case comment                    // // ... and /* ... */
 
     // Special
     case eof                        // end of input
@@ -744,6 +786,7 @@ public struct ColumnDefinition: Sendable, Equatable {
 }
 
 public struct ColumnType: Sendable, Equatable {
+    public let schema: String?
     public let name: String
     public let args: [String]?
     public let range: SourceRange
@@ -772,6 +815,7 @@ public enum DefaultValue: Sendable, Equatable {
 public struct InlineRef: Sendable, Equatable {
     public let `operator`: RelOperator
     public let endpoint: RelEndpoint
+    public let isOptional: Bool     // the side of the column
     public let range: SourceRange
 }
 ```
@@ -831,6 +875,7 @@ public struct RelEndpoint: Sendable, Equatable {
     public let schema: String?
     public let table: String
     public let columns: [String]
+    public let isOptional: Bool
     public let range: SourceRange
 }
 
@@ -867,6 +912,7 @@ public enum ReferentialAction: Sendable, Equatable {
 public struct EnumDefinition: Sendable, Equatable {
     public let schema: String?
     public let name: String
+    public let alias: String?
     public let values: [EnumValue]
     public let range: SourceRange
 }
@@ -912,6 +958,8 @@ public struct TablePartialDefinition: Sendable, Equatable {
     public let settings: [TableSetting]
     public let columns: [ColumnDefinition]
     public let indexes: [IndexDefinition]
+    public let checkConstraints: [CheckConstraint]
+    public let note: NoteContent?
     public let range: SourceRange
 }
 
@@ -925,6 +973,7 @@ public struct PartialInjection: Sendable, Equatable {
 
 ```swift
 public struct NoteContent: Sendable, Equatable {
+    public let name: String?
     public let text: String
     public let style: NoteStyle
     public let range: SourceRange
@@ -942,6 +991,8 @@ public enum NoteStyle: Sendable, Equatable {
 
 ```swift
 public struct RecordBlock: Sendable, Equatable {
+    public let table: TableReference?
+    public let columns: [String]?
     public let rows: [RecordRow]
     public let range: SourceRange
 }
@@ -980,6 +1031,7 @@ public enum DbmlDiagnosticCode: String, Sendable, Equatable {
     case unterminatedQuotedIdentifier
     case unterminatedExpression
     case unterminatedMultiLineString
+    case unterminatedComment
     case unexpectedCharacter
     case invalidHexColor
     case expectedToken
@@ -1017,9 +1069,10 @@ public enum DbmlDiagnosticCode: String, Sendable, Equatable {
 | AC-GAP-006 | **No multi-file support** — Single `String` input only; no `import` or `include` directive | Multi-file DBML projects require pre-assembly of files before parsing |
 | AC-GAP-007 | **No streaming / async parsing** — `parse(_:)` requires the full source string in memory | Very large DBML files require full memory allocation |
 | AC-GAP-008 | **No custom type validation** — Column types are stored as raw `ColumnType` with string name; no dialect-specific type checking | Type validity checking (e.g., "is `BIGSERIAL` valid for PostgreSQL?") requires external rules |
-| AC-GAP-009 | **No block comments** — DBML specifies only `//` single-line comments; `/* */` is not part of the DBML spec | `/*` produces an `unexpectedCharacter` diagnostic |
+| AC-GAP-009 | **No block comments in each other** — As in DBML, the first `*/` ends a comment (AC-CMT-007) | The text behind it is read as DBML: `/* a /* b */ c */` leaves `c */` |
 | AC-GAP-010 | **Records column-name mapping not validated** — Record values are not validated against the table's column names, types, or count (beyond the `raggedRecords` warning) | Consumers must correlate record row positions with column definitions manually |
 | AC-GAP-011 | **No DBML version detection** — No version field or syntax version negotiation | Future DBML syntax changes may require a version-aware parser |
+| AC-GAP-012 | **Not all of DBML** — Not supported are `Dep` and `[dep: ...]`, `Metadata` and settings with free names (`[owner: 'x']` of a column), `DiagramView`, `use` and `reuse`, definitions inside a `Project`, and the settings `inactive`, `color` and `note` of a relationship | An unsupported definition produces an `unexpectedToken` error diagnostic, an unsupported column setting an `unknownSetting` warning diagnostic. Unsupported settings of an index, a check, an enum value, a relationship or a table group are left out without a message |
 
 ---
 

@@ -149,6 +149,84 @@ final class DbmlEdgeCaseTests: XCTestCase {
     }
   }
 
+  /// All letters in the text belong to keywords, so the case of the whole text can change.
+  // AC-EDG-018
+  func test_AC_EDG_018_keywordsInAnyCase() throws {
+    let source = """
+      Project _1 { database_type: '1'
+        Note: '2' }
+      Table _2._3 as _4 [headercolor: #123, note: '3'] {
+        _5 _6 [pk, not null, unique, increment, default: true, note: '4', ref: > _2._3._5, check: `1`]
+        _7 _6 [primary key, null, default: null]
+        ~_8
+        indexes { (_5, _7) [unique, pk, name: '5', type: hash, note: '6'] }
+        checks { `1` [name: '7'] }
+        Records (_5, _7) { 1, false }
+        Note { '8' }
+      }
+      TablePartial _8 [note: '9'] { _9 _6 }
+      Enum _6 as _10 { _11 [note: '10'] }
+      Ref _12: _2._3._5 > _2._3._7 [delete: set null, update: no action]
+      Ref { _2._3._5 < _2._3._7 [delete: set default, update: cascade] }
+      Ref: _2._3._5 - _2._3._7 [delete: restrict]
+      TableGroup _13 [color: #123, note: '11'] { _2._3 }
+      Note _14 { '12' }
+      Records _2._3(_5, _7) { 1, null }
+      """
+    let schema = try XCTUnwrap(parser.parse(source).schema)
+    XCTAssertEqual(schema.tables.first?.columns.map(\.settings.count), [8, 3])
+    XCTAssertEqual(schema.relationships.map(\.settings.count), [0, 2, 2, 1])
+    XCTAssertEqual([schema.tables.count, schema.tablePartials.count, schema.enums.count], [1, 1, 1])
+    XCTAssertEqual([schema.tableGroups.count, schema.notes.count, schema.records.count], [1, 1, 1])
+    for text in [source, source.lowercased(), source.uppercased()] {
+      XCTAssertEqual(parser.parse(text).diagnostics.map(\.message), [], text)
+      XCTAssertEqual(parser.parse(text).schema, schema, text)
+    }
+  }
+
+  // AC-EDG-019
+  func test_AC_EDG_019_keywordsAsNames() throws {
+    let words = [
+      "Project", "Table", "Enum", "Ref", "TableGroup", "TablePartial", "Note", "indexes", "checks", "Records", "as", "not", "null",
+      "unique", "pk", "primary", "key", "increment", "default", "type", "name", "set", "no", "delete", "color", "true", "btree", "check",
+    ]
+    for word in words + words.map({ $0.lowercased() }) {
+      let source = """
+        Project \(word) { }
+        Table \(word) as \(word) {
+          \(word) \(word) [ref: > \(word).\(word)]
+          id \(word)(1)
+          ~\(word)
+          indexes { \(word)
+            (\(word), id) }
+        }
+        TablePartial \(word) { \(word) \(word) }
+        Enum \(word) { \(word)
+          id }
+        Ref \(word): \(word).\(word) > \(word).(\(word), id)
+        Ref \(word) { \(word).\(word).\(word) > id.\(word) }
+        TableGroup \(word) { \(word)
+          \(word).\(word) }
+        Note \(word) { 'text' }
+        Records \(word)(\(word)) { 1 }
+        """
+      let result = parser.parse(source), schema = try XCTUnwrap(result.schema)
+      let table = try XCTUnwrap(schema.tables.first, word)
+      XCTAssertEqual(result.diagnostics.map(\.message), [], word)
+      XCTAssertEqual([schema.project?.name, table.name, table.alias, schema.notes.first?.name], [word, word, word, word])
+      XCTAssertEqual(table.columns.map(\.name), [word, "id"])
+      XCTAssertEqual(table.columns.map(\.type.name), [word, word])
+      XCTAssertEqual(table.partialInjections.map(\.partialName), [word])
+      XCTAssertEqual(table.indexes.map(\.columns), [[.column(word)], [.column(word), .column("id")]])
+      XCTAssertEqual(schema.tablePartials.map(\.name) + schema.tablePartials.flatMap { $0.columns.map(\.name) }, [word, word])
+      XCTAssertEqual(schema.enums.map(\.name) + schema.enums.flatMap { $0.values.map(\.name) }, [word, word, "id"])
+      XCTAssertEqual(schema.relationships.map(\.name), [nil, word, word])
+      XCTAssertEqual(schema.relationships.map(\.leftEndpoint.columns), [[word], [word], [word]])
+      XCTAssertEqual(schema.tableGroups.map(\.name) + schema.tableGroups.flatMap { $0.tables.map(\.name) }, [word, word, word])
+      XCTAssertEqual(schema.records.map(\.table?.name) + schema.records.map(\.columns?.first), [word, word])
+    }
+  }
+
   // AC-PERF-004
   func test_AC_PERF_004_deepBracketsFitTheStack() {
     // Each % stands for 100,000 brackets, open ones and then the closed ones.
@@ -164,6 +242,29 @@ final class DbmlEdgeCaseTests: XCTestCase {
         return DbmlParser().parse(text.replacing("%", with: brackets)).ast.map(depth)
       }
       XCTAssertLessThan(try XCTUnwrap(depth), 5, text)
+    }
+  }
+
+  // AC-PERF-006
+  func test_AC_PERF_006_lineBreaksAroundAText() {
+    // The time grows with the text, not with its square
+    func time(_ count: Int) -> Duration {
+      let breaks = String(repeating: "\n", count: count)
+      return (0..<3).map { _ in
+        computingTime { XCTAssertEqual(parser.parse("Note: '''\(breaks)a\(breaks)'''").schema?.notes.map(\.text), ["a"]) }
+      }.min()!
+    }
+    XCTAssertLessThan(time(20_000), time(5_000) * 8)
+  }
+
+  // AC-PERF-006
+  func test_AC_PERF_006_brackets() {
+    for (start, part) in [("Table t { a int", "[]"), ("Table t { a int [", "\n"), ("Table t { a int [pk,", "\n"), ("Table t { a int [", "pk,\n")] {
+      func time(_ count: Int) -> Duration {
+        let text = start + String(repeating: part, count: count) + "pk"
+        return (0..<3).map { _ in computingTime { XCTAssertEqual(parser.parse(text).schema?.tables.first?.columns.count, 1) } }.min()!
+      }
+      XCTAssertLessThan(time(40_000), time(10_000) * 8, start + part)
     }
   }
 }
