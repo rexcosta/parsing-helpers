@@ -81,6 +81,11 @@ private struct Scanner {
   var noDirectiveCloseAhead: Bool
   /// The same for the `"` at the end of a string over several lines.
   var noStringCloseAhead = false
+  /// The last `"` that such a search has found in a later line, and what stands behind it, without blanks. A string that
+  /// starts in front of it, with a `\"`, finds it too.
+  var nextQuote: (index: String.Index, rest: Substring.UnicodeScalarView)
+  /// No arrow of a flowchart starts in front of this sign: a search has read the row of signs up to here.
+  var noArrowBefore: String.Index
   /// True where a flowchart needs a node next. An `o` or `x` is its name there, not the head of an arrow.
   var expectsNode = true
 
@@ -99,6 +104,8 @@ private struct Scanner {
     self.openBlock = nil
     self.hasContent = false
     self.noDirectiveCloseAhead = false
+    self.nextQuote = (index, scalars[index...])
+    self.noArrowBefore = index
 
     // Skip UTF-8 BOM if present
     if !scalars.isEmpty && scalars[index] == "\u{FEFF}" {
@@ -452,15 +459,20 @@ private struct Scanner {
       case "\n", "\r":
         guard mode == .flowchart, !noStringCloseAhead else { return next }
         lineEnd = lineEnd ?? next
+        if !isMarkdown && nextQuote.index > next {
+          next = nextQuote.index
+          continue
+        }
       case "\\" where !isMarkdown && after < scalars.endIndex && (scalars[after] == "\"" || scalars[after] == "\\"):
         next = scalars.index(after: after) // an escaped character
         continue
-      case "\"":
-        let isClosing = isMarkdown
-          ? scalars[scalars.index(before: next)] == "`"
-          : lineEnd == nil || isCounterpart(of: opener, at: after)
-        if isClosing { return after }
+      case "\"" where isMarkdown:
+        if scalars[scalars.index(before: next)] == "`" { return after }
         if let lineEnd { return lineEnd }
+      case "\"":
+        guard let lineEnd else { return after }
+        if nextQuote.index != next { nextQuote = (next, scalars[after...].drop { $0 == " " || $0 == "\t" }) }
+        return isCounterpart(of: opener, in: nextQuote.rest) ? after : lineEnd
       default:
         break
       }
@@ -471,8 +483,7 @@ private struct Scanner {
   }
 
   /// Whether the text behind a string fits to the character before it, as the `]` of `["text"]`.
-  func isCounterpart(of opener: Unicode.Scalar?, at position: String.Index) -> Bool {
-    let rest = scalars[position...].drop { $0 == " " || $0 == "\t" }
+  func isCounterpart(of opener: Unicode.Scalar?, in rest: Substring.UnicodeScalarView) -> Bool {
     switch opener {
     case "[", ">": return rest.first == "]"
     case "(": return rest.first == ")"
@@ -556,7 +567,10 @@ private struct Scanner {
   ///
   /// `--`, `==` and `-.` open an arrow with a text. Its second half can leave out the first dash of a dotted line: `.->`.
   mutating func tryFlowchartArrow() -> MermaidToken? {
+    guard index >= noArrowBefore else { return nil }
     var rest = scalars[index...]
+    // If a row of signs is no arrow, its rest is none either
+    defer { noArrowBefore = rest.startIndex }
     func skip(_ scalar: Unicode.Scalar) -> Int {
       let run = rest.prefix { $0 == scalar }
       rest = rest[run.endIndex...]

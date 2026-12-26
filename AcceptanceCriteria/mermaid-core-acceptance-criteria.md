@@ -1069,6 +1069,7 @@ Performance targets are for parse-only operations (lexing + parsing to produce A
 | PP-02 | Parsing time scales linearly with the number of tokens for non-nested diagrams; for nested diagrams (subgraphs, composite states), time scales linearly with the depth × breadth product |
 | PP-03 | The total lex + parse time for each input size category meets or exceeds the targets in the table above |
 | PP-04 | Peak memory usage during parsing does not exceed the limits in the table above |
+| PP-11 | Lexing time scales linearly for unusual texts too, such as a long row of `.`, `-` or `=` that is no arrow, or many strings without an end |
 
 ### 18.2 Async and Cancellation
 
@@ -1286,8 +1287,8 @@ erDiagram
 | GP- | 5. General Parsing Rules | Declaration detection, statements, labels, accessibility | 46 |
 | FP- | `mermaid-flowchart-acceptance-criteria.md` | Nodes, edges, subgraphs, styles | 72 |
 | SP- | `mermaid-sequence-acceptance-criteria.md` | Participants, messages, blocks, notes | 81 |
-| CP- | `mermaid-class-acceptance-criteria.md` | Classes, members, relationships, namespaces | 68 |
-| STP- | `mermaid-state-acceptance-criteria.md` | States, transitions, composites, regions | 60 |
+| CP- | `mermaid-class-acceptance-criteria.md` | Classes, members, relationships, namespaces | 69 |
+| STP- | `mermaid-state-acceptance-criteria.md` | States, transitions, composites, regions | 61 |
 | EP- | `mermaid-er-acceptance-criteria.md` | Entities, relationships, attributes | 44 |
 | GIT- | `mermaid-gitgraph-acceptance-criteria.md` | Commits, branches, merges, cherry-picks | 67 |
 | TL- | `mermaid-timeline-acceptance-criteria.md` | Sections, periods, events | 41 |
@@ -1296,7 +1297,7 @@ erDiagram
 | SR- | 15. Source Position Tracking | Positions, ranges, Unicode handling | 15 |
 | FD- | 16. Frontmatter & Directives | YAML frontmatter, JSON directives, merge | 26 |
 | UC- | 17. Unicode & Internationalization | Unicode categories, BOM, grapheme clusters | 15 |
-| PP- | 18. Performance Requirements | Throughput, memory, cancellation, thread safety | 10 |
+| PP- | 18. Performance Requirements | Throughput, memory, cancellation, thread safety | 11 |
 | TC- | 19. Test Catalog, and the end of each diagram document | Concrete test cases with expected results | 138 |
 | FR- | 21. File Reader | Reading a diagram from a file | 10 |
 | IN-, E2E- | 22. Integration & End-to-End | Whole diagrams | 23 |
