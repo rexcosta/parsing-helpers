@@ -109,7 +109,7 @@ Half-arrow mapping. `SequenceArrowType` has no cases for these yet (SP-27):
 |----|----------|
 | SP-26 | All 10 standard arrow types are correctly mapped to their `SequenceArrowType` |
 | SP-27 | All 16 half-arrow types are correctly mapped to their `SequenceArrowType`. Note: Half-arrow tokens are deferred to P2; in P1 they emit `.unknown` tokens, and the message is left out with a warning (see AC-GAP-010) |
-| SP-28 | Unrecognized arrow syntax produces a `syntaxError` diagnostic; the parser falls back to solid/none/forward |
+| SP-28 | Unrecognized arrow syntax produces a `syntaxError` diagnostic; the parser falls back to solid/none/forward. This is an arrow with more signs than Mermaid allows (`->>>`, `--->`, `<->`), and in a statement with a colon also other signs that begin with `<` or end with `>` (`=>`, `<--`, `~>`) |
 
 #### Message Parsing Edge Cases
 

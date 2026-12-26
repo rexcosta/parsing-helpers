@@ -319,7 +319,9 @@ private struct SequenceParserState {
       return false
 
     default:
-      return false
+      guard let unknownArrow, let message = parseMessage(arrow: unknownArrow) else { return false }
+      messages.append(message)
+      return true
     }
   }
 
@@ -509,6 +511,39 @@ private struct SequenceParserState {
     }
   }
 
+  /// Whether a token has only these signs.
+  static func consists(_ token: MermaidToken, of signs: String) -> Bool {
+    !token.lexeme.isEmpty && token.lexeme.allSatisfy(signs.contains)
+  }
+
+  /// The place of the arrow that begins here. The signs beside an arrow that no name can have there in Mermaid belong to it:
+  /// `->>>`, `--->`.
+  var arrow: Range<Int>? {
+    var end = position
+    while Self.consists(tokens[end], of: "-<") { end += 1 }
+    guard Self.arrow(tokens[end].kind) != nil else { return nil }
+    end += 1
+    while Self.consists(tokens[end], of: ">") { end += 1 }
+    return position..<end
+  }
+
+  /// The place of signs that look like an arrow and are none in Mermaid, in a statement with a text: `A=>B: text`.
+  var unknownArrow: Range<Int>? {
+    var place = position, arrow: Range<Int>?
+    while place < tokens.count {
+      let start = place
+      switch tokens[place].kind {
+      case .newline, .semicolon: return nil
+      case .colon: return arrow
+      default: while Self.consists(tokens[place], of: "-=~.|<>") { place += 1 }
+      }
+      let signs = tokens[start..<place].map(\.lexeme).joined()
+      if arrow == nil, signs.count > 1, signs.hasPrefix("<") || signs.hasSuffix(">") { arrow = start..<place }
+      place = max(place, start + 1)
+    }
+    return nil
+  }
+
   static func arrow(_ kind: MermaidTokenKind) -> SequenceArrowType? {
     switch kind {
     case .seqArrowSolid: return .solid
@@ -525,16 +560,19 @@ private struct SequenceParserState {
     }
   }
 
-  /// `Alice->>+Bob: text`. Nil if a name is missing.
-  mutating func parseMessage() -> SequenceMessage? {
+  /// `Alice->>+Bob: text`. Nil if a name is missing. An arrow that Mermaid does not have counts as `->`.
+  ///
+  /// - Parameter unknownArrow: The place of the arrow, if it has no known one in it.
+  mutating func parseMessage(arrow unknownArrow: Range<Int>? = nil) -> SequenceMessage? {
     let start = position
-    guard let from = parseName() else { return nil }
+    guard let from = parseName(endsAt: unknownArrow?.lowerBound) else { return nil }
     var marks = [skipCentralMark()]
-    guard let arrowType = Self.arrow(current.kind) else {
+    guard let arrow = unknownArrow ?? arrow, arrow.lowerBound == position else {
       position = start
       return nil
     }
-    advance()
+    let arrowType = arrow.count == 1 ? Self.arrow(tokens[arrow.lowerBound].kind) : nil
+    position = arrow.upperBound
     marks.append(skipCentralMark())
     let sign = current.kind
     if sign == .plus || sign == .minus { advance() }
@@ -550,10 +588,17 @@ private struct SequenceParserState {
       end = tokens[position - 1].range.end
     }
     for mark in marks { diagnostics.warnUnrecognized(mark) }
+    if arrowType == nil {
+      diagnostics.append(.error(
+        "Unrecognized arrow '\(tokens[arrow].map(\.lexeme).joined())', '->' is used instead",
+        at: SourceRange(start: tokens[arrow.lowerBound].range.start, end: tokens[arrow.upperBound - 1].range.end),
+        code: MermaidDiagnosticCode.syntaxError.rawValue
+      ))
+    }
     ensureParticipant(from.text, at: from.range)
     ensureParticipant(to.text, at: to.range)
     return SequenceMessage(
-      from: from.text, to: to.text, text: text, arrowType: arrowType, activateTarget: sign == .plus, deactivateSource: sign == .minus,
+      from: from.text, to: to.text, text: text, arrowType: arrowType ?? .solid, activateTarget: sign == .plus, deactivateSource: sign == .minus,
       range: SourceRange(start: from.range.start, end: end)
     )
   }
@@ -840,16 +885,22 @@ private struct SequenceParserState {
 
   /// The name of a participant: everything up to an arrow, a colon, a comma or the end of the statement, as in Mermaid. So
   /// it can have blanks and signs. Quotes around it are no part of it.
-  /// - Parameter endsAtAlias: whether an `as` ends it too
-  mutating func parseName(endsAtAlias: Bool = false) -> (text: String, range: SourceRange)? {
+  /// - Parameters:
+  ///   - endsAtAlias: whether an `as` ends it too
+  ///   - arrow: the place of an arrow that Mermaid does not have, and that ends it too
+  mutating func parseName(endsAtAlias: Bool = false, endsAt arrow: Int? = nil) -> (text: String, range: SourceRange)? {
     skipTrivia()
     let first = position
     var end = first
-    search: while !isAtEnd, !beginsSettings {
+    search: while !isAtEnd, !beginsSettings, position != arrow {
       switch current.kind {
       case .newline, .semicolon, .colon, .comma, .lineComment: break search
       case .kwAs where endsAtAlias && end > first: break search
-      case let kind where Self.arrow(kind) != nil: break search
+      case let kind where Self.arrow(kind) != nil:
+        while position > first, Self.consists(tokens[position - 1], of: "-<") { position -= 1 } // `--->`, `<->`
+        end = min(end, position)
+        while end > first, case .whitespace = tokens[end - 1].kind { end -= 1 }
+        break search
       case .parenOpen where isCentralMark(behindNameAt: first): break search
       case .whitespace: advance()
       default:
