@@ -84,10 +84,8 @@ struct DbmlLexer: Sendable {
 
       switch ch {
         // Newlines
-      case UInt8(ascii: "\n"):
-        tokens.append(scanNewlineLF())
-      case UInt8(ascii: "\r"):
-        tokens.append(scanNewlineCR())
+      case UInt8(ascii: "\n"), UInt8(ascii: "\r"):
+        tokens.append(scanNewline())
 
         // Whitespace
       case UInt8(ascii: " "), UInt8(ascii: "\t"):
@@ -222,32 +220,17 @@ struct DbmlLexer: Sendable {
 
   // MARK: - Newlines
 
-  private mutating func scanNewlineLF() -> DbmlToken {
+  /// `\n`, `\r\n` or `\r`.
+  private mutating func scanNewline() -> DbmlToken {
     let start = currentPosition()
-    index = utf8.index(after: index)
-    offset += 1
-    line += 1
-    column = 0
+    let isReturn = currentByte == UInt8(ascii: "\r")
+    skipLineBreak()
     let end = currentPosition()
-    return DbmlToken(kind: .newline, literal: "\n", range: SourceRange(start: start, end: end))
+    let literal = !isReturn ? "\n" : end.offset - start.offset == 2 ? "\r\n" : "\r"
+    return DbmlToken(kind: .newline, literal: literal, range: SourceRange(start: start, end: end))
   }
 
-  private mutating func scanNewlineCR() -> DbmlToken {
-    let start = currentPosition()
-    index = utf8.index(after: index)
-    offset += 1
-    // Check for \r\n
-    if !isAtEnd && utf8[index] == UInt8(ascii: "\n") {
-      index = utf8.index(after: index)
-      offset += 1
-    }
-    line += 1
-    column = 0
-    let end = currentPosition()
-    return DbmlToken(kind: .newline, literal: "\r\n", range: SourceRange(start: start, end: end))
-  }
-
-  /// Goes behind a line break that belongs to a token.
+  /// Goes behind a line break.
   private mutating func skipLineBreak() {
     let isReturn = currentByte == UInt8(ascii: "\r")
     advanceOne()

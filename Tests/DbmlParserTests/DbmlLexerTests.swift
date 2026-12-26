@@ -314,6 +314,14 @@ final class DbmlLexerTests: XCTestCase {
         XCTAssertEqual(usersToken.range.substring(from: source), "users")
     }
 
+    // AC-TOK-020
+    func test_AC_TOK_020_everyToken() {
+        let source = "Table \"a b\" {\r id int [note: 'it\\'s', default: `now()`] // é\r\n /* 😀\r */ x.y #3498db 1.5\n\r}\r"
+        let tokens = parser.tokenize(source)
+        XCTAssertEqual(tokens.filter { $0.kind == .newline }.map(\.literal), ["\r", "\r\n", "\n", "\r", "\r"])
+        for token in tokens { XCTAssertEqual(token.range.substring(from: source), token.literal, "\(token.kind)") }
+    }
+
     // AC-TOK-021
     func test_AC_TOK_021_multiLineByteOffsets() {
         let source = "Table\nEnum"
