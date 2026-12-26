@@ -1,3 +1,4 @@
+import Foundation
 import ParserCore
 
 /// A reference in a quoted value that the lexer leaves standing, because it does not know what the DTD declares.

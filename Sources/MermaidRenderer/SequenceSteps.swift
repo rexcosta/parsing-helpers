@@ -1,4 +1,5 @@
 import MermaidCore
+import ParserCore
 
 /// What a sequence diagram shows, one thing after the other.
 enum SequenceStep {

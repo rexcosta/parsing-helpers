@@ -1,5 +1,6 @@
 import DiagramRenderer
 import LayoutEngine
+import ParserCore
 import ParserTestUtilities
 import SwiftUI
 import XCTest

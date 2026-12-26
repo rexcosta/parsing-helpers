@@ -1,3 +1,5 @@
+import MermaidCore
+import ParserCore
 import XCTest
 
 /// The line, the heads and the text of an arrow.

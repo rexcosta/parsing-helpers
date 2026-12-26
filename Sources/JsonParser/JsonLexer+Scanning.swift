@@ -1,3 +1,4 @@
+import Foundation
 import ParserCore
 
 // MARK: - String, Number, Keyword, and Literal Scanning

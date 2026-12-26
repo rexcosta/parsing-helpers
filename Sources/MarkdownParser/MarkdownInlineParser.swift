@@ -1,5 +1,6 @@
 // MarkdownInlineParser — Inline content parsing for Markdown.
 
+import Foundation
 import ParserCore
 
 /// Parses inline Markdown content (bold, italic, code, links, images, etc.)

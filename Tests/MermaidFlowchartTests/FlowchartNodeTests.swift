@@ -1,5 +1,6 @@
 import MermaidCore
 import MermaidFlowchart
+import ParserCore
 import XCTest
 
 /// The name and the shape of a node, and what stands between a node and its arrow.

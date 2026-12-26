@@ -1,4 +1,5 @@
 import MermaidCore
+import ParserCore
 import XCTest
 
 /// What stands in `@{ … }` behind the name of a node or of an edge.
