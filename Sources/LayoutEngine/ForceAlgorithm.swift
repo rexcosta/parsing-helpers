@@ -3,11 +3,11 @@ import Foundation
 /// Force-directed layout using spring-electrical model with simulated annealing.
 enum ForceAlgorithm {
 
-  static func layout(_ graph: LayoutGraph) -> LayoutResult {
-    guard !graph.nodes.isEmpty else {
-      return LayoutResult(nodes: [], edges: [], size: Size(width: 0, height: 0))
-    }
+  static func layout(_ graph: LayoutGraph, customGeometries: [String: any ShapeGeometry] = [:]) -> LayoutResult {
+    GroupedLayout.layout(graph, customGeometries: customGeometries, places: places)
+  }
 
+  private static func places(of graph: LayoutGraph) -> [Point] {
     let opts = graph.options.forceOptions ?? .default
     let n = graph.nodes.count
     let nodeIDs = graph.nodes.map(\.id)
@@ -93,7 +93,6 @@ enum ForceAlgorithm {
       if temperature < 0.01 { break }
     }
 
-    let positions = (0..<n).map { (px[$0], py[$0]) }
-    return StressAlgorithm.buildResult(graph: graph, nodeIDs: nodeIDs, positions: positions)
+    return zip(px, py).map { Point(x: $0, y: $1) }
   }
 }

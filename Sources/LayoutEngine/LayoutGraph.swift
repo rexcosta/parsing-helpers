@@ -1,4 +1,7 @@
 /// A graph to be laid out. Contains nodes (with optional hierarchy), edges, and layout options.
+///
+/// Sizes often come from a measurement, and that can go wrong. The size of a node or a text that is negative, not a number or
+/// larger than 1e100 counts as 0. Such a number in the options counts as its default.
 public struct LayoutGraph: Sendable, Equatable, Hashable, Codable {
   public var nodes: [LayoutNode]
   public var edges: [LayoutEdge]
@@ -10,15 +13,17 @@ public struct LayoutGraph: Sendable, Equatable, Hashable, Codable {
     self.options = options
   }
 
-  /// The graph without nodes whose id is taken already. The first one with an id counts, with its content.
-  func withUniqueIDs() -> LayoutGraph {
+  /// The graph as a layout can use it: with lengths only, and without nodes whose id is taken already. The first one with an
+  /// id counts, with its content.
+  func usable() -> LayoutGraph {
     var taken: Set<String> = []
     /// The groups around the current place, from the outside in. The first one is the graph.
     var open: [(group: LayoutNode?, rest: ArraySlice<LayoutNode>, kept: [LayoutNode])] = [(nil, nodes[...], [])]
     while true {
       let last = open.count - 1
-      if let node = open[last].rest.popFirst() {
+      if var node = open[last].rest.popFirst() {
         guard taken.insert(node.id).inserted else { continue }
+        node.makeNumbersUsable()
         if node.children.isEmpty {
           open[last].kept.append(node)
         } else {
@@ -31,9 +36,23 @@ public struct LayoutGraph: Sendable, Equatable, Hashable, Codable {
       } else {
         var graph = self
         graph.nodes = open[last].kept
+        graph.edges.makeNumbersUsable()
+        graph.options.makeNumbersUsable()
         return graph
       }
     }
+  }
+}
+
+extension LayoutGraph {
+  /// The edges of the graph, and then those of its nodes, in the order of the picture. A result has its edges in this order.
+  var allEdges: [LayoutEdge] {
+    var found = edges, open = Array(nodes.reversed())
+    while let node = open.popLast() {
+      found += node.edges
+      open += node.children.reversed()
+    }
+    return found
   }
 }
 
@@ -67,6 +86,15 @@ public struct LayoutNode: Sendable, Equatable, Hashable, Codable {
     self.children = children
     self.edges = edges
     self.options = options
+  }
+}
+
+extension LayoutNode {
+  /// The size of a group with this content, and where the content begins in it. The title stands above the content.
+  func frame(around content: Size, padding: Double) -> (size: Size, inset: Point) {
+    let title = label ?? LabelSize(width: 0, height: 0)
+    let size = Size(width: max(content.width, title.width) + 2 * padding, height: content.height + 2 * padding + title.height)
+    return (size, Point(x: (size.width - content.width) / 2, y: padding + title.height))
   }
 }
 

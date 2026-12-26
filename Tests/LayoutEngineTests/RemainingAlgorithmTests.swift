@@ -110,6 +110,25 @@ final class ForceAlgorithmTests: XCTestCase {
         let result = ForceAlgorithm.layout(graph)
         XCTAssertTrue(result.nodes.isEmpty)
     }
+
+    /// With a theta of 0 no square stands for the boxes in it, so the sum is the one of all single forces.
+    func test_quadTreeAddsUpAllForces() {
+        var dice = Dice(state: 1)
+        let places = (0..<50).map { _ in Point(x: .random(in: 0...1000, using: &dice), y: .random(in: 0...1000, using: &dice)) }
+        var tree = QuadTree(bounds: (0, 0, 1000, 1000))
+        for (number, place) in places.enumerated() { tree.insert(index: number, x: place.x, y: place.y) }
+        for place in places {
+            var sum = Point(x: 0, y: 0)
+            for other in places where other != place {
+                let distance = place.distance(to: other)
+                sum.x -= 300 * (other.x - place.x) / (distance * distance * distance)
+                sum.y -= 300 * (other.y - place.y) / (distance * distance * distance)
+            }
+            let found = tree.calculateForce(px: place.x, py: place.y, repulsion: 300, theta: 0)
+            XCTAssertEqual(found.fx, sum.x, accuracy: 1e-9)
+            XCTAssertEqual(found.fy, sum.y, accuracy: 1e-9)
+        }
+    }
 }
 
 // MARK: - MRTree Algorithm Tests
@@ -278,9 +297,9 @@ final class MRTreeAlgorithmTests: XCTestCase {
         for algorithm in [LayoutAlgorithm.layered, .mrtree, .stress, .force] {
             let text = LabelSize(width: 10, height: 15)
             let result = draw([], [arrow("A>B", label: text, start: text, end: text)], LayoutOptions(algorithm: algorithm)).result
-            XCTAssertEqual(result.nodes, [], "\(algorithm)")
-            XCTAssertEqual(result.edges.flatMap(\.points), [], "\(algorithm)")
-            XCTAssertTrue(result.edges.allSatisfy { $0.label == nil && $0.sourceLabel == nil && $0.targetLabel == nil }, "\(algorithm)")
+            // As in a graph with other boxes, the arrow is there, but it has no line.
+            let edge = PositionedEdge(id: "A>B", source: "A", target: "B", points: [], label: nil)
+            XCTAssertEqual(result, LayoutResult(nodes: [], edges: [edge], size: Size(width: 0, height: 0)), "\(algorithm)")
         }
     }
 
@@ -325,6 +344,27 @@ final class AllAlgorithmTests: XCTestCase {
             let picture = draw([box("A"), box("B"), box("A", 200, 200)], [arrow("A>B")], LayoutOptions(algorithm: algorithm))
             XCTAssertEqual(picture.result.nodes.map(\.id), ["A", "B"], "\(algorithm)")
             XCTAssertEqual(picture.frame("A").width, 80, "\(algorithm)")
+        }
+    }
+
+    func test_noLineNoText() {
+        for algorithm in [LayoutAlgorithm.layered, .stress, .force, .mrtree] {
+            let text = LabelSize(width: 60, height: 16), arrows = ["A>unknown", "unknown>B", "x>y"].map { arrow($0, label: text, start: text, end: text) }
+            let picture = draw([box("A"), box("B")], arrows, LayoutOptions(algorithm: algorithm))
+            XCTAssertEqual(picture.result.edges.map(\.points), [[], [], []], "\(algorithm)")
+            XCTAssertTrue(picture.result.edges.allSatisfy { $0.label == nil && $0.sourceLabel == nil && $0.targetLabel == nil }, "\(algorithm)")
+        }
+    }
+
+    /// An arrow from a box to itself has a line without a length in these layouts, but its text has a place.
+    func test_textOfAnArrowToTheSameBox() {
+        for algorithm in [LayoutAlgorithm.stress, .force, .mrtree] {
+            let text = LabelSize(width: 60, height: 16)
+            let picture = draw([box("A"), box("B")], [arrow("A>A", label: text), arrow("A>A", id: "again", label: text)], LayoutOptions(algorithm: algorithm))
+            for id in ["A>A", "again"] {
+                let (label, frame) = (picture.text(id), picture.frame("A"))
+                XCTAssertEqual([label.midX, label.midY], [frame.midX, frame.midY], "\(algorithm)")
+            }
         }
     }
 }
