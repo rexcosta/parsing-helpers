@@ -1,3 +1,5 @@
+import ParserCore
+
 public enum JsonValue: Sendable, Equatable, Codable {
   case object([(key: String, value: JsonValue)])
   case array([JsonValue])
@@ -9,26 +11,25 @@ public enum JsonValue: Sendable, Equatable, Codable {
   // Equatable conformance (tuples aren't automatically Equatable)
   public static func == (lhs: JsonValue, rhs: JsonValue) -> Bool {
     switch (lhs, rhs) {
-    case (.null, .null):
+    case (.string(let left), .string(let right)): return left == right
+    case (.number(let left), .number(let right)): return left == right || (left.isNaN && right.isNaN)
+    case (.bool(let left), .bool(let right)): return left == right
+    case (.null, .null): return true
+    default: return isDeeplyEqual(lhs, rhs)
+    }
+  }
+
+  /// `==` for all that can have a level below it. The last line names all cases, so the compiler finds a new one that has
+  /// no place here.
+  private static func isDeeplyEqual(_ lhs: JsonValue, _ rhs: JsonValue) -> Bool {
+    guard DeepComparison.hasRoom else { return DeepComparison.run { lhs == rhs } }
+    switch (lhs, rhs) {
+    case (.array(let left), .array(let right)): return left == right
+    case (.object(let left), .object(let right)):
+      guard left.count == right.count else { return false }
+      for (one, other) in zip(left, right) where one.key != other.key || one.value != other.value { return false }
       return true
-    case (.bool(let lhsValue), .bool(let rhsValue)):
-      return lhsValue == rhsValue
-    case (.number(let lhsValue), .number(let rhsValue)):
-      return lhsValue == rhsValue || (lhsValue.isNaN && rhsValue.isNaN)
-    case (.string(let lhsValue), .string(let rhsValue)):
-      return lhsValue == rhsValue
-    case (.array(let lhsValue), .array(let rhsValue)):
-      return lhsValue == rhsValue
-    case (.object(let lhsValue), .object(let rhsValue)):
-      guard lhsValue.count == rhsValue.count else { return false }
-      for (pair1, pair2) in zip(lhsValue, rhsValue) {
-        if pair1.key != pair2.key || pair1.value != pair2.value {
-          return false
-        }
-      }
-      return true
-    default:
-      return false
+    case (.object, _), (.array, _), (.string, _), (.number, _), (.bool, _), (.null, _): return false
     }
   }
 

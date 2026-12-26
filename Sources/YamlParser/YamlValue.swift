@@ -15,22 +15,24 @@ public indirect enum YamlValue: Sendable, Equatable, Codable {
 
   public static func == (lhs: YamlValue, rhs: YamlValue) -> Bool {
     switch (lhs, rhs) {
-    case (.null, .null):
+    case (.scalar(let left, let leftStyle), .scalar(let right, let rightStyle)): return left == right && leftStyle == rightStyle
+    case (.null, .null): return true
+    default: return isDeeplyEqual(lhs, rhs)
+    }
+  }
+
+  /// `==` for all that can have a level below it. The last line names all cases, so the compiler finds a new one that has
+  /// no place here.
+  private static func isDeeplyEqual(_ lhs: YamlValue, _ rhs: YamlValue) -> Bool {
+    guard DeepComparison.hasRoom else { return DeepComparison.run { lhs == rhs } }
+    switch (lhs, rhs) {
+    case (.mapping(let left), .mapping(let right)):
+      guard left.count == right.count else { return false }
+      for (one, other) in zip(left, right) where one.key != other.key || one.value != other.value { return false }
       return true
-    case (.scalar(let ls, let lstyle), .scalar(let rs, let rstyle)):
-      return ls == rs && lstyle == rstyle
-    case (.sequence(let la), .sequence(let ra)):
-      return la == ra
-    case (.mapping(let lm), .mapping(let rm)):
-      guard lm.count == rm.count else { return false }
-      for (l, r) in zip(lm, rm) {
-        if l.key != r.key || l.value != r.value { return false }
-      }
-      return true
-    case (.alias(let ln, let lv), .alias(let rn, let rv)):
-      return ln == rn && lv == rv
-    default:
-      return false
+    case (.sequence(let left), .sequence(let right)): return left == right
+    case (.alias(let leftName, let left), .alias(let rightName, let right)): return leftName == rightName && left == right
+    case (.mapping, _), (.sequence, _), (.scalar, _), (.null, _), (.alias, _): return false
     }
   }
 

@@ -1,3 +1,5 @@
+import ParserCore
+
 public indirect enum XmlValue: Sendable, Equatable, Codable {
   case document(
     xmlDeclaration: XmlDeclaration?, dtd: DoctypeDeclaration?,
@@ -17,6 +19,20 @@ public indirect enum XmlValue: Sendable, Equatable, Codable {
 
   public static func == (lhs: XmlValue, rhs: XmlValue) -> Bool {
     switch (lhs, rhs) {
+    case let (.text(left), .text(right)): return left == right
+    case let (.cdata(left), .cdata(right)): return left == right
+    case let (.comment(left), .comment(right)): return left == right
+    case let (.processingInstruction(leftTarget, leftData), .processingInstruction(rightTarget, rightData)):
+      return leftTarget == rightTarget && leftData == rightData
+    default: return isDeeplyEqual(lhs, rhs)
+    }
+  }
+
+  /// `==` for all that can have a level below it. The last line names all cases, so the compiler finds a new one that has
+  /// no place here.
+  private static func isDeeplyEqual(_ lhs: XmlValue, _ rhs: XmlValue) -> Bool {
+    guard DeepComparison.hasRoom else { return DeepComparison.run { lhs == rhs } }
+    switch (lhs, rhs) {
     case let (.document(lhsDecl, lhsDtd, lhsProlog, lhsRoot, lhsEpilog),
               .document(rhsDecl, rhsDtd, rhsProlog, rhsRoot, rhsEpilog)):
       return lhsDecl == rhsDecl && lhsDtd == rhsDtd && lhsRoot == rhsRoot
@@ -25,17 +41,7 @@ public indirect enum XmlValue: Sendable, Equatable, Codable {
               .element(rhsPrefix, rhsName, rhsURI, rhsAttrs, rhsChildren)):
       return lhsPrefix == rhsPrefix && lhsName == rhsName
         && lhsURI == rhsURI && lhsAttrs == rhsAttrs && lhsChildren == rhsChildren
-    case let (.text(lhsText), .text(rhsText)):
-      return lhsText == rhsText
-    case let (.cdata(lhsData), .cdata(rhsData)):
-      return lhsData == rhsData
-    case let (.comment(lhsBody), .comment(rhsBody)):
-      return lhsBody == rhsBody
-    case let (.processingInstruction(lhsTarget, lhsData),
-              .processingInstruction(rhsTarget, rhsData)):
-      return lhsTarget == rhsTarget && lhsData == rhsData
-    default:
-      return false
+    case (.document, _), (.element, _), (.text, _), (.cdata, _), (.comment, _), (.processingInstruction, _): return false
     }
   }
 

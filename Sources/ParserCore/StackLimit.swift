@@ -14,9 +14,8 @@ package struct StackLimit: Sendable {
   /// - Parameter budget: The most stack the parse may use, in bytes. A result built within the default
   ///   can also be freed on a `Task` thread; freeing recurses too, but needs less per level.
   package init(budget: UInt = 384 * 1024) {
-    let thread = pthread_self()
-    let stackEnd = UInt(bitPattern: pthread_get_stackaddr_np(thread)) - UInt(pthread_get_stacksize_np(thread))
-    lowestAddress = max(Self.currentAddress - budget, stackEnd + 64 * 1024) // 64 KB for the work after the last check
+    // 64 KB for the work after the last check
+    lowestAddress = Self.endOfStack.map { max(Self.currentAddress - budget, $0 + 64 * 1024) } ?? 0
   }
 
   package var isReached: Bool { Self.currentAddress < lowestAddress }
@@ -25,7 +24,16 @@ package struct StackLimit: Sendable {
   /// parse, but the resulting tree still needs some when it is freed.
   package func isReached(reserving bytes: Int) -> Bool { Self.currentAddress < lowestAddress + UInt(bytes) }
 
-  private static var currentAddress: UInt {
+  /// The lowest address of the stack of this thread. Nil if local variables are not on it: the address sanitizer can keep
+  /// them somewhere else ("Detect use of stack after return" in Xcode). Then nothing says how much stack is left, and there
+  /// is no limit.
+  static var endOfStack: UInt? {
+    let thread = pthread_self(), start = UInt(bitPattern: pthread_get_stackaddr_np(thread))
+    let end = start - UInt(pthread_get_stacksize_np(thread))
+    return (end..<start).contains(currentAddress) ? end : nil
+  }
+
+  static var currentAddress: UInt {
     var marker: UInt8 = 0
     return withUnsafeMutablePointer(to: &marker) { UInt(bitPattern: $0) }
   }

@@ -10,6 +10,12 @@ public struct JsonASTNode: ASTNodeProtocol, Sendable, Equatable, Codable {
     self.range = range
     self.children = children
   }
+
+  // Not from the compiler, because a deep tree needs more stack. So a new property needs a place here.
+  public static func == (lhs: JsonASTNode, rhs: JsonASTNode) -> Bool {
+    guard DeepComparison.hasRoom else { return DeepComparison.run { lhs == rhs } }
+    return lhs.kind == rhs.kind && lhs.range == rhs.range && lhs.children == rhs.children
+  }
 }
 
 public enum JsonASTNodeKind: Sendable, Equatable, Codable {
@@ -21,19 +27,6 @@ public enum JsonASTNodeKind: Sendable, Equatable, Codable {
   case bool
   case null
   case error
-
-  // Manual Equatable for associated value case
-  public static func == (lhs: JsonASTNodeKind, rhs: JsonASTNodeKind) -> Bool {
-    switch (lhs, rhs) {
-    case (.object, .object), (.array, .array), (.string, .string),
-      (.number, .number), (.bool, .bool), (.null, .null), (.error, .error):
-      return true
-    case (.member(let lhsKey), .member(let rhsKey)):
-      return lhsKey == rhsKey
-    default:
-      return false
-    }
-  }
 
   // Manual Codable for associated value case
   private enum CodingKeys: String, CodingKey {

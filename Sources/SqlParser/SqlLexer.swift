@@ -35,6 +35,8 @@ public struct SqlLexer: Sendable {
   }
 
   init(_ source: String, config: any SqlDialectConfiguration, isScript: Bool) {
+    var source = source
+    source.makeContiguousUTF8() // `NSString` can give UTF-16, and there the way to a byte is long
     self.source = source
     self.config = config
     self.isScript = isScript

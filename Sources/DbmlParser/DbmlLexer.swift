@@ -11,6 +11,8 @@ struct DbmlLexer: Sendable {
   private var column: Int
 
   init(_ source: String) {
+    var source = source
+    source.makeContiguousUTF8() // `NSString` can give UTF-16, and there the way to a byte is long
     self.source = source
     self.diagnostics = DiagnosticCollection()
     self.utf8 = source.utf8

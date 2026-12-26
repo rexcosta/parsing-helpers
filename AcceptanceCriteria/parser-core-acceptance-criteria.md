@@ -47,6 +47,7 @@ ParserCore provides the common infrastructure that every parser in this workspac
 | AC-RNG-010 | A static `SourceRange.empty` is available, with both start and end at `SourcePosition.zero` |
 | AC-RNG-011 | `SourceRange` provides `substring(from source: String) -> String` that extracts the covered text from the original input |
 | AC-RNG-012 | `SourceRange` provides `intersection(_ other: SourceRange) -> SourceRange?` returning the overlapping region, or `nil` if the ranges do not overlap |
+| AC-RNG-013 | In `substring(from:)`, an offset inside a character stands for the start of that character, as in Swift's own strings: of `é`, `0..<1` gives nothing and `1..<2` gives `é`. The reason: ranges side by side give the whole text, with nothing missing and nothing twice, and the result never has a character that is not in the text, such as U+FFFD |
 
 ---
 
@@ -192,6 +193,7 @@ ParserCore provides the common infrastructure that every parser in this workspac
 | AC-UTL-006 | `lineCount: Int` returns the total number of lines in the source |
 | AC-UTL-007 | `lineRange(for line: Int) -> Range<Int>` returns the byte offset range for a given 0-based line number |
 | AC-UTL-008 | `SourceLineIndex` conforms to `Sendable`, `Equatable`, and `Codable` |
+| AC-UTL-009 | Decoding a `SourceLineIndex` throws a `DecodingError` unless there is a line, the first one starts at 0, none starts before the one in front of it or behind the end of the text, and each has a terminator that is not longer than the line. So no decoded content can stop the process in `position(at:)` or `lineRange(for:)` |
 
 ---
 
@@ -220,6 +222,8 @@ ParserCore provides the common infrastructure that every parser in this workspac
 | AC-EDG-006 | `SourceRange.substring(from:)` with a range covering multi-byte UTF-8 characters (emoji, CJK) returns the correct substring |
 | AC-EDG-007 | `DiagnosticCollection` with zero diagnostics has `hasErrors == false` and `hasWarnings == false` |
 | AC-EDG-008 | `SourceRange.union` of two non-overlapping ranges returns a range that covers the gap between them |
+| AC-EDG-009 | `SourceRange.substring(from:)` never stops the process. Offsets before the text count as its start, offsets behind it as its end, and a range that ends before it starts gives an empty string |
+| AC-EDG-010 | Any two results of a parser can be compared with `==` on a thread with 512 KB of stack, as a `Task` has it, also if they are equal down to the deepest level. Where `==` needs more stack than there is, it goes on on a new thread, and the caller waits for that one. The reason: `==` can need many times as much stack for a level as the parser did, so the depth limit of the parser does not help. Any number of tasks can do this at the same time, because the new thread is not one of those that run tasks |
 
 ---
 
@@ -229,10 +233,11 @@ ParserCore provides the common infrastructure that every parser in this workspac
 |----|-------------------|
 | AC-PERF-001 | `SourceLineIndex` construction is O(n) in the size of the input — single pass, no backtracking |
 | AC-PERF-002 | `SourceLineIndex.position(at:)` is O(log n) — binary search over pre-computed line starts |
-| AC-PERF-003 | `SourceRange.substring(from:)` is O(k) where k is the length of the extracted substring |
+| AC-PERF-003 | `SourceRange.substring(from:)` is O(k) where k is the length of the extracted substring. For a text stored as UTF-16, as `NSString` can give it to Swift, the first call goes once through the whole text. The next ones for the same string are O(k) too |
 | AC-PERF-004 | `DiagnosticCollection.append` is amortized O(1) |
 | AC-PERF-005 | `SourceLineIndex` for a 1 MB source string constructs in under 10ms on Apple M-series (release build) |
 | AC-PERF-006 | All types use value semantics with copy-on-write behavior where appropriate (no unnecessary allocations on read-only access) |
+| AC-PERF-007 | A text that is stored as UTF-16, as `NSString` can give it to Swift, has the same result as the same text stored as UTF-8, and its time grows with the size in the same way, not with the square of it. This holds for each parser, with all functions that take a text, and for `SourceLineIndex`. The reason: in UTF-16, the way to a byte goes through all characters before it. So a parser must not look for each token, or for each byte of a long one, from the beginning |
 
 ---
 

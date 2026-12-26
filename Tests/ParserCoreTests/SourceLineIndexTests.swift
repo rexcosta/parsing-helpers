@@ -1,5 +1,6 @@
 import XCTest
 import ParserCore
+import ParserTestUtilities
 
 final class SourceLineIndexTests: XCTestCase {
 
@@ -99,10 +100,39 @@ final class SourceLineIndexTests: XCTestCase {
         XCTAssertEqual(index.lineCount, 4)
     }
 
+    func test_PERF007_textStoredAsUTF16() {
+        XCTAssertEqual(faultsOfReadingUTF16(repeating: "é\na\r\n\r") { SourceLineIndex($0) }, [])
+    }
+
     func test_codableRoundTrip() throws {
-        let index = SourceLineIndex("hello\nworld")
-        let data = try JSONEncoder().encode(index)
-        let decoded = try JSONDecoder().decode(SourceLineIndex.self, from: data)
-        XCTAssertEqual(index, decoded)
+        for text in ["hello\nworld", "", "a", "\n", "a\n", "\r\n\r\r\nb\n\n", "é\r"] {
+            let index = SourceLineIndex(text)
+            let data = try JSONEncoder().encode(index)
+            let decoded = try JSONDecoder().decode(SourceLineIndex.self, from: data)
+            XCTAssertEqual(index, decoded, text.debugDescription)
+        }
+    }
+
+    /// With each of them, `position(at:)` or `lineRange(for:)` would stop the process, or give a place that is not in the text.
+    func test_UTL009_decodingRefusesWhatIsNoText() {
+        let contents: [(name: String, lineStarts: [Int], terminatorLengths: [Int], sourceLength: Int)] = [
+            ("no line", [], [0], 3),
+            ("nothing at all", [], [], 0),
+            ("fewer terminators than lines", [0, 2], [1], 3),
+            ("a first line behind the start", [1], [0], 3),
+            ("a first line before the start", [-1, 2], [1, 0], 3),
+            ("the lowest number", [.min, .max], [0, 0], .max),
+            ("lines that go down", [0, 5, 2], [1, 1, 0], 9),
+            ("a terminator longer than its line", [0, 2], [3, 0], 3),
+            ("a terminator below 0", [0, 2], [-1, 0], 3),
+            ("a last line behind the end", [0, 2], [1, 0], 1),
+            ("a length below 0", [0], [0], -1),
+        ]
+        for (name, lineStarts, terminatorLengths, sourceLength) in contents {
+            let json = "{\"lineStarts\":\(lineStarts),\"terminatorLengths\":\(terminatorLengths),\"sourceLength\":\(sourceLength)}"
+            XCTAssertThrowsError(try JSONDecoder().decode(SourceLineIndex.self, from: Data(json.utf8)), name) {
+                XCTAssertTrue($0 is DecodingError, name)
+            }
+        }
     }
 }
