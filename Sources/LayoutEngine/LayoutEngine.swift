@@ -21,7 +21,7 @@ public struct LayoutEngine: LayoutEngineProtocol, Sendable {
     _ graph: LayoutGraph,
     customGeometries: [String: any ShapeGeometry] = [:]
   ) -> LayoutResult {
-    let graph = graph.withUniqueIDs()
+    let graph = graph.usable()
 
     // 1. Run primary algorithm
     var result = switch graph.options.algorithm {

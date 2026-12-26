@@ -1,4 +1,7 @@
 /// A graph to be laid out. Contains nodes (with optional hierarchy), edges, and layout options.
+///
+/// Sizes often come from a measurement, and that can go wrong. The size of a node or a text that is negative, not a number or
+/// larger than 1e100 counts as 0. Such a number in the options counts as its default.
 public struct LayoutGraph: Sendable, Equatable, Hashable, Codable {
   public var nodes: [LayoutNode]
   public var edges: [LayoutEdge]
@@ -10,15 +13,17 @@ public struct LayoutGraph: Sendable, Equatable, Hashable, Codable {
     self.options = options
   }
 
-  /// The graph without nodes whose id is taken already. The first one with an id counts, with its content.
-  func withUniqueIDs() -> LayoutGraph {
+  /// The graph as a layout can use it: with lengths only, and without nodes whose id is taken already. The first one with an
+  /// id counts, with its content.
+  func usable() -> LayoutGraph {
     var taken: Set<String> = []
     /// The groups around the current place, from the outside in. The first one is the graph.
     var open: [(group: LayoutNode?, rest: ArraySlice<LayoutNode>, kept: [LayoutNode])] = [(nil, nodes[...], [])]
     while true {
       let last = open.count - 1
-      if let node = open[last].rest.popFirst() {
+      if var node = open[last].rest.popFirst() {
         guard taken.insert(node.id).inserted else { continue }
+        node.makeNumbersUsable()
         if node.children.isEmpty {
           open[last].kept.append(node)
         } else {
@@ -31,6 +36,8 @@ public struct LayoutGraph: Sendable, Equatable, Hashable, Codable {
       } else {
         var graph = self
         graph.nodes = open[last].kept
+        graph.edges.makeNumbersUsable()
+        graph.options.makeNumbersUsable()
         return graph
       }
     }

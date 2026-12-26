@@ -38,7 +38,8 @@ enum EdgeTrimmer {
   /// The point where a line that starts inside of a node leaves it.
   private static func cut(from inside: Point, to outside: Point, at place: Place) -> Point {
     func border(towards point: Point) -> Point {
-      place.geometry.intersect(center: place.center, size: place.size, outsidePoint: point)
+      let border = place.geometry.intersect(center: place.center, size: place.size, outsidePoint: point)
+      return border.x.isFinite && border.y.isFinite ? border : place.center
     }
     func isInside(_ point: Point) -> Bool {
       place.center.distance(to: point) <= place.center.distance(to: border(towards: point))

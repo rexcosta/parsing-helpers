@@ -11,7 +11,7 @@ struct QuadTree: Sendable {
     self.bounds = bounds
   }
 
-  mutating func insert(index: Int, x: Double, y: Double) {
+  mutating func insert(index: Int, x: Double, y: Double, depth: Int = 0) {
     if totalMass == 0 {
       nodeIndex = index
       centerOfMass = (x, y)
@@ -19,13 +19,16 @@ struct QuadTree: Sendable {
       return
     }
 
-    if let existingIndex = nodeIndex {
-      nodeIndex = nil
-      let (ex, ey) = centerOfMass
-      insertIntoChild(index: existingIndex, x: ex, y: ey)
-    }
+    // Points at the same place stay together in a leaf, because no smaller square parts them.
+    if depth < 50 {
+      if let existingIndex = nodeIndex {
+        nodeIndex = nil
+        let (ex, ey) = centerOfMass
+        insertIntoChild(index: existingIndex, x: ex, y: ey, depth: depth)
+      }
 
-    insertIntoChild(index: index, x: x, y: y)
+      insertIntoChild(index: index, x: x, y: y, depth: depth)
+    }
 
     let newMass = totalMass + 1
     centerOfMass.x = (centerOfMass.x * totalMass + x) / newMass
@@ -33,7 +36,7 @@ struct QuadTree: Sendable {
     totalMass = newMass
   }
 
-  private mutating func insertIntoChild(index: Int, x: Double, y: Double) {
+  private mutating func insertIntoChild(index: Int, x: Double, y: Double, depth: Int) {
     let midX = (bounds.minX + bounds.maxX) / 2
     let midY = (bounds.minY + bounds.maxY) / 2
 
@@ -55,7 +58,7 @@ struct QuadTree: Sendable {
       children[quadrant] = QuadTree(bounds: childBounds)
     }
 
-    children[quadrant]!.insert(index: index, x: x, y: y)
+    children[quadrant]!.insert(index: index, x: x, y: y, depth: depth + 1)
   }
 
   func calculateForce(px: Double, py: Double, repulsion: Double, theta: Double = 0.8) -> (fx: Double, fy: Double) {
